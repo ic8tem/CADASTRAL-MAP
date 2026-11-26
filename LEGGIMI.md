@@ -49,13 +49,13 @@ errori in `%APPDATA%\CADASTRAL-MAP\errori.log`.
 
 ## Versioni
 
-- **1.0.6** – DXF: linee e testi neri ora in colore 7 di AutoCAD (visibili anche su sfondo scuro); particelle e fogli ritagliati sull'area esportata, con il riquadro del bordo e i numeri solo dentro l'area.
-- **1.0.7** – Nuovi fondi: WorldView-3 2025 e AGEA 2023 (Città Metropolitana di Napoli), AGEA 2020 a 20 cm (Regione Campania); la scelta automatica parte dalla foto più recente che copre la zona. Opzioni → Fondi personalizzati: aggiunta di fondi XYZ/WMS a mano o importati da un progetto QGIS (.qgs/.qgz), compreso Google Satellite.
-- **1.0.8** – Google Satellite già presente nell'elenco dei fondi (si sceglie a mano, la scelta automatica non lo usa); eventuali copie importate nella 1.0.7 vengono tolte.
-- **1.0.9** – `build.ps1` controlla il .NET 10 SDK e, se manca, lo installa da solo con winget (errore NETSDK1045).
-- **1.0.10** – DXF: la foto aerea e le vestizioni della mappa catastale sono già collegate nel disegno come immagini, sui layer FOTO_AEREA e MAPPA_CATASTALE, sotto alle linee (i file JPG/PNG vanno tenuti nella cartella del DXF).
-- **1.0.11** – Versioni per macOS (Apple Silicon e Intel, .dmg) e Linux (.deb e .tar.gz) oltre a Windows; su macOS e Linux SISTER si apre nel browser con i dati dell'immobile copiati negli appunti. Gli installabili vengono compilati su GitHub ad ogni release.
 - **1.0.12** – Accanto al DXF (e alle immagini) viene salvato il file .prj ufficiale IGM del sistema scelto: EPSG 7791/7792/7793 per RDN2008 / UTM, 3003/3004 per Gauss-Boaga; il codice EPSG compare anche nel messaggio finale.
+- **1.0.11** – Versioni per macOS (Apple Silicon e Intel, .dmg) e Linux (.deb e .tar.gz) oltre a Windows; su macOS e Linux SISTER si apre nel browser con i dati dell'immobile copiati negli appunti. Gli installabili vengono compilati su GitHub ad ogni release.
+- **1.0.10** – DXF: la foto aerea e le vestizioni della mappa catastale sono già collegate nel disegno come immagini, sui layer FOTO_AEREA e MAPPA_CATASTALE, sotto alle linee (i file JPG/PNG vanno tenuti nella cartella del DXF).
+- **1.0.9** – `build.ps1` controlla il .NET 10 SDK e, se manca, lo installa da solo con winget (errore NETSDK1045).
+- **1.0.8** – Google Satellite già presente nell'elenco dei fondi (si sceglie a mano, la scelta automatica non lo usa); eventuali copie importate nella 1.0.7 vengono tolte.
+- **1.0.7** – Nuovi fondi: WorldView-3 2025 e AGEA 2023 (Città Metropolitana di Napoli), AGEA 2020 a 20 cm (Regione Campania); la scelta automatica parte dalla foto più recente che copre la zona. Opzioni → Fondi personalizzati: aggiunta di fondi XYZ/WMS a mano o importati da un progetto QGIS (.qgs/.qgz), compreso Google Satellite.
+- **1.0.6** – DXF: linee e testi neri ora in colore 7 di AutoCAD (visibili anche su sfondo scuro); particelle e fogli ritagliati sull'area esportata, con il riquadro del bordo e i numeri solo dentro l'area.
 - **1.0.5** – Il fondo si cambia anche con un clic sulla scritta della foto nella barra in basso.
 - **1.0.4** – Esportazione: secondi trascorsi e pagine scaricate in tempo reale, limite di 60 s per tentativo, registro delle richieste in `%APPDATA%\\CADASTRAL-MAP\\rete.log`; voci DXF più corte.
 - **1.0.3** – La foto si vede dentro le particelle (riempimento crema del catasto reso trasparente, disattivabile in Opzioni); testi del riquadro di ricerca non più tagliati; pulsanti di zoom spostati sopra la scritta © dell'Agenzia.
