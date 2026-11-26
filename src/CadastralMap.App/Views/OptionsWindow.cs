@@ -54,7 +54,7 @@ public sealed class OptionsWindow : Window
     {
         var p = new StackPanel { Spacing = 6 };
         p.Children.Add(H("Foto Esri World Imagery"));
-        p.Children.Add(Note("Serve una chiave API gratuita di ArcGIS Location Platform (2 milioni di riquadri al mese gratis, pagamento a consumo disattivato in partenza). La chiave è salvata cifrata nel tuo profilo di Windows."));
+        p.Children.Add(Note("Serve una chiave API gratuita di ArcGIS Location Platform (2 milioni di riquadri al mese gratis, pagamento a consumo disattivato in partenza). La chiave è salvata nel tuo profilo utente (su Windows cifrata)."));
         var key = new TextBox { PasswordChar = '•', Width = 420, Text = AppServices.EsriKey ?? "", Watermark = "Incolla qui la chiave API" };
         key.LostFocus += (_, _) => AppServices.EsriKey = key.Text;
         var show = new CheckBox { Content = "Mostra" };
@@ -288,6 +288,11 @@ public sealed class OptionsWindow : Window
     private Control BuildSister()
     {
         var p = new StackPanel { Spacing = 8 };
+        if (!Piattaforma.Windows)
+        {
+            p.Children.Add(Note("Su macOS e Linux il portale SISTER si apre nel browser predefinito: il login lo fai con SPID o CIE e i dati dell'immobile vanno inseriti a mano (il programma li copia negli appunti)."));
+            return p;
+        }
         p.Children.Add(Note("Il modulo SISTER è facoltativo: apre il portale dell'Agenzia delle Entrate in una finestra del programma. Il login lo fai tu con SPID o CIE; il programma non vede e non salva le tue credenziali."));
         var keep = new CheckBox { Content = "Tieni aperta la sessione tra una visura e l'altra (finché il programma resta acceso)", IsChecked = S.SisterTieniSessione };
         keep.IsCheckedChanged += (_, _) => S.SisterTieniSessione = keep.IsChecked == true;
@@ -466,7 +471,7 @@ public sealed class OptionsWindow : Window
 
     private static void OpenUrl(string url)
     {
-        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
+        Piattaforma.ApriUrl(url);
     }
 }
 

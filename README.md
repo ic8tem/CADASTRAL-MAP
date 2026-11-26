@@ -1,6 +1,6 @@
 # CADASTRAL-MAP
 
-Programma per Windows 10/11 per consultare la mappa catastale italiana dell'Agenzia delle Entrate su foto aerea o mappa, ed esportarla in scala per AutoCAD.
+Programma per Windows 10/11, macOS e Linux per consultare la mappa catastale italiana dell'Agenzia delle Entrate su foto aerea o mappa, ed esportarla in scala per AutoCAD.
 
 ## Funzioni
 
@@ -16,9 +16,13 @@ Programma per Windows 10/11 per consultare la mappa catastale italiana dell'Agen
 
 **Visure SISTER** opzionali, con accesso SPID o CIE dell'utente.
 
+## Installazione
+
+Gli installabili sono nella pagina [Releases](https://github.com/ic8tem/CADASTRAL-MAP/releases): `CADASTRAL-MAP-Setup-x.y.z.exe` per Windows, `.dmg` per macOS (Apple Silicon o Intel), `.deb` o `.tar.gz` per Linux. Su macOS, al primo avvio, apri il programma con clic destro → Apri (non è firmato da Apple). Su macOS e Linux la visura SISTER si apre nel browser.
+
 ## Compilazione
 
-Servono Windows 10/11 e una connessione a Internet. Fare doppio clic su `build.bat`: installa da solo il .NET 10 SDK e Inno Setup se mancano, esegue le prove e crea l'installatore in `installer\Output`.
+Su Windows 10/11 fare doppio clic su `build.bat`: installa da solo il .NET 10 SDK e Inno Setup se mancano, esegue le prove e crea l'installatore in `installer\Output`.
 
 ## Autore
 

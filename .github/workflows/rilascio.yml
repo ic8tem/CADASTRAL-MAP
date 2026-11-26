@@ -1,0 +1,86 @@
+# Compila CADASTRAL-MAP per Windows, macOS e Linux e allega gli installabili alla release.
+# Parte quando si pubblica una release con tag vX.Y.Z (o a mano da Actions).
+name: Rilascio
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      versione:
+        description: 'Versione (es. 1.0.11)'
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  VERSIONE: ${{ github.event.inputs.versione || github.ref_name }}
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '10.0.x' }
+      - name: Inno Setup
+        run: choco install innosetup -y --no-progress
+      - name: Compila e crea l'installatore
+        shell: pwsh
+        run: |
+          $v = "$env:VERSIONE".TrimStart('v')
+          ./build.ps1 -Version $v
+          Compress-Archive -Path publish/* -DestinationPath "installer/Output/CADASTRAL-MAP-$v-windows-portatile.zip"
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: installer/Output/* }
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '10.0.x' }
+      - name: Collaudo del nucleo
+        run: dotnet run --project tests/CadastralMap.Tests -c Release -- "$RUNNER_TEMP/out"
+      - name: Pacchetti .dmg (Apple Silicon e Intel)
+        run: |
+          v="${VERSIONE#v}"
+          packaging/macos.sh "$v" osx-arm64
+          packaging/macos.sh "$v" osx-x64
+      - uses: actions/upload-artifact@v4
+        with: { name: macos, path: dist/*.dmg }
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '10.0.x' }
+      - name: Strumenti
+        run: sudo apt-get update && sudo apt-get install -y imagemagick
+      - name: Collaudo del nucleo
+        run: dotnet run --project tests/CadastralMap.Tests -c Release -- "$RUNNER_TEMP/out"
+      - name: Pacchetti .deb e .tar.gz
+        run: packaging/linux.sh "${VERSIONE#v}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: |
+            dist/*.deb
+            dist/*.tar.gz
+
+  release:
+    needs: [windows, macos, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: pacchetti, merge-multiple: true }
+      - name: Allega alla release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.versione && format('v{0}', github.event.inputs.versione) || github.ref_name }}
+          name: CADASTRAL-MAP ${{ github.event.inputs.versione || github.ref_name }}
+          files: pacchetti/*
+          fail_on_unmatched_files: false

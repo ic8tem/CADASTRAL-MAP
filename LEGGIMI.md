@@ -1,6 +1,6 @@
-# CADASTRAL-MAP 1.0.10
+# CADASTRAL-MAP 1.0.11
 
-Mappa catastale per Windows 10/11 con ricerca per comune, foglio e particella ed esportazione in scala
+Mappa catastale per Windows 10/11, macOS e Linux con ricerca per comune, foglio e particella ed esportazione in scala
 (PDF vettoriale e DXF da AutoCAD 2000 a 2018) per l'inserimento nei disegni.
 
 ## Compilazione
@@ -9,13 +9,13 @@ Requisiti sul PC:
 - .NET 10 SDK (https://dotnet.microsoft.com/download)
 - Inno Setup 6 (https://jrsoftware.org/isdl.php), solo per creare l'installatore
 
-Doppio clic su **`build.bat`** (oppure, da PowerShell: `.\build.ps1 -Version 1.0.10`).
+Doppio clic su **`build.bat`** (oppure, da PowerShell: `.\build.ps1 -Version 1.0.11`).
 
 Lo script:
 1. collauda il nucleo di calcolo (proiezioni, lettura WFS, PDF e DXF): deve finire con `0 FALLITI`;
 2. compila il programma per win-x64 con .NET incluso (cartella `publish`);
 3. scarica il programma d'installazione ufficiale di Microsoft WebView2 (`installer\redist`);
-4. crea `installer\Output\CADASTRAL-MAP-Setup-1.0.10.exe`.
+4. crea `installer\Output\CADASTRAL-MAP-Setup-1.0.11.exe`.
 
 Per provare senza installatore: `dotnet run --project src\CadastralMap.App`.
 
@@ -54,6 +54,7 @@ errori in `%APPDATA%\CADASTRAL-MAP\errori.log`.
 - **1.0.8** – Google Satellite già presente nell'elenco dei fondi (si sceglie a mano, la scelta automatica non lo usa); eventuali copie importate nella 1.0.7 vengono tolte.
 - **1.0.9** – `build.ps1` controlla il .NET 10 SDK e, se manca, lo installa da solo con winget (errore NETSDK1045).
 - **1.0.10** – DXF: la foto aerea e le vestizioni della mappa catastale sono già collegate nel disegno come immagini, sui layer FOTO_AEREA e MAPPA_CATASTALE, sotto alle linee (i file JPG/PNG vanno tenuti nella cartella del DXF).
+- **1.0.11** – Versioni per macOS (Apple Silicon e Intel, .dmg) e Linux (.deb e .tar.gz) oltre a Windows; su macOS e Linux SISTER si apre nel browser con i dati dell'immobile copiati negli appunti. Gli installabili vengono compilati su GitHub ad ogni release.
 - **1.0.5** – Il fondo si cambia anche con un clic sulla scritta della foto nella barra in basso.
 - **1.0.4** – Esportazione: secondi trascorsi e pagine scaricate in tempo reale, limite di 60 s per tentativo, registro delle richieste in `%APPDATA%\\CADASTRAL-MAP\\rete.log`; voci DXF più corte.
 - **1.0.3** – La foto si vede dentro le particelle (riempimento crema del catasto reso trasparente, disattivabile in Opzioni); testi del riquadro di ricerca non più tagliati; pulsanti di zoom spostati sopra la scritta © dell'Agenzia.

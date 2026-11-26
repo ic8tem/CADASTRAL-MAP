@@ -69,7 +69,11 @@ public static class AppServices
             if (string.IsNullOrEmpty(Settings.EsriKeyProtetta)) return null;
             try
             {
+#if WINDOWS
                 var data = ProtectedData.Unprotect(Convert.FromBase64String(Settings.EsriKeyProtetta), Entropy, DataProtectionScope.CurrentUser);
+#else
+                var data = Convert.FromBase64String(Settings.EsriKeyProtetta);
+#endif
                 return Encoding.UTF8.GetString(data);
             }
             catch { return null; }
@@ -77,7 +81,12 @@ public static class AppServices
         set
         {
             if (string.IsNullOrWhiteSpace(value)) { Settings.EsriKeyProtetta = null; return; }
+#if WINDOWS
             var data = ProtectedData.Protect(Encoding.UTF8.GetBytes(value.Trim()), Entropy, DataProtectionScope.CurrentUser);
+#else
+            // macOS/Linux: niente DPAPI, la chiave resta nel file delle impostazioni del profilo utente
+            var data = Encoding.UTF8.GetBytes(value.Trim());
+#endif
             Settings.EsriKeyProtetta = Convert.ToBase64String(data);
         }
     }

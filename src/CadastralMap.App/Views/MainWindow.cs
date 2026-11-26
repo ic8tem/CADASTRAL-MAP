@@ -887,7 +887,7 @@ public sealed class MainWindow : Window
 
     private static void OpenFolder(string path)
     {
-        try { Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true }); } catch { }
+        Piattaforma.MostraFile(path);
     }
 
     // ================================================================== altre finestre
@@ -914,6 +914,13 @@ public sealed class MainWindow : Window
     private void OpenSister()
     {
         var target = _selList.SelectedItem as SelItem ?? _sel.FirstOrDefault();
+        if (!Piattaforma.Windows && target?.F is { } f)
+        {
+            // fuori da Windows SISTER si apre nel browser: copio i dati da inserire
+            string testo = $"{AppServices.Comuni.ByCode(f.Ref?.CodiceComune ?? "")?.Nome ?? f.AdministrativeUnit} – foglio {f.Ref?.FoglioLabel} – particella {f.Label}";
+            var cbs = TopLevel.GetTopLevel(this)?.Clipboard; if (cbs != null) _ = cbs.SetTextAsync(testo);
+            _ = Dialogs.Info(this, "Visura SISTER", "SISTER si apre nel browser: accedi con SPID o CIE e inserisci i dati dell'immobile (copiati negli appunti):\n\n" + testo);
+        }
         Sister.SisterHost.Open(target?.F, S.SisterTieniSessione);
     }
 }

@@ -2,10 +2,10 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net10.0-windows10.0.17763.0</TargetFramework>
-    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
-    <UseWindowsForms>true</UseWindowsForms>
-    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <SuWindows>$([MSBuild]::IsOSPlatform('Windows'))</SuWindows>
+    <!-- Windows: finestra SISTER con WinForms + WebView2. macOS e Linux: solo Avalonia -->
+    <TargetFramework Condition="'$(SuWindows)' == 'true'">net10.0-windows10.0.17763.0</TargetFramework>
+    <TargetFramework Condition="'$(SuWindows)' != 'true'">net10.0</TargetFramework>
     <!-- il pacchetto WebView2 porta anche la parte WPF, non usata -->
     <NoWarn>$(NoWarn);MSB3277</NoWarn>
     <!-- niente using impliciti: WinForms e Avalonia hanno tipi con lo stesso nome -->
@@ -17,12 +17,9 @@
     <Product>CADASTRAL-MAP</Product>
     <Authors>Costantino Cerrotta</Authors>
     <Copyright>© 2026 Costantino Cerrotta</Copyright>
-    <Version>1.0.10</Version>
-    <FileVersion>1.0.10.0</FileVersion>
-    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Version>1.0.11</Version>
+    <FileVersion>1.0.11.0</FileVersion>
     <ApplicationIcon>Assets\cadastral-map.ico</ApplicationIcon>
-    <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
-    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
     <PublishSingleFile>false</PublishSingleFile>
     <PublishReadyToRun>false</PublishReadyToRun>
@@ -30,12 +27,28 @@
     <SatelliteResourceLanguages>it;en</SatelliteResourceLanguages>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(SuWindows)' == 'true'">
+    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(SuWindows)' == 'true'">
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.*" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(SuWindows)' != 'true'">
+    <Compile Remove="Sister\**" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="11.3.*" />
     <PackageReference Include="Avalonia.Desktop" Version="11.3.*" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.*" />
     <PackageReference Include="Avalonia.Fonts.Inter" Version="11.3.*" />
-    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.*" />
   </ItemGroup>
 
   <ItemGroup>
@@ -46,8 +59,4 @@
     <AvaloniaResource Include="Assets\cadastral-map.ico" />
   </ItemGroup>
 
-  <!-- Nel repository l'icona è salvata in base64: la ricrea prima della compilazione se manca -->
-  <Target Name="RicreaIcona" BeforeTargets="PrepareForBuild" Condition="!Exists('$(MSBuildProjectDirectory)\Assets\cadastral-map.ico')">
-    <Exec Command="powershell -NoProfile -Command &quot;[IO.File]::WriteAllBytes('$(MSBuildProjectDirectory)\Assets\cadastral-map.ico',[Convert]::FromBase64String((Get-Content '$(MSBuildProjectDirectory)\Assets\cadastral-map.ico.b64' -Raw)))&quot;" />
-  </Target>
 </Project>
