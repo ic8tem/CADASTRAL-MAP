@@ -47,6 +47,8 @@ public sealed class MapControl : Control
     public IReadOnlyList<CadFeature> Selezione { get; set; } = Array.Empty<CadFeature>();
     /// <summary>Particella identificata con un clic (contorno tratteggiato).</summary>
     public CadFeature? Identificata { get; set; }
+    /// <summary>Punti fiduciali dai CXF caricati (mostrati sotto 1:10.000).</summary>
+    public List<(string Nome, double Lat, double Lon)> Fiduciali { get; set; } = new();
     public Color ColoreSelezione { get; set; } = Color.FromRgb(0x00, 0x57, 0xD9);
 
     private readonly HashSet<string> _fontiGuaste = new();
@@ -124,6 +126,35 @@ public sealed class MapControl : Control
             }
             if (MostraCatasto && _catasto != null) DrawPlaced(ctx, _catasto, OpacitaCatasto);
             DrawSelezione(ctx);
+            DrawFiduciali(ctx);
+        }
+    }
+
+    private void DrawFiduciali(DrawingContext ctx)
+    {
+        if (Fiduciali.Count == 0 || ScalaVideo > 10000) return;
+        var red = new SolidColorBrush(Color.FromRgb(0xD0, 0x1C, 0x1C));
+        var pen = new Pen(Brushes.White, 1.2);
+        var tf = new Typeface(FontFamily.Default, FontStyle.Normal, FontWeight.SemiBold);
+        bool etichette = ScalaVideo <= 4000;
+        foreach (var (nome, lat, lon) in Fiduciali)
+        {
+            var p = LonLatToScreen(lat, lon);
+            if (p.X < -20 || p.Y < -20 || p.X > Bounds.Width + 20 || p.Y > Bounds.Height + 20) continue;
+            var g = new StreamGeometry();
+            using (var gc = g.Open())
+            {
+                gc.BeginFigure(new Point(p.X, p.Y - 7), true);
+                gc.LineTo(new Point(p.X + 6, p.Y + 4));
+                gc.LineTo(new Point(p.X - 6, p.Y + 4));
+                gc.EndFigure(true);
+            }
+            ctx.DrawGeometry(red, pen, g);
+            if (!etichette) continue;
+            var t = new FormattedText(nome, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, tf, 11, red);
+            var r = new Rect(p.X + 8, p.Y - t.Height / 2 - 1, t.Width + 6, t.Height + 2);
+            ctx.DrawRectangle(new SolidColorBrush(Color.FromArgb(210, 255, 255, 255)), null, r, 2, 2);
+            ctx.DrawText(t, new Point(r.X + 3, r.Y + 1));
         }
     }
 

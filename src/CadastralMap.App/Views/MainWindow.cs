@@ -168,6 +168,10 @@ public sealed class MainWindow : Window
         {
             _map.Refresh(); UpdatePaper(); _map.Focus();
             AggiornaCassini();
+            AggiornaFiduciali();
+            var vecchi = CxfImport.DaAggiornare();
+            if (vecchi.Count > 0)
+                _searchStatus.Text = $"CXF caricati da più di 6 mesi ({string.Join(", ", vecchi.Select(v => v.NomeMappa))}): riscaricali dal servizio dell'Agenzia per avere fiduciali e particelle aggiornati.";
             // controllo degli aggiornamenti su GitHub (una volta al giorno, dopo qualche secondo)
             DispatcherTimer.RunOnce(() => _ = AggiornamentiUi.ControllaAsync(this, false, t => _exportStatus.Text = t, Close), TimeSpan.FromSeconds(4));
         };
@@ -345,6 +349,10 @@ public sealed class MainWindow : Window
         var bCassini = new Button { Content = "Cassini-Soldner: punti fiduciali…", FontSize = 12, HorizontalAlignment = HorizontalAlignment.Stretch };
         bCassini.Click += (_, _) => OpenCassini();
         expPanel.Children.Add(bCassini);
+        var bCxf = new Button { Content = "Carica fogli CXF (facoltativo)…", FontSize = 12, HorizontalAlignment = HorizontalAlignment.Stretch };
+        ToolTip.SetTip(bCxf, "File CXF scaricati gratis dal servizio \"Consultazione dei fogli di mappa catastale\" dell'Agenzia delle Entrate: aggiungono i punti fiduciali e l'aggancio automatico alle coordinate catastali.");
+        bCxf.Click += (_, _) => _ = CaricaCxf();
+        expPanel.Children.Add(bCxf);
         exp.Content = expPanel;
 
         var btns = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), ColumnSpacing = 6 };
@@ -956,6 +964,17 @@ public sealed class MainWindow : Window
     }
 
     public string? ComuneCorrente => _comune?.Codice;
+
+    public void Stato(string testo) => _searchStatus.Text = testo;
+
+    /// <summary>Punti fiduciali dei CXF in uso, disegnati sulla mappa.</summary>
+    public void AggiornaFiduciali()
+    {
+        _map.Fiduciali = S.FogliCxf.Where(f => f.Usa).SelectMany(f => f.Fiduciali).Select(f => (f.Nome, f.Lat, f.Lon)).ToList();
+        _map.InvalidateVisual();
+    }
+
+    public Task CaricaCxf() => CxfImport.ImportaAsync(this, this);
 
     /// <summary>Il prossimo clic sulla mappa prende un punto, agganciato allo spigolo di particella più vicino.</summary>
     public void CatturaPunto(Action<double, double, string> fatto, Action<string> stato)

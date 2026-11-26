@@ -26,9 +26,34 @@ public sealed class AggancioCassini
     public string? CodiceComune { get; set; }
     public List<PuntoAggancio> Punti { get; set; } = new();
 
+    /// <summary>Aggancio automatico da CXF: parametri fissi [A, B, C, D, zona, scarto medio, spigoli usati, E centro, N centro]; null se a punti.</summary>
+    public double[]? Fissi { get; set; }
+    /// <summary>Descrizione della provenienza (es. "CXF B696_000400, 1.234 spigoli").</summary>
+    public string? Fonte { get; set; }
+
     /// <summary>Calcola la trasformazione dal fuso UTM indicato alle coordinate catastali.</summary>
-    public Helmert2D? Calcola(int zona) =>
-        Helmert2D.Stima(Punti.Where(p => p.Usa && p.Completo).Select(p => { var (e, n) = p.Utm(zona); return (e, n, p.CsY, p.CsX); }).ToList());
+    public Helmert2D? Calcola(int zona)
+    {
+        if (Fissi is { Length: >= 7 } f)
+        {
+            var h = new Helmert2D { A = f[0], B = f[1], C = f[2], D = f[3], NumeroPunti = (int)f[6], ScartoQuadraticoMedio = f[5] };
+            int z0 = (int)f[4];
+            if (z0 == zona) return h;
+            // altro fuso: ristimo su una griglia di punti attorno al centro del foglio
+            var pts = new List<(double, double, double, double)>();
+            double c0e = f.Length >= 9 ? f[7] : h.Inversa(0, 0).E, c0n = f.Length >= 9 ? f[8] : h.Inversa(0, 0).N;
+            foreach (var de in new[] { -2000.0, 0, 2000 })
+                foreach (var dn in new[] { -2000.0, 0, 2000 })
+                {
+                    double e = c0e + de, n = c0n + dn;
+                    var (cy, cx) = h.Applica(e, n);
+                    var (e2, n2) = Crs.UtmToUtm(z0, zona, e, n);
+                    pts.Add((e2, n2, cy, cx));
+                }
+            return Helmert2D.Stima(pts);
+        }
+        return Helmert2D.Stima(Punti.Where(p => p.Usa && p.Completo).Select(p => { var (e, n) = p.Utm(zona); return (e, n, p.CsY, p.CsX); }).ToList());
+    }
 }
 
 /// <summary>

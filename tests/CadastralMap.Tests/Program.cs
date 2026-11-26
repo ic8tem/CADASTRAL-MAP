@@ -200,6 +200,44 @@ Console.WriteLine("== Aggancio reale: Capri, PF dalle monografie e spigoli della
         $"{(hr.Scala - 1) * 1e6:0} ppm, {hr.RotazioneGradi:0.0000}°");
 }
 
+Console.WriteLine("== CXF: lettura e aggancio automatico");
+{
+    // CXF sintetico: le 3 particelle di prova portate in un sistema catastale locale noto, con assi X=Nord, Y=Est come nelle monografie
+    double ang = 0.565 * Math.PI / 180, sc = 0.999905;
+    double A = sc * Math.Cos(ang), B = sc * Math.Sin(ang), C = -431500, D = -4482800;
+    (double Est, double Nord) Vero(double e, double n) => (A * e - B * n + C, B * e + A * n + D);
+    var sb = new System.Text.StringBuilder();
+    sb.AppendLine("MAPPA").AppendLine("B696_000400").AppendLine("2000");
+    var inv = CultureInfo.InvariantCulture;
+    foreach (var f in page.Features)
+    {
+        var ring = f.Polygons.OrderByDescending(p => p.Area()).First().Exterior;
+        var pts = ring.Select(q => { var (e, n) = Crs.ToUtm(33, q.Y, q.X); return Vero(e, n); }).ToList();
+        sb.AppendLine("BORDO").AppendLine(f.Label).AppendLine("1").AppendLine("0").AppendLine("0").AppendLine("0").AppendLine("0").AppendLine("0").AppendLine("0").AppendLine(pts.Count.ToString());
+        foreach (var (est, nord) in pts) sb.AppendLine(nord.ToString("0.000", inv)).AppendLine(est.ToString("0.000", inv));
+    }
+    var f0 = page.Features[0].Polygons[0].Exterior[0];
+    var (pe, pn) = Crs.ToUtm(33, f0.Y, f0.X);
+    var (pfE, pfN) = Vero(pe, pn);
+    sb.AppendLine("TESTO").AppendLine("prova").AppendLine("1").AppendLine("0").AppendLine("10").AppendLine("10");
+    sb.AppendLine("FIDUCIALE").AppendLine("12").AppendLine("PF").AppendLine(pfN.ToString("0.000", inv)).AppendLine(pfE.ToString("0.000", inv)).AppendLine("0").AppendLine("0");
+    sb.AppendLine("LINEA").AppendLine("1").AppendLine("2").AppendLine("0").AppendLine("0").AppendLine("1").AppendLine("1");
+    sb.AppendLine("EOF");
+    var cxf = CxfFoglio.Leggi(new StringReader(sb.ToString()));
+    Check("CXF letto", cxf.Particelle.Count() == page.Features.Count && cxf.Fiduciali.Count == 1 && cxf.Testi == 1 && cxf.Linee == 1 && cxf.NumeroFoglio == 4);
+    Check("CXF: sistema catastale riconosciuto", cxf.Sistema == SistemaCxf.CatastaleLocale);
+    var es = CxfAnalisi.Analizza(cxf, page.Features);
+    Check("CXF: aggancio automatico trovato", es.Aggancio != null && es.Problema == null, es.Problema ?? "");
+    if (es.Aggancio != null)
+    {
+        Check("CXF: scala, rotazione e scarto", Math.Abs(es.Aggancio.Scala - sc) < 2e-5 && Math.Abs(es.Aggancio.RotazioneGradi - 0.565) < 0.001 && es.ScartoMedio < 0.01,
+            $"{(es.Aggancio.Scala - 1) * 1e6:0} ppm, {es.Aggancio.RotazioneGradi:0.0000}°, sqm {es.ScartoMedio:0.000} m su {es.VerticiUsati} spigoli");
+        var pf = es.Fiduciali[0];
+        var (ue, un) = Crs.ToUtm(33, pf.Lat, pf.Lon);
+        Check("CXF: fiduciale riportato in mappa", Math.Abs(ue - pe) < 0.01 && Math.Abs(un - pn) < 0.01 && pf.Nome == "PF12/0040" && Math.Abs(pf.CsX!.Value - pfN) < 1e-3, $"{pf.Nome} dE {ue - pe:0.000} dN {un - pn:0.000} dX {pf.CsX - pfN:0.000}");
+    }
+}
+
 Console.WriteLine("== Ritaglio DXF");
 var sq = new[] { new PointD(-5, -5), new PointD(5, -5), new PointD(5, 5), new PointD(-5, 5), new PointD(-5, -5) };
 var cl = DxfExporter.ClipRing(sq, new BBox(0, -10, 10, 10));

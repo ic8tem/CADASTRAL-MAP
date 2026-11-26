@@ -39,6 +39,17 @@ internal sealed class CassiniWindow : Window
                    "vengono mostrati gli scarti. Usa punti ben distribuiti attorno alla zona da esportare e scarta quelli \"da non utilizzare\".",
         });
 
+        var cxfRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var bCxf = new Button { Content = "Carica fogli CXF (facoltativo)…" };
+        bCxf.Click += async (_, _) => { await CxfImport.ImportaAsync(this, _main); RicaricaElenco(); };
+        cxfRow.Children.Add(bCxf);
+        cxfRow.Children.Add(new TextBlock
+        {
+            VerticalAlignment = VerticalAlignment.Center, FontSize = 11, TextWrapping = TextWrapping.Wrap, MaxWidth = 560,
+            Text = "In alternativa ai punti presi a mano: con il CXF del foglio, scaricato gratis dall'Area riservata dell'Agenzia (\"Consultazione dei fogli di mappa catastale\", sistema catastale), l'aggancio si calcola da solo su tutti gli spigoli.",
+        });
+        p.Children.Add(cxfRow);
+
         var top = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         var nuovo = new Button { Content = "Nuovo aggancio" };
         var elimina = new Button { Content = "Elimina" };
@@ -157,6 +168,18 @@ internal sealed class CassiniWindow : Window
     {
         _righe.Children.Clear();
         if (_ag == null) return;
+        if (_ag.Fissi != null)
+        {
+            var hf = _ag.Calcola((int)_ag.Fissi[4]);
+            _righe.Children.Add(new TextBlock
+            {
+                TextWrapping = TextWrapping.Wrap, FontSize = 12,
+                Text = $"Aggancio automatico da {_ag.Fonte}." + (hf != null ? $" Rotazione {hf.RotazioneGradi.ToString("0.0000", It)}°, scala {((hf.Scala - 1) * 1e6).ToString("+0;-0", It)} ppm." : "") +
+                       " È già pronto: nell'esportazione DXF scegli l'origine \"Cassini-Soldner catastale\". Per aggiornarlo ricarica il CXF del foglio.",
+            });
+            _esito.Text = "";
+            return;
+        }
         var usati = _ag.Punti.Where(q => q.Usa && q.Completo).ToList();
         foreach (var pt in _ag.Punti.ToList())
         {

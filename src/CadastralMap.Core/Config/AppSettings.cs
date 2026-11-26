@@ -98,6 +98,9 @@ public sealed class AppSettings
 
     public CadastralMap.Core.Geo.AggancioCassini? Aggancio => AgganciCassini.FirstOrDefault(a => a.Nome == AggancioAttivo);
 
+    /// <summary>Fogli CXF caricati dall'utente (facoltativi) e loro uso nella visualizzazione.</summary>
+    public List<CxfImportato> FogliCxf { get; set; } = new();
+
     [JsonIgnore]
     public StyleSet Stile => Stili.FirstOrDefault(s => s.Nome == StileAttivo) ?? Stili.FirstOrDefault() ?? StyleSet.Predefinito();
 
@@ -134,4 +137,19 @@ public sealed class AppSettings
         }
         catch { }
     }
+}
+
+/// <summary>Foglio CXF analizzato: fiduciali, aggancio e dati per il controllo dell'aggiornamento.</summary>
+public sealed class CxfImportato
+{
+    public string NomeMappa { get; set; } = "";
+    public string Comune { get; set; } = "";
+    public int Foglio { get; set; }
+    public string? File { get; set; }
+    public DateTime Caricato { get; set; } = DateTime.Now;
+    public string Sistema { get; set; } = "";
+    public bool Usa { get; set; } = true;
+    public string? Aggancio { get; set; }
+    public List<CadastralMap.Core.Catasto.FiducialeTrovato> Fiduciali { get; set; } = new();
+    public List<string> Particelle { get; set; } = new();
 }
