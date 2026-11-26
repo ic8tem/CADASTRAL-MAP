@@ -187,6 +187,19 @@ Console.WriteLine("== Aggancio Cassini-Soldner");
     Check("DXF Cassini-Soldner scritto", ms.Length > 5000 && rc.Epsg == null, rc.Sistema);
 }
 
+Console.WriteLine("== Aggancio reale: Capri, PF dalle monografie e spigoli della mappa AdE");
+{
+    var ag = new AggancioCassini { Nome = "Capri" };
+    // PF12/0040 (part. 455, spigolo SO fabbricato), PF14/0010 (part. 133), PF19/0020 (part. 1472)
+    ag.Punti.Add(new PuntoAggancio { Nome = "PF12/4", CsX = 4829.593, CsY = 4295.851, Lat = 40.5469286, Lon = 14.2353716 });
+    ag.Punti.Add(new PuntoAggancio { Nome = "PF14/1", CsX = 5793.4, CsY = 4047, Lat = 40.5556145, Lon = 14.2324460 });
+    ag.Punti.Add(new PuntoAggancio { Nome = "PF19/2", CsX = 5722.710, CsY = 4281.900, Lat = 40.5549753, Lon = 14.2352190 });
+    var hr = ag.Calcola(33)!;
+    Check("Capri: scarti sotto 5 cm", hr.Scarti.All(x => x < 0.05), string.Join(" ", hr.Scarti.Select(x => x.ToString("0.000"))));
+    Check("Capri: scala entro 200 ppm, rotazione ~0,57°", Math.Abs(hr.Scala - 1) < 2e-4 && Math.Abs(hr.RotazioneGradi - 0.565) < 0.01,
+        $"{(hr.Scala - 1) * 1e6:0} ppm, {hr.RotazioneGradi:0.0000}°");
+}
+
 Console.WriteLine("== Ritaglio DXF");
 var sq = new[] { new PointD(-5, -5), new PointD(5, -5), new PointD(5, 5), new PointD(-5, 5), new PointD(-5, -5) };
 var cl = DxfExporter.ClipRing(sq, new BBox(0, -10, 10, 10));
