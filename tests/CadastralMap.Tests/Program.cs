@@ -148,6 +148,17 @@ Console.WriteLine("== DXF con immagini collegate");
     File.WriteAllText(Path.Combine(outDir, "img_extent.txt"), FormattableString.Invariant($"{e.MinX} {e.MinY} {e.MaxX} {e.MaxY}"));
 }
 
+Console.WriteLine("== File .prj IGM");
+foreach (var e in new[] { 7791, 7792, 7793, 3003, 3004 })
+    Check($"prj {e}", PrjIgm.Testo(e)?.StartsWith("PROJCS[") == true);
+using (var ms = new MemoryStream())
+{
+    var r1 = DxfExporter.Export(model, "R2018", OrigineDxf.Utm, ms, bar);
+    var r2 = DxfExporter.Export(model, "R2018", OrigineDxf.GaussBoaga, new MemoryStream(), bar);
+    var r3 = DxfExporter.Export(model, "R2018", OrigineDxf.BaricentroSelezione, new MemoryStream(), bar);
+    Check("EPSG UTM 33 = 7792, GB Est = 3004, locale nessuno", r1.Epsg == 7792 && r2.Epsg == 3004 && r3.Epsg == null, $"{r1.Sistema} | {r2.Sistema}");
+}
+
 Console.WriteLine("== Ritaglio DXF");
 var sq = new[] { new PointD(-5, -5), new PointD(5, -5), new PointD(5, 5), new PointD(-5, 5), new PointD(-5, -5) };
 var cl = DxfExporter.ClipRing(sq, new BBox(0, -10, 10, 10));

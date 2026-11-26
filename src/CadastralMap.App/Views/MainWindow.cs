@@ -864,8 +864,12 @@ public sealed class MainWindow : Window
                 ExportMsg("Collego le immagini al DXF…");
                 res = await Task.Run(() => { using var fs = File.Create(path); return DxfExporter.Export(model, version, origine, fs, bar, imgs.Immagini); }, ct);
             }
+            // file .prj ufficiali IGM accanto al DXF e alle immagini (non per l'origine locale)
+            bool prj = PrjIgm.ScriviAccanto(path, res.Epsg);
+            foreach (var f in imgs.Files) PrjIgm.ScriviAccanto(f, res.Epsg);
             SetBusy(false, $"DXF salvato: {Path.GetFileName(path)}");
             string msg = $"Sistema: {res.Sistema}. Unità: metri (inserisci in AutoCAD in scala 1:1).\n\n{path}";
+            if (prj) msg += $"\n\nSistema di riferimento salvato in {Path.GetFileName(Path.ChangeExtension(path, ".prj"))} (file .prj ufficiale IGM, EPSG {res.Epsg}).";
             if (origine == OrigineDxf.BaricentroSelezione)
                 msg += $"\n\nOrigine 0,0 = UTM {req.Zone}N E {res.OffsetE.ToString("N2", It)} N {res.OffsetN.ToString("N2", It)} (riportata anche nel livello Cartiglio).";
             if (res.ColoriConvertiti) msg += "\n\nIl formato AutoCAD 2000 non supporta i colori RGB: sono stati convertiti nei colori standard di AutoCAD più vicini.";

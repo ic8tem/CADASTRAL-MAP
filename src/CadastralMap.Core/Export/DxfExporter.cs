@@ -10,6 +10,32 @@ public sealed class DxfExportResult
     public double OffsetN { get; init; }
     public string Sistema { get; init; } = "";
     public bool ColoriConvertiti { get; init; }
+    /// <summary>Codice EPSG del sistema del DXF (null per l'origine locale).</summary>
+    public int? Epsg { get; init; }
+}
+
+/// <summary>File .prj ufficiali dell'IGM (nota EPSG, gennaio 2022) per i sistemi usati nell'esportazione.</summary>
+public static class PrjIgm
+{
+    /// <summary>EPSG raccomandato dall'IGM: RDN2008 / UTM (E-N) 7791–7793, Monte Mario / Italy zone 1–2 3003–3004.</summary>
+    public static int? EpsgUtm(int zone) => zone switch { 32 => 7791, 33 => 7792, 34 => 7793, _ => null };
+    public static int EpsgGaussBoaga(Crs.Fuso fuso) => fuso == Crs.Fuso.Est ? 3004 : 3003;
+
+    public static string? Testo(int epsg)
+    {
+        using var s = typeof(PrjIgm).Assembly.GetManifestResourceStream($"CadastralMap.Core.Resources.prj.{epsg}.prj");
+        if (s == null) return null;
+        using var r = new StreamReader(s);
+        return r.ReadToEnd();
+    }
+
+    /// <summary>Scrive accanto al file un .prj con lo stesso nome (es. disegno.dxf → disegno.prj).</summary>
+    public static bool ScriviAccanto(string file, int? epsg)
+    {
+        if (epsg is not int e || Testo(e) is not string t) return false;
+        File.WriteAllText(Path.ChangeExtension(file, ".prj"), t);
+        return true;
+    }
 }
 
 /// <summary>Immagine collegata al DXF: file accanto al disegno, angoli in UTM (alto-sinistra, alto-destra, basso-sinistra).</summary>
@@ -40,6 +66,7 @@ public static class DxfExporter
         Func<double, double, (double X, double Y)> T;
         double offE = 0, offN = 0;
         string sistema;
+        int? epsg = null;
         switch (origine)
         {
             case OrigineDxf.GaussBoaga:
@@ -58,7 +85,8 @@ public static class DxfExporter
                 var c = m.Extent.Center;
                 var gc = Crs.ToGaussBoaga(Crs.FromUtm(zone, c.X, c.Y).Lat, Crs.FromUtm(zone, c.X, c.Y).Lon);
                 fuso = gc.Fuso;
-                sistema = $"Gauss-Boaga Roma40 fuso {(gc.Fuso == Crs.Fuso.Est ? "Est" : "Ovest")}" + (gc.Precise ? " (grigliato IGM)" : " (7 parametri, ±1–3 m)");
+                epsg = PrjIgm.EpsgGaussBoaga(gc.Fuso);
+                sistema = $"Gauss-Boaga Roma40 fuso {(gc.Fuso == Crs.Fuso.Est ? "Est" : "Ovest")} · EPSG {epsg}" + (gc.Precise ? " (grigliato IGM)" : " (7 parametri, ±1–3 m)");
                 break;
             }
             case OrigineDxf.BaricentroSelezione:
@@ -71,7 +99,8 @@ public static class DxfExporter
             }
             default:
                 T = (e, n) => (e, n);
-                sistema = $"ETRS89/RDN2008 UTM {m.Zone}N";
+                epsg = PrjIgm.EpsgUtm(m.Zone);
+                sistema = $"RDN2008 / UTM {m.Zone}N" + (epsg != null ? $" · EPSG {epsg}" : "");
                 break;
         }
 
@@ -182,7 +211,7 @@ public static class DxfExporter
         }
 
         dxf.Save(output);
-        return new DxfExportResult { OffsetE = offE, OffsetN = offN, Sistema = sistema, ColoriConvertiti = dxf.ColoriConvertiti };
+        return new DxfExportResult { OffsetE = offE, OffsetN = offN, Sistema = sistema, ColoriConvertiti = dxf.ColoriConvertiti, Epsg = epsg };
     }
 
     /// <summary>Ritaglia un anello chiuso sul rettangolo (Liang–Barsky per lato), restituendo i tratti interni.</summary>
