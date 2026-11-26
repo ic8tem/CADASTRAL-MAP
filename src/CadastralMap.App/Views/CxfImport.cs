@@ -41,8 +41,12 @@ internal static class CxfImport
             return;
         }
 
-        foreach (var cxf in fogli)
+        // lo stesso foglio può arrivare in due sistemi: catastale + già georeferito (es. ETRF2000)
+        foreach (var gruppo in fogli.GroupBy(f => f.NomeMappa))
         {
+            var locale = gruppo.FirstOrDefault(f => f.Sistema == SistemaCxf.CatastaleLocale);
+            var geo = gruppo.FirstOrDefault(f => f.Sistema != SistemaCxf.CatastaleLocale);
+            var cxf = locale ?? geo!;
             var comune = AppServices.Comuni.ByCode(cxf.CodiceComune);
             if (comune == null || cxf.NumeroFoglio is not int nf)
             {
@@ -53,17 +57,8 @@ internal static class CxfImport
             CxfEsito esito;
             try
             {
-                var online = await Task.Run(async () =>
-                {
-                    var zoning = await AppServices.Catasto.FogliAsync(comune, CancellationToken.None);
-                    var miei = zoning.Where(z => z.Ref?.Foglio == nf).ToList();
-                    if (miei.Count == 0) return new List<CadFeature>();
-                    var box = miei.Aggregate(BBox.Empty, (b, z) => b.Union(z.Bounds));
-                    var parts = await AppServices.Ade.GetFeaturesAsync("CP:CadastralParcel", box, CancellationToken.None);
-                    return parts.Where(p => p.Ref?.CodiceComune == comune.Codice && p.Ref?.Foglio == nf)
-                                .GroupBy(p => p.RefText).Select(g => g.First()).ToList();
-                });
-                esito = await Task.Run(() => CxfAnalisi.Analizza(cxf, online));
+                var online = await ParticelleOnlineAsync(comune, nf);
+                esito = await Task.Run(() => locale != null && geo != null ? CxfAnalisi.AnalizzaCoppia(locale, geo, online) : CxfAnalisi.Analizza(cxf, online));
             }
             catch (Exception ex)
             {
@@ -73,26 +68,81 @@ internal static class CxfImport
             }
             main.Stato("");
 
-            string msg = Descrivi(cxf, esito, comune.Nome, nf);
-            bool utile = esito.Aggancio != null || esito.Fiduciali.Count > 0;
+            string msg = Descrivi(cxf, esito, comune.Nome, nf, gruppo.Count() > 1);
+            bool utile = esito.Georef != null;
             if (!utile)
             {
-                await Dialogs.Info(owner, $"CXF foglio {nf} di {comune.Nome}", msg + "\n\nNon c'è niente da aggiungere alla visualizzazione.");
+                await Dialogs.Info(owner, $"CXF foglio {nf} di {comune.Nome}", msg + "\n\nNon si riesce a portare il foglio sulla mappa: non viene usato.");
                 continue;
             }
-            var r = await Dialogs.Ask(owner, $"CXF foglio {nf} di {comune.Nome}", msg + "\n\nVuoi usare questi dati nella visualizzazione?",
+            var r = await Dialogs.Ask(owner, $"CXF foglio {nf} di {comune.Nome}", msg + "\n\nVuoi usare questi dati nella visualizzazione (e nel DXF)?",
                 "Usa", "Non usare");
             Registra(cxf, esito, comune, nf, r == "Usa");
         }
         S.Save();
-        main.AggiornaFiduciali();
+        main.AggiornaCxf();
         main.AggiornaCassini();
     }
 
-    private static string Descrivi(CxfFoglio cxf, CxfEsito e, string comune, int nf)
+    public static async Task<List<CadFeature>> ParticelleOnlineAsync(Comune comune, int nf, bool bypass = false) =>
+        await Task.Run(async () =>
+        {
+            var zoning = await AppServices.Catasto.FogliAsync(comune, CancellationToken.None, null, bypass);
+            var miei = zoning.Where(z => z.Ref?.Foglio == nf).ToList();
+            if (miei.Count == 0) return new List<CadFeature>();
+            var box = miei.Aggregate(BBox.Empty, (b, z) => b.Union(z.Bounds));
+            var parts = await AppServices.Ade.GetFeaturesAsync("CP:CadastralParcel", box, CancellationToken.None, bypassCache: bypass);
+            return parts.Where(p => p.Ref?.CodiceComune == comune.Codice && p.Ref?.Foglio == nf)
+                        .GroupBy(p => p.RefText).Select(g => g.First()).ToList();
+        });
+
+    public static string CartellaCxf
+    {
+        get
+        {
+            string d = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CADASTRAL-MAP", "cxf");
+            Directory.CreateDirectory(d);
+            return d;
+        }
+    }
+
+    /// <summary>
+    /// Confronta le particelle dei CXF in uso con la mappa online (una volta al giorno per foglio) e restituisce
+    /// i fogli cambiati, con la descrizione delle differenze.
+    /// </summary>
+    public static async Task<List<CxfImportato>> ControllaAggiornamentiAsync()
+    {
+        var cambiati = new List<CxfImportato>();
+        foreach (var f in S.FogliCxf.Where(f => f.Usa).ToList())
+        {
+            if ((DateTime.Now - f.UltimoControllo).TotalHours < 20) { if (!string.IsNullOrEmpty(f.Cambiamenti)) cambiati.Add(f); continue; }
+            var comune = AppServices.Comuni.ByCode(f.Comune);
+            if (comune == null) continue;
+            try
+            {
+                var online = await ParticelleOnlineAsync(comune, f.Foglio);
+                if (online.Count == 0) continue;
+                string K(string c) => c.Trim().TrimEnd('+').TrimStart('0').ToUpperInvariant();
+                var cxfSet = f.Particelle.Select(K).ToHashSet();
+                var onSet = online.Select(o => K(o.Label)).ToHashSet();
+                var nuove = onSet.Except(cxfSet).OrderBy(x => x.Length).ThenBy(x => x).ToList();
+                var soppresse = cxfSet.Except(onSet).OrderBy(x => x.Length).ThenBy(x => x).ToList();
+                f.UltimoControllo = DateTime.Now;
+                f.Cambiamenti = nuove.Count + soppresse.Count == 0 ? null :
+                    (nuove.Count > 0 ? $"nuove online: {Elenco(nuove)}" : "") + (nuove.Count > 0 && soppresse.Count > 0 ? "; " : "") +
+                    (soppresse.Count > 0 ? $"non più online: {Elenco(soppresse)}" : "");
+                if (f.Cambiamenti != null) cambiati.Add(f);
+            }
+            catch { }
+        }
+        S.Save();
+        return cambiati;
+    }
+
+    private static string Descrivi(CxfFoglio cxf, CxfEsito e, string comune, int nf, bool coppia)
     {
         var sb = new System.Text.StringBuilder();
-        sb.Append($"File: {cxf.NomeFile} – {CxfFoglio.NomeSistema(e.Sistema)}.\n");
+        sb.Append(coppia ? $"Foglio caricato in due sistemi (catastale e georeferito): {cxf.NomeFile}.\n" : $"File: {cxf.NomeFile} – {CxfFoglio.NomeSistema(e.Sistema)}.\n");
         sb.Append($"Particelle: {e.ParticelleCxf} nel CXF, {e.ParticelleOnline} nella mappa online, {e.ParticelleComuni} in comune.");
         if (e.SoloCxf.Count > 0 || e.SoloOnline.Count > 0)
         {
@@ -105,7 +155,8 @@ internal static class CxfImport
         if (e.Aggancio != null)
         {
             var h = e.Aggancio;
-            sb.Append($"\n  • Coordinate catastali Cassini-Soldner automatiche per il foglio {nf}: calcolate su {e.VerticiUsati.ToString("N0", It)} spigoli, " +
+            sb.Append($"\n  • Coordinate catastali Cassini-Soldner automatiche per il foglio {nf}: calcolate su {e.VerticiUsati.ToString("N0", It)} spigoli " +
+                      (e.DaCoppia ? "identici nei due file, " : "confrontati con la mappa online, ") +
                       $"scarto medio {(e.ScartoMedio * 100).ToString("0.#", It)} cm (massimo {(e.ScartoMassimo * 100).ToString("0.#", It)} cm), " +
                       $"rotazione {h.RotazioneGradi.ToString("0.0000", It)}°, scala {((h.Scala - 1) * 1e6).ToString("+0;-0", It)} ppm.");
             var att = S.Aggancio;
@@ -116,10 +167,11 @@ internal static class CxfImport
         else if (e.SpostamentoMediano is double d)
             sb.Append($"\n  • Il CXF è già georeferito: le particelle distano in media {d.ToString("0.00", It)} m da quelle online.");
         if (e.Problema != null) sb.Append($"\n  • Aggancio automatico non possibile: {e.Problema}");
+        sb.Append($"\n  • Geometria originale del foglio ({e.ParticelleCxf} particelle, {cxf.Testi} testi, {cxf.Simboli} simboli, {cxf.Linee} linee) sulla mappa e, se vuoi, nel DXF al posto di quella online.");
         if (e.Fiduciali.Count > 0)
             sb.Append($"\n  • {e.Fiduciali.Count} punti fiduciali del foglio, mostrati sulla mappa sotto 1:10.000 ({Elenco(e.Fiduciali.Select(f => f.Nome).ToList())}).");
         else sb.Append("\n  • Nessun punto fiduciale nel file.");
-        if (e.Sistema != SistemaCxf.CatastaleLocale)
+        if (e.Sistema != SistemaCxf.CatastaleLocale && !e.DaCoppia)
             sb.Append("\n\nPer avere anche le coordinate catastali scarica lo stesso foglio nel sistema di riferimento catastale (Cassini-Soldner).");
         return sb.ToString();
     }
@@ -145,15 +197,18 @@ internal static class CxfImport
             });
             S.AggancioAttivo = nomeAg;
         }
+        string? salvato = null;
+        if (cxf.Testo != null)
+        {
+            salvato = Path.Combine(CartellaCxf, cxf.NomeMappa + ".cxf");
+            File.WriteAllText(salvato, cxf.Testo, System.Text.Encoding.Latin1);
+        }
         S.FogliCxf.Add(new CxfImportato
         {
+            Georef = e.Georef, FileSalvato = salvato, DaCoppia = e.DaCoppia, UltimoControllo = DateTime.Now,
             NomeMappa = cxf.NomeMappa, Comune = comune.Codice, Foglio = nf, File = cxf.NomeFile, Caricato = DateTime.Now,
             Sistema = CxfFoglio.NomeSistema(e.Sistema), Usa = usa, Aggancio = nomeAg, Fiduciali = e.Fiduciali,
             Particelle = cxf.Particelle.Select(p => p.Codice).ToList(),
         });
     }
-
-    /// <summary>Fogli in uso caricati da più di 6 mesi: vanno riscaricati.</summary>
-    public static List<CxfImportato> DaAggiornare() =>
-        S.FogliCxf.Where(f => f.Usa && (DateTime.Now - f.Caricato).TotalDays > GiorniValidita).ToList();
 }

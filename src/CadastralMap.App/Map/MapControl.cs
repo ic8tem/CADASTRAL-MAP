@@ -49,6 +49,29 @@ public sealed class MapControl : Control
     public CadFeature? Identificata { get; set; }
     /// <summary>Punti fiduciali dai CXF caricati (mostrati sotto 1:10.000).</summary>
     public List<(string Nome, double Lat, double Lon)> Fiduciali { get; set; } = new();
+    /// <summary>Geometria dei CXF in uso (mostrata sotto 1:5.000, testi sotto 1:2.000).</summary>
+    public List<CxfGeo> Cxf { get; set; } = new();
+    public bool MostraCxf { get; set; } = true;
+
+    public Point SchermoDaUtm(double e, double n)
+    {
+        var (lat, lon) = Crs.FromUtm(View.Zone, e, n);
+        return LonLatToScreen(lat, lon);
+    }
+
+    /// <summary>Fiduciale vicino al punto dello schermo (entro 10 pixel), se c'è.</summary>
+    public int FiducialeVicino(Point p)
+    {
+        if (Fiduciali.Count == 0 || ScalaVideo > 10000) return -1;
+        int best = -1; double bd = 100;
+        for (int i = 0; i < Fiduciali.Count; i++)
+        {
+            var q = LonLatToScreen(Fiduciali[i].Lat, Fiduciali[i].Lon);
+            double d = (q.X - p.X) * (q.X - p.X) + (q.Y - p.Y) * (q.Y - p.Y);
+            if (d < bd) { bd = d; best = i; }
+        }
+        return best;
+    }
     public Color ColoreSelezione { get; set; } = Color.FromRgb(0x00, 0x57, 0xD9);
 
     private readonly HashSet<string> _fontiGuaste = new();
@@ -125,8 +148,59 @@ public sealed class MapControl : Control
                 else if (_wmsFondo != null) DrawPlaced(ctx, _wmsFondo, 1.0);
             }
             if (MostraCatasto && _catasto != null) DrawPlaced(ctx, _catasto, OpacitaCatasto);
+            DrawCxf(ctx);
             DrawSelezione(ctx);
             DrawFiduciali(ctx);
+        }
+    }
+
+    private void DrawCxf(DrawingContext ctx)
+    {
+        if (!MostraCxf || Cxf.Count == 0 || ScalaVideo > 5000) return;
+        var blu = new SolidColorBrush(Color.FromRgb(0x1F, 0x3A, 0x93));
+        var pen = new Pen(blu, 1.1);
+        var penL = new Pen(blu, 0.9) { DashStyle = new DashStyle(new double[] { 4, 3 }, 0) };
+        var vista = new Rect(-50, -50, Bounds.Width + 100, Bounds.Height + 100);
+        var tf = new Typeface(FontFamily.Default, FontStyle.Normal, FontWeight.Normal);
+        foreach (var g in Cxf)
+        {
+            var gg = new StreamGeometry();
+            using (var gc = gg.Open())
+            {
+                foreach (var r in g.Bordi)
+                {
+                    if (r.Length < 2) continue;
+                    gc.BeginFigure(LonLatToScreen(r[0].Y, r[0].X), false);
+                    for (int i = 1; i < r.Length; i++) gc.LineTo(LonLatToScreen(r[i].Y, r[i].X));
+                    gc.EndFigure(true);
+                }
+            }
+            ctx.DrawGeometry(null, pen, gg);
+            var gl = new StreamGeometry();
+            using (var gc = gl.Open())
+                foreach (var r in g.Linee)
+                {
+                    if (r.Length < 2) continue;
+                    gc.BeginFigure(LonLatToScreen(r[0].Y, r[0].X), false);
+                    for (int i = 1; i < r.Length; i++) gc.LineTo(LonLatToScreen(r[i].Y, r[i].X));
+                    gc.EndFigure(false);
+                }
+            ctx.DrawGeometry(null, penL, gl);
+            foreach (var (pos, _) in g.Simboli)
+            {
+                var q = LonLatToScreen(pos.Y, pos.X);
+                if (vista.Contains(q)) ctx.DrawEllipse(null, pen, q, 2.5, 2.5);
+            }
+            if (ScalaVideo > 2000) continue;
+            double size = Math.Clamp(1.8 / View.Mpp, 9, 16);
+            foreach (var (pos, testo, ang) in g.Testi)
+            {
+                var q = LonLatToScreen(pos.Y, pos.X);
+                if (!vista.Contains(q) || string.IsNullOrWhiteSpace(testo)) continue;
+                var t = new FormattedText(testo, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, tf, size, blu);
+                var m = Matrix.CreateTranslation(-t.Width / 2, -t.Height / 2) * Matrix.CreateRotation(-ang * Math.PI / 180) * Matrix.CreateTranslation(q.X, q.Y);
+                using (ctx.PushTransform(m)) ctx.DrawText(t, new Point(0, 0));
+            }
         }
     }
 

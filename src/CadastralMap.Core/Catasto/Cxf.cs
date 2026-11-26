@@ -16,6 +16,10 @@ public sealed class CxfBordo
     public List<PointD[]> Anelli { get; } = new();
 }
 
+public sealed record CxfTesto(string Testo, double Dimensione, double Angolo, double X, double Y);
+public sealed record CxfSimbolo(string Codice, double Angolo, double X, double Y);
+public sealed record CxfLinea(string Tipo, PointD[] Punti);
+
 public sealed class CxfFiduciale
 {
     public string Numero { get; init; } = "";
@@ -32,9 +36,12 @@ public sealed class CxfFoglio
     public string ScalaOriginaria { get; set; } = "";
     public List<CxfBordo> Bordi { get; } = new();
     public List<CxfFiduciale> Fiduciali { get; } = new();
-    public int Testi { get; set; }
-    public int Simboli { get; set; }
-    public int Linee { get; set; }
+    public List<CxfTesto> TestiCxf { get; } = new();
+    public List<CxfSimbolo> SimboliCxf { get; } = new();
+    public List<CxfLinea> LineeCxf { get; } = new();
+    public int Testi => TestiCxf.Count;
+    public int Simboli => SimboliCxf.Count;
+    public int Linee => LineeCxf.Count;
     /// <summary>Metadati (file TXT nello zip dell'Agenzia), se presenti.</summary>
     public string? Metadati { get; set; }
     public string? NomeFile { get; set; }
@@ -88,7 +95,7 @@ public sealed class CxfFoglio
                 if (e.FullName.EndsWith(".cxf", StringComparison.OrdinalIgnoreCase))
                 {
                     using var r = new StreamReader(e.Open(), Encoding.Latin1);
-                    var f = Leggi(r);
+                    var f = LeggiTesto(r.ReadToEnd());
                     f.Metadati = meta; f.NomeFile = Path.GetFileName(path) + " → " + e.Name;
                     res.Add(f);
                 }
@@ -103,8 +110,7 @@ public sealed class CxfFoglio
         }
         else
         {
-            using var r = new StreamReader(path, Encoding.Latin1);
-            var f = Leggi(r);
+            var f = LeggiTesto(File.ReadAllText(path, Encoding.Latin1));
             f.NomeFile = Path.GetFileName(path);
             res.Add(f);
         }
@@ -112,6 +118,16 @@ public sealed class CxfFoglio
     }
 
     private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
+
+    /// <summary>Testo originale del file (per salvarne una copia).</summary>
+    public string? Testo { get; set; }
+
+    public static CxfFoglio LeggiTesto(string testo)
+    {
+        var f = Leggi(new StringReader(testo));
+        f.Testo = testo;
+        return f;
+    }
 
     public static CxfFoglio Leggi(TextReader r)
     {
@@ -165,8 +181,18 @@ public sealed class CxfFoglio
                     f.Bordi.Add(b);
                     break;
                 }
-                case "TESTO": Req(); Req(); Req(); Req(); Req(); f.Testi++; break;
-                case "SIMBOLO": Req(); Req(); Req(); Req(); f.Simboli++; break;
+                case "TESTO":
+                {
+                    string t = Req(); double dim = D(), ang = D(), x = D(), y = D();
+                    f.TestiCxf.Add(new CxfTesto(t, dim, ang, x, y));
+                    break;
+                }
+                case "SIMBOLO":
+                {
+                    string c = Req(); double ang = D(), x = D(), y = D();
+                    f.SimboliCxf.Add(new CxfSimbolo(c, ang, x, y));
+                    break;
+                }
                 case "FIDUCIALE":
                 {
                     string num = Req(), sim = Req();
@@ -177,10 +203,11 @@ public sealed class CxfFoglio
                 }
                 case "LINEA":
                 {
-                    Req();
+                    string tipo = Req();
                     int nv = I();
-                    for (int i = 0; i < nv; i++) { Req(); Req(); }
-                    f.Linee++;
+                    var pts = new PointD[nv];
+                    for (int i = 0; i < nv; i++) { double x = D(), y = D(); pts[i] = new PointD(x, y); }
+                    f.LineeCxf.Add(new CxfLinea(tipo, pts));
                     break;
                 }
                 case "EOF": return f;

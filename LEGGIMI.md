@@ -1,4 +1,4 @@
-# CADASTRAL-MAP 1.0.14
+# CADASTRAL-MAP 1.0.15
 
 Mappa catastale per Windows 10/11, macOS e Linux con ricerca per comune, foglio e particella ed esportazione in scala
 (PDF vettoriale e DXF da AutoCAD 2000 a 2018) per l'inserimento nei disegni.
@@ -9,13 +9,13 @@ Requisiti sul PC:
 - .NET 10 SDK (https://dotnet.microsoft.com/download)
 - Inno Setup 6 (https://jrsoftware.org/isdl.php), solo per creare l'installatore
 
-Doppio clic su **`build.bat`** (oppure, da PowerShell: `.\build.ps1 -Version 1.0.14`).
+Doppio clic su **`build.bat`** (oppure, da PowerShell: `.\build.ps1 -Version 1.0.15`).
 
 Lo script:
 1. collauda il nucleo di calcolo (proiezioni, lettura WFS, PDF e DXF): deve finire con `0 FALLITI`;
 2. compila il programma per win-x64 con .NET incluso (cartella `publish`);
 3. scarica il programma d'installazione ufficiale di Microsoft WebView2 (`installer\redist`);
-4. crea `installer\Output\CADASTRAL-MAP-Setup-1.0.14.exe`.
+4. crea `installer\Output\CADASTRAL-MAP-Setup-1.0.15.exe`.
 
 Per provare senza installatore: `dotnet run --project src\CadastralMap.App`.
 
@@ -49,6 +49,7 @@ errori in `%APPDATA%\CADASTRAL-MAP\errori.log`.
 
 ## Versioni
 
+- **1.0.15** – CXF: si può caricare lo stesso foglio in due sistemi (catastale e ETRF2000) e l'aggancio si calcola sugli spigoli identici dei due file; la geometria originale del foglio (bordi, linee, testi, simboli) si vede sulla mappa sotto 1:5.000 e, a scelta, va nel DXF al posto di quella online (layer "Linee CXF" e "Testi CXF"). All'avvio il programma confronta i fogli CXF con la mappa online e avvisa solo se sono cambiati. Clic su un punto fiduciale: coordinate catastali, UTM, Gauss-Boaga e geografiche, da copiare, e apertura del PDF della monografia dalla cartella scelta.
 - **1.0.14** – Caricamento facoltativo dei fogli CXF (anche gli zip scaricati gratis da "Consultazione dei fogli di mappa catastale" dell'Agenzia): il programma li confronta con la mappa online e mostra in un riquadro cosa si ottiene (aggancio automatico alle coordinate catastali Cassini-Soldner calcolato su tutti gli spigoli, punti fiduciali del foglio, particelle diverse tra le due mappe), poi chiede se usarli. I fiduciali compaiono sulla mappa sotto 1:10.000; dopo 6 mesi il programma ricorda di riscaricare il foglio.
 - **1.0.13** – Coordinate catastali Cassini-Soldner: nella finestra "Cassini-Soldner: punti fiduciali…" (pannello DXF) si inseriscono X e Y dei punti fiduciali dalle monografie e li si prende sulla mappa con un clic, agganciato allo spigolo di particella più vicino; il programma calcola la trasformazione (2 punti esatta, 3 o più ai minimi quadrati con gli scarti) e mostra le coordinate catastali nella barra in basso. Nuova origine DXF "Cassini-Soldner catastale" (X del disegno = Y catastale, Y del disegno = X catastale). Le crocette del DXF cadono ora sui valori tondi del sistema scelto (UTM, Gauss-Boaga o catastale).
 - **1.0.12** – Accanto al DXF (e alle immagini) viene salvato il file .prj ufficiale IGM del sistema scelto: EPSG 7791/7792/7793 per RDN2008 / UTM, 3003/3004 per Gauss-Boaga; il codice EPSG compare anche nel messaggio finale. Aggiornamenti automatici: all'avvio il programma controlla su GitHub se c'è una versione nuova e la installa (su Windows si chiude, si aggiorna e si riapre); si può disattivare o controllare a mano in Opzioni → Generale. Corretto il testo tagliato del menu Fondo.

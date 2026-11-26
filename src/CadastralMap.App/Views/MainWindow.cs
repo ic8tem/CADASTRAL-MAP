@@ -168,10 +168,8 @@ public sealed class MainWindow : Window
         {
             _map.Refresh(); UpdatePaper(); _map.Focus();
             AggiornaCassini();
-            AggiornaFiduciali();
-            var vecchi = CxfImport.DaAggiornare();
-            if (vecchi.Count > 0)
-                _searchStatus.Text = $"CXF caricati da più di 6 mesi ({string.Join(", ", vecchi.Select(v => v.NomeMappa))}): riscaricali dal servizio dell'Agenzia per avere fiduciali e particelle aggiornati.";
+            AggiornaCxf();
+            DispatcherTimer.RunOnce(() => _ = ControllaCxfAsync(), TimeSpan.FromSeconds(8));
             // controllo degli aggiornamenti su GitHub (una volta al giorno, dopo qualche secondo)
             DispatcherTimer.RunOnce(() => _ = AggiornamentiUi.ControllaAsync(this, false, t => _exportStatus.Text = t, Close), TimeSpan.FromSeconds(4));
         };
@@ -341,6 +339,11 @@ public sealed class MainWindow : Window
         var exp = new Expander { Header = "Contenuto ed esportazione DXF", HorizontalAlignment = HorizontalAlignment.Stretch };
         var expPanel = new StackPanel { Spacing = 4 };
         foreach (var c in new[] { _chkFondo, _chkVest, _chkNum, _chkCroc, _chkCart }) { c.FontSize = 12; expPanel.Children.Add(c); }
+        var chkCxfMappa = new CheckBox { Content = "Geometria dei fogli CXF sulla mappa", IsChecked = S.MostraCxf, FontSize = 12 };
+        chkCxfMappa.IsCheckedChanged += (_, _) => { S.MostraCxf = chkCxfMappa.IsChecked == true; _map.MostraCxf = S.MostraCxf; _map.InvalidateVisual(); };
+        var chkCxfDxf = new CheckBox { Content = "Nel DXF la geometria dei fogli CXF (dove caricati)", IsChecked = S.DxfUsaCxf, FontSize = 12 };
+        chkCxfDxf.IsCheckedChanged += (_, _) => S.DxfUsaCxf = chkCxfDxf.IsChecked == true;
+        expPanel.Children.Add(chkCxfMappa); expPanel.Children.Add(chkCxfDxf);
         expPanel.Children.Add(Dialogs.Label("Versione DXF"));
         expPanel.Children.Add(_dxfVersion);
         expPanel.Children.Add(Dialogs.Label("Origine delle coordinate DXF"));
@@ -660,6 +663,7 @@ public sealed class MainWindow : Window
     private async Task OnMapClick(double e, double n, bool ctrl)
     {
         if (_cattura != null) { await CatturaSuMappa(e, n); return; }
+        if (_map.FiducialeVicino(_map.SchermoDaUtm(e, n)) is int ipf and >= 0) { await MostraFiduciale(ipf); return; }
         var (lat, lon) = Crs.FromUtm(_map.View.Zone, e, n);
         if (_map.ScalaVideo > 20000) { _searchStatus.Text = "Avvicinati per identificare le particelle (sotto 1:20.000)."; return; }
         _searchStatus.Text = "Identifico la particella…";
@@ -899,6 +903,7 @@ public sealed class MainWindow : Window
         try
         {
             var model = await Task.Run(() => ExportService.BuildModelAsync(req, false, progress, ct), ct);
+            if (S.DxfUsaCxf && _cxfGeo.Count > 0) ApplicaCxf(model);
             if (!await CheckCartiglioOverlap(model)) { SetBusy(false, "Esportazione annullata."); return; }
             PointD? bar = null;
             var selFeat = bIdx > 0 && bIdx - 1 < req.Selezione.Count ? new[] { req.Selezione[bIdx - 1] } : req.Selezione.ToArray();
@@ -925,6 +930,8 @@ public sealed class MainWindow : Window
                 msg += "\n\nImmagini già collegate nel DXF, sui layer " + string.Join(", ", imgs.Immagini.Select(i => i.Layer).Distinct()) +
                        ". Tienile nella stessa cartella del DXF:\n" + string.Join("\n", imgs.Files.Select(f => Path.GetFileName(f)));
             if (imgs.Note != null) msg += "\n\n" + imgs.Note;
+            if (model.FogliDaCxf.Count > 0)
+                msg += "\n\nGeometria originale dai fogli CXF: " + string.Join(", ", model.FogliDaCxf) + " (testi e linee sui layer \"Testi CXF\" e \"Linee CXF\").";
             var r = await Dialogs.Ask(this, "DXF esportato", msg, "Apri cartella", "OK");
             if (r == "Apri cartella") OpenFolder(path);
         }
@@ -967,11 +974,120 @@ public sealed class MainWindow : Window
 
     public void Stato(string testo) => _searchStatus.Text = testo;
 
-    /// <summary>Punti fiduciali dei CXF in uso, disegnati sulla mappa.</summary>
-    public void AggiornaFiduciali()
+    private readonly List<(FiducialeTrovato Pf, string Comune)> _fiduciali = new();
+    private readonly List<CxfGeo> _cxfGeo = new();
+
+    /// <summary>Ricarica la geometria e i punti fiduciali dei CXF in uso.</summary>
+    public void AggiornaCxf()
     {
-        _map.Fiduciali = S.FogliCxf.Where(f => f.Usa).SelectMany(f => f.Fiduciali).Select(f => (f.Nome, f.Lat, f.Lon)).ToList();
+        _fiduciali.Clear(); _cxfGeo.Clear();
+        foreach (var f in S.FogliCxf.Where(f => f.Usa))
+        {
+            _fiduciali.AddRange(f.Fiduciali.Select(p => (p, f.Comune)));
+            if (f.Georef == null || f.FileSalvato == null || !File.Exists(f.FileSalvato)) continue;
+            try { _cxfGeo.Add(CxfGeo.Converti(CxfFoglio.LeggiFile(f.FileSalvato)[0], f.Georef)); }
+            catch (Exception ex) { CrashLog.Write(ex); }
+        }
+        _map.Fiduciali = _fiduciali.Select(x => (x.Pf.Nome, x.Pf.Lat, x.Pf.Lon)).ToList();
+        _map.Cxf = _cxfGeo.ToList();
+        _map.MostraCxf = S.MostraCxf;
         _map.InvalidateVisual();
+    }
+
+    /// <summary>Nel modello DXF sostituisce le particelle dei fogli CXF in uso con la loro geometria originale e aggiunge testi e linee.</summary>
+    private void ApplicaCxf(ExportModel model)
+    {
+        int z = model.Zone;
+        PointD U(PointD lonlat) { var (e, n) = Crs.ToUtm(z, lonlat.Y, lonlat.X); return new PointD(e, n); }
+        var ext = model.Extent;
+        foreach (var g in _cxfGeo)
+        {
+            var b = g.Ingombro;
+            var (e0, n0) = Crs.ToUtm(z, b.MinY, b.MinX); var (e1, n1) = Crs.ToUtm(z, b.MaxY, b.MaxX);
+            if (e1 < ext.MinX || e0 > ext.MaxX || n1 < ext.MinY || n0 > ext.MaxY) continue;
+            bool usato = false;
+            for (int i = 0; i < model.Particelle.Count; i++)
+            {
+                var p = model.Particelle[i];
+                var rf = CadastralRef.Parse(p.Ref);
+                if (rf == null || rf.CodiceComune != g.Comune || rf.Foglio != g.Foglio) continue;
+                string k = p.Label.Trim().TrimEnd('+').TrimStart('0').ToUpperInvariant();
+                if (!g.Particelle.TryGetValue(k, out var anelli)) continue;
+                model.Particelle[i] = new ExportParcel { Ref = p.Ref, Label = p.Label, Selezionata = p.Selezionata,
+                    Polygons = new List<Polygon> { new Polygon(anelli.Select(r => r.Select(U).ToArray())) } };
+                usato = true;
+            }
+            foreach (var l in g.Linee) model.LineeCxf.Add(l.Select(U).ToArray());
+            foreach (var (pos, t, a) in g.Testi) model.TestiCxf.Add((U(pos), t, a));
+            if (usato || g.Linee.Count > 0) model.FogliDaCxf.Add(g.NomeMappa);
+        }
+    }
+
+    private async Task ControllaCxfAsync()
+    {
+        if (!S.FogliCxf.Any(f => f.Usa)) return;
+        var cambiati = await CxfImport.ControllaAggiornamentiAsync();
+        if (cambiati.Count == 0) return;
+        string elenco = string.Join("\n", cambiati.Select(c => $"• {AppServices.Comuni.ByCode(c.Comune)?.Nome ?? c.Comune} foglio {c.Foglio}: {c.Cambiamenti}"));
+        var r = await Dialogs.Ask(this, "Fogli CXF da aggiornare",
+            "La mappa online è cambiata rispetto ai fogli CXF caricati:\n\n" + elenco +
+            "\n\nRiscarica questi fogli dal servizio \"Consultazione dei fogli di mappa catastale\" dell'Agenzia (Area riservata, gratuito) e ricaricali qui. " +
+            "Fino ad allora fiduciali e geometria CXF possono non corrispondere alla mappa attuale.",
+            "Carica i fogli aggiornati…", "Apri il sito dell'Agenzia", "Più tardi");
+        if (r == "Carica i fogli aggiornati…") await CaricaCxf();
+        else if (r == "Apri il sito dell'Agenzia") Piattaforma.ApriUrl(CxfImport.PaginaServizio);
+    }
+
+    private async Task MostraFiduciale(int i)
+    {
+        var (pf, comune) = _fiduciali[i];
+        int zone = Crs.UtmZoneFor(pf.Lon);
+        var (e, n) = Crs.ToUtm(zone, pf.Lat, pf.Lon);
+        var gb = Crs.ToGaussBoaga(pf.Lat, pf.Lon);
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine($"{pf.Nome} – {AppServices.Comuni.ByCode(comune)?.Nome ?? comune}");
+        sb.AppendLine();
+        if (pf.CsX is double x && pf.CsY is double y) sb.AppendLine($"Catastali (Cassini-Soldner):  X {x.ToString("N3", It)}   Y {y.ToString("N3", It)}");
+        sb.AppendLine($"RDN2008 / UTM {zone}N (EPSG {PrjIgm.EpsgUtm(zone)}):  E {e.ToString("N2", It)}   N {n.ToString("N2", It)}");
+        sb.AppendLine($"Gauss-Boaga {(gb.Fuso == Crs.Fuso.Est ? "Est" : "Ovest")} (EPSG {PrjIgm.EpsgGaussBoaga(gb.Fuso)}):  E {gb.E.ToString("N2", It)}   N {gb.N.ToString("N2", It)}" + (gb.Precise ? "" : "  (±1–3 m)"));
+        sb.AppendLine($"Geografiche ETRF2000:  {pf.Lat.ToString("0.0000000", It)}°   {pf.Lon.ToString("0.0000000", It)}°");
+        sb.Append("\nPosizione dal CXF del foglio: verifica sempre con la monografia.");
+        string testo = sb.ToString();
+        var r = await Dialogs.Ask(this, $"Punto fiduciale {pf.Nome}", testo, "Copia", "Apri monografia", "OK");
+        if (r == "Copia")
+        {
+            var cb = TopLevel.GetTopLevel(this)?.Clipboard;
+            if (cb != null) await cb.SetTextAsync(testo);
+            _searchStatus.Text = $"Coordinate di {pf.Nome} copiate negli appunti.";
+        }
+        else if (r == "Apri monografia") await ApriMonografia(pf, comune);
+    }
+
+    private async Task ApriMonografia(FiducialeTrovato pf, string comune)
+    {
+        if (string.IsNullOrEmpty(S.CartellaMonografie) || !Directory.Exists(S.CartellaMonografie))
+        {
+            var dirs = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Cartella con le monografie dei punti fiduciali (PDF)" });
+            var d = dirs.FirstOrDefault()?.TryGetLocalPath();
+            if (d == null) return;
+            S.CartellaMonografie = d; S.Save();
+        }
+        // PF12/0040 di B696 → file come B696-0040-12.pdf (separatori qualsiasi)
+        var m = System.Text.RegularExpressions.Regex.Match(pf.Nome, @"PF0*(\d+)/(\w+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (!m.Success) { await Dialogs.Info(this, "Monografia", "Nome del fiduciale non riconosciuto."); return; }
+        string Norm(string t) => new string(t.Where(char.IsLetterOrDigit).ToArray()).ToUpperInvariant();
+        string num = int.Parse(m.Groups[1].Value).ToString("00");
+        string chiave = Norm(comune + m.Groups[2].Value + num);
+        var file = Directory.EnumerateFiles(S.CartellaMonografie!, "*.pdf", SearchOption.AllDirectories)
+            .FirstOrDefault(f => Norm(Path.GetFileNameWithoutExtension(f)).Contains(chiave));
+        if (file == null)
+        {
+            var r = await Dialogs.Ask(this, "Monografia non trovata",
+                $"Nella cartella {S.CartellaMonografie} non c'è un PDF con nome tipo {comune}-{m.Groups[2].Value}-{num}.pdf.", "Cambia cartella", "OK");
+            if (r == "Cambia cartella") { S.CartellaMonografie = null; await ApriMonografia(pf, comune); }
+            return;
+        }
+        Piattaforma.ApriUrl(file);
     }
 
     public Task CaricaCxf() => CxfImport.ImportaAsync(this, this);

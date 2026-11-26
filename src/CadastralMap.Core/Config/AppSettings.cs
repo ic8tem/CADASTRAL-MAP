@@ -100,6 +100,10 @@ public sealed class AppSettings
 
     /// <summary>Fogli CXF caricati dall'utente (facoltativi) e loro uso nella visualizzazione.</summary>
     public List<CxfImportato> FogliCxf { get; set; } = new();
+    public bool MostraCxf { get; set; } = true;
+    public bool DxfUsaCxf { get; set; } = true;
+    /// <summary>Cartella con i PDF delle monografie dei punti fiduciali (es. B696-0040-12.pdf).</summary>
+    public string? CartellaMonografie { get; set; }
 
     [JsonIgnore]
     public StyleSet Stile => Stili.FirstOrDefault(s => s.Nome == StileAttivo) ?? Stili.FirstOrDefault() ?? StyleSet.Predefinito();
@@ -152,4 +156,11 @@ public sealed class CxfImportato
     public string? Aggancio { get; set; }
     public List<CadastralMap.Core.Catasto.FiducialeTrovato> Fiduciali { get; set; } = new();
     public List<string> Particelle { get; set; } = new();
+    public CadastralMap.Core.Catasto.GeorefCxf? Georef { get; set; }
+    /// <summary>Copia del CXF nella cartella dati del programma (per mappa e DXF).</summary>
+    public string? FileSalvato { get; set; }
+    public bool DaCoppia { get; set; }
+    public DateTime UltimoControllo { get; set; }
+    /// <summary>Differenze trovate con la mappa online all'ultimo controllo (vuoto = uguale).</summary>
+    public string? Cambiamenti { get; set; }
 }

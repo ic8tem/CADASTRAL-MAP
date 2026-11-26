@@ -147,6 +147,20 @@ public static class DxfExporter
                 foreach (var ring in poly.Rings)
                     foreach (var (pts, closed) in Clip(ring))
                         dxf.AddPolyline(p.Selezionata ? "Selezione" : "Particelle", pts, closed);
+        if (m.LineeCxf.Count > 0 || m.TestiCxf.Count > 0)
+        {
+            dxf.AddLayer("Linee CXF", "#404040", 0, false);
+            dxf.AddLayer("Testi CXF", "#404040", 0, false);
+            foreach (var l in m.LineeCxf)
+                foreach (var (pts, _) in ClipLinea(l, ext))
+                    dxf.AddPolyline("Linee CXF", pts.Select(q => T(q.X, q.Y)).ToList(), false);
+            foreach (var (pos, testo, ang) in m.TestiCxf)
+            {
+                if (!ext.Contains(pos.X, pos.Y) || string.IsNullOrWhiteSpace(testo)) continue;
+                var (x, y) = T(pos.X, pos.Y);
+                dxf.AddText("Testi CXF", x, y, H(1.8), testo, 1, 2, ang);
+            }
+        }
         foreach (var f in m.Fogli)
             foreach (var poly in f.Polygons)
                 foreach (var ring in poly.Rings)
@@ -275,6 +289,23 @@ public static class DxfExporter
     /// <summary>
     /// File mondo generico (anche ruotato) dagli angoli esterni dell'immagine nel sistema di destinazione.
     /// </summary>
+    /// <summary>Spezza una polilinea aperta sul riquadro (tratti interni).</summary>
+    private static IEnumerable<(List<PointD> Pts, bool Chiusa)> ClipLinea(PointD[] l, BBox b)
+    {
+        var cur = new List<PointD>();
+        for (int i = 0; i + 1 < l.Length; i++)
+        {
+            if (!ClipSegment(l[i], l[i + 1], b, out var a, out var c)) { if (cur.Count > 1) yield return (cur, false); cur = new(); continue; }
+            if (cur.Count == 0 || Math.Abs(cur[^1].X - a.X) > 1e-9 || Math.Abs(cur[^1].Y - a.Y) > 1e-9)
+            {
+                if (cur.Count > 1) yield return (cur, false);
+                cur = new() { a };
+            }
+            cur.Add(c);
+        }
+        if (cur.Count > 1) yield return (cur, false);
+    }
+
     private static bool DentroQuadrilatero((double X, double Y)[] q, double x, double y)
     {
         bool dentro = false;

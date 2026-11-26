@@ -234,6 +234,28 @@ Console.WriteLine("== CXF: lettura e aggancio automatico");
             $"{(es.Aggancio.Scala - 1) * 1e6:0} ppm, {es.Aggancio.RotazioneGradi:0.0000}°, sqm {es.ScartoMedio:0.000} m su {es.VerticiUsati} spigoli");
         var pf = es.Fiduciali[0];
         var (ue, un) = Crs.ToUtm(33, pf.Lat, pf.Lon);
+        // georeferenziazione del file: il primo spigolo torna sulla mappa
+        var g0 = cxf.Bordi[0].Anelli[0][0];
+        var (gla, glo) = es.Georef!.ToLatLon(g0.X, g0.Y);
+        var (ge, gn) = Crs.ToUtm(33, gla, glo);
+        var o0 = page.Features.First(f => f.Label == cxf.Bordi[0].Codice).Polygons.OrderByDescending(p => p.Area()).First().Exterior[0];
+        var (oe, on) = Crs.ToUtm(33, o0.Y, o0.X);
+        Check("CXF: georeferenziazione del file", Math.Abs(ge - oe) < 0.01 && Math.Abs(gn - on) < 0.01);
+        // stesso foglio anche in UTM (ETRF2000): aggancio sugli spigoli corrispondenti
+        var sb2 = new System.Text.StringBuilder();
+        sb2.AppendLine("MAPPA").AppendLine("B696_000400").AppendLine("2000");
+        foreach (var f in page.Features)
+        {
+            var ring = f.Polygons.OrderByDescending(p => p.Area()).First().Exterior;
+            sb2.AppendLine("BORDO").AppendLine(f.Label).AppendLine("1").AppendLine("0").AppendLine("0").AppendLine("0").AppendLine("0").AppendLine("0").AppendLine("0").AppendLine(ring.Length.ToString());
+            foreach (var q in ring) { var (e, n) = Crs.ToUtm(33, q.Y, q.X); sb2.AppendLine(e.ToString("0.000", inv)).AppendLine(n.ToString("0.000", inv)); }
+        }
+        sb2.AppendLine("EOF");
+        var cxfUtm = CxfFoglio.Leggi(new StringReader(sb2.ToString()));
+        Check("CXF: sistema UTM riconosciuto", cxfUtm.Sistema == SistemaCxf.Utm);
+        var ec = CxfAnalisi.AnalizzaCoppia(cxf, cxfUtm, page.Features);
+        Check("CXF coppia: aggancio su spigoli identici", ec.DaCoppia && ec.Aggancio != null && ec.ScartoMedio < 0.002 && Math.Abs(ec.Aggancio.RotazioneGradi - 0.565) < 0.001,
+            $"{ec.VerticiUsati} spigoli, sqm {ec.ScartoMedio * 1000:0.0} mm");
         Check("CXF: fiduciale riportato in mappa", Math.Abs(ue - pe) < 0.01 && Math.Abs(un - pn) < 0.01 && pf.Nome == "PF12/0040" && Math.Abs(pf.CsX!.Value - pfN) < 1e-3, $"{pf.Nome} dE {ue - pe:0.000} dN {un - pn:0.000} dX {pf.CsX - pfN:0.000}");
     }
 }

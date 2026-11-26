@@ -48,6 +48,11 @@ public sealed class ExportModel
     public AngoloCartiglio AngoloCartiglio { get; init; } = AngoloCartiglio.BassoDestra;
     public bool CartiglioSemitrasparente { get; init; }
     public List<string> RigheCartiglio { get; } = new();
+    /// <summary>Testi e linee dai fogli CXF caricati (UTM del fuso del modello; angolo in gradi antiorari).</summary>
+    public List<(PointD Pos, string Testo, double AngoloGradi)> TestiCxf { get; } = new();
+    public List<PointD[]> LineeCxf { get; } = new();
+    /// <summary>Riferimenti dei fogli la cui geometria viene dal CXF (per la nota finale).</summary>
+    public List<string> FogliDaCxf { get; } = new();
     /// <summary>Attribuzioni obbligatorie, sempre stampate.</summary>
     public List<string> Attribuzioni { get; } = new();
 
