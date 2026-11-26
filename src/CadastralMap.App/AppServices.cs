@@ -1,0 +1,86 @@
+using System.Security.Cryptography;
+using System.Text;
+using CadastralMap.Core.Catasto;
+using CadastralMap.Core.Config;
+using CadastralMap.Core.Geo;
+
+namespace CadastralMap.App;
+
+/// <summary>Servizi condivisi dall'intera applicazione.</summary>
+public static class AppServices
+{
+    public static AppSettings Settings { get; private set; } = new();
+    public static DiskCache Cache { get; private set; } = null!;
+    public static HttpFetcher Http { get; private set; } = null!;
+    public static AdeClient Ade { get; private set; } = null!;
+    public static CatastoService Catasto { get; private set; } = null!;
+    public static Comuni Comuni { get; private set; } = null!;
+    public static Confini Confini { get; private set; } = null!;
+    public static string Version => typeof(AppServices).Assembly.GetName().Version?.ToString(3) ?? "1.0.0";
+
+    public static void Init()
+    {
+        Settings = AppSettings.Load();
+        // Google Satellite ora è tra i fondi di serie: tolgo eventuali copie importate dalla 1.0.7
+        var dopp = Settings.FontiPersonalizzate.Where(f => string.Equals(f.Url.Trim(), CadastralMap.Core.Imagery.ImagerySources.GoogleSatellite.Url, StringComparison.OrdinalIgnoreCase)).ToList();
+        foreach (var f in dopp)
+        {
+            if (Settings.FondoPreferito == f.Id) Settings.FondoPreferito = "google";
+            Settings.FontiPersonalizzate.Remove(f);
+        }
+        AggiornaFontiPersonalizzate();
+        Cache = new DiskCache(AppSettings.CacheFolder, Settings.CacheGiorni) { Enabled = Settings.CacheAttiva };
+        _ = Task.Run(() => Cache.Purge());
+        Http = new HttpFetcher(Cache);
+        HttpFetcher.Log = NetLog.Write;
+        Ade = new AdeClient(Http);
+        Catasto = new CatastoService(Ade, Http);
+        Comuni = Comuni.Load();
+        Confini = Confini.Load();
+        LoadGrid();
+    }
+
+    public static void LoadGrid()
+    {
+        Crs.Roma40Grid = null;
+        var path = Settings.GrigliatoRoma40;
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
+        try { Crs.Roma40Grid = Ntv2Grid.Load(path); }
+        catch (Exception ex) { CrashLog.Write(ex); }
+    }
+
+    public static void Shutdown()
+    {
+        Settings.Save();
+        Sister.SisterHost.Close();
+    }
+
+    // ------------------------------------------------------------------ chiave Esri cifrata con DPAPI
+
+    public static void AggiornaFontiPersonalizzate() =>
+        CadastralMap.Core.Imagery.ImagerySources.Personalizzate =
+            Settings.FontiPersonalizzate.Where(f => !string.IsNullOrWhiteSpace(f.Url))
+                .Select(CadastralMap.Core.Imagery.ImagerySources.DaUtente).ToList();
+
+    public static string? EsriKey
+    {
+        get
+        {
+            if (string.IsNullOrEmpty(Settings.EsriKeyProtetta)) return null;
+            try
+            {
+                var data = ProtectedData.Unprotect(Convert.FromBase64String(Settings.EsriKeyProtetta), Entropy, DataProtectionScope.CurrentUser);
+                return Encoding.UTF8.GetString(data);
+            }
+            catch { return null; }
+        }
+        set
+        {
+            if (string.IsNullOrWhiteSpace(value)) { Settings.EsriKeyProtetta = null; return; }
+            var data = ProtectedData.Protect(Encoding.UTF8.GetBytes(value.Trim()), Entropy, DataProtectionScope.CurrentUser);
+            Settings.EsriKeyProtetta = Convert.ToBase64String(data);
+        }
+    }
+
+    private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("CADASTRAL-MAP/esri");
+}

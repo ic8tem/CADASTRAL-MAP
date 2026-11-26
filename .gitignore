@@ -1,0 +1,9 @@
+bin/
+obj/
+publish/
+installer/Output/
+installer/redist/
+tests/out/
+*.user
+.vs/
+src/CadastralMap.App/Assets/cadastral-map.ico

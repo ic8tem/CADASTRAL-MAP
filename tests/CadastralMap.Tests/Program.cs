@@ -1,0 +1,180 @@
+using System.Globalization;
+using CadastralMap.Core.Catasto;
+using CadastralMap.Core.Config;
+using CadastralMap.Core.Export;
+using CadastralMap.Core.Geo;
+
+// Collaudo del nucleo di calcolo di CADASTRAL-MAP (senza interfaccia).
+// Uso: dotnet run -- [cartella di uscita]
+CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("it-IT");
+string outDir = args.Length > 0 ? args[0] : Path.Combine(AppContext.BaseDirectory, "out");
+Directory.CreateDirectory(outDir);
+int fail = 0, ok = 0;
+void Check(string name, bool cond, string detail = "")
+{
+    if (cond) { ok++; Console.WriteLine($"  OK   {name} {detail}"); }
+    else { fail++; Console.WriteLine($"  FAIL {name} {detail}"); }
+}
+
+Console.WriteLine("== Proiezioni (riferimento: PROJ/pyproj)");
+var refs = new (double Lat, double Lon, double E33, double N33, double E32, double N32, double GbE, double GbNE, double GbW, double GbNW)[]
+{
+    (40.5507, 14.2425, 435862.1567, 4489158.0945, 943979.1760, 4502107.5971, 2455868.2863, 4489165.0636, 1944013.1818, 4502115.7680),
+    (45.4642, 9.19, 45808.2910, 5050962.2410, 514853.4959, 5034536.7961, 2065808.8622, 5050980.9981, 1514881.4906, 5034556.8124),
+    (38.1157, 13.3615, 356365.6777, 4219920.1902, 882414.2359, 4227646.3021, 2376362.669, 4219918.778, double.NaN, double.NaN),
+    (41.9028, 12.4964, 292335.3131, 4642015.4999, 790023.4812, 4644898.2805, 2312339.1985, 4642025.7903, 1790055.1081, 4644909.7780),
+    (40.6, 18.2, 770767.0989, 4499278.2500, 1278900.6932, 4535240.9894, 2790779.5620, 4499284.4498, 2278941.1963, 4535248.5387),
+};
+foreach (var r in refs)
+{
+    var (e, n) = Crs.ToUtm(33, r.Lat, r.Lon);
+    Check($"UTM33 {r.Lat},{r.Lon}", Math.Abs(e - r.E33) < 0.002 && Math.Abs(n - r.N33) < 0.002, $"dE={e - r.E33:0.0000} dN={n - r.N33:0.0000}");
+    var (e2, n2) = Crs.ToUtm(32, r.Lat, r.Lon);
+    Check($"UTM32 {r.Lat},{r.Lon}", Math.Abs(e2 - r.E32) < 0.01 && Math.Abs(n2 - r.N32) < 0.01, $"dE={e2 - r.E32:0.0000} dN={n2 - r.N32:0.0000}");
+    var (la, lo) = Crs.FromUtm(33, e, n);
+    Check($"UTM33 inversa", Math.Abs(la - r.Lat) < 1e-9 && Math.Abs(lo - r.Lon) < 1e-9, $"dLat={(la - r.Lat) * 1e9:0.00}e-9");
+    var gbE = Crs.ToGaussBoaga(r.Lat, r.Lon, Crs.Fuso.Est);
+    Check($"GB Est", Math.Abs(gbE.E - r.GbE) < 0.02 && Math.Abs(gbE.N - r.GbNE) < 0.02, $"dE={gbE.E - r.GbE:0.0000} dN={gbE.N - r.GbNE:0.0000}");
+    var gbW = Crs.ToGaussBoaga(r.Lat, r.Lon, Crs.Fuso.Ovest);
+    if (!double.IsNaN(r.GbW)) Check($"GB Ovest", Math.Abs(gbW.E - r.GbW) < 0.01 && Math.Abs(gbW.N - r.GbNW) < 0.01, $"dE={gbW.E - r.GbW:0.0000} dN={gbW.N - r.GbNW:0.0000}");
+    var back = Crs.FromGaussBoaga(gbE.E, gbE.N, Crs.Fuso.Est);
+    Check($"GB inversa", Math.Abs(back.Lat - r.Lat) < 1e-7 && Math.Abs(back.Lon - r.Lon) < 1e-7, $"d={(back.Lat - r.Lat) * 111000:0.000} m");
+}
+
+Console.WriteLine("== Riferimenti catastali");
+var cr = CadastralRef.Parse("G886_001400.2317");
+Check("Parse rif", cr is { CodiceComune: "G886", Foglio: 14, Particella: "2317", Allegato: "", Sezione: "" });
+var cr2 = CadastralRef.Parse("A001B_0012A0.15/3");
+Check("Parse sezione+allegato", cr2 is { Sezione: "B", Foglio: 12, Allegato: "A", Particella: "15/3" }, cr2?.FoglioRef ?? "");
+Check("FoglioRef", cr!.FoglioRef == "G886_001400");
+Check("ParseFoglio 12A", CadastralRef.ParseFoglio("12A") == (12, "A", ""));
+Check("Normalizza 0042", CadastralRef.NormalizeParticella("0042") == "42");
+
+Console.WriteLine("== Comuni e confini");
+var comuni = Comuni.Load();
+Check("Comuni caricati", comuni.All.Count > 7800, comuni.All.Count.ToString());
+var capri = comuni.Resolve("Capri (NA)");
+Check("Capri", capri?.Codice == "B696" && capri.Ingombro != null);
+Check("Suggerimenti 'anac'", comuni.Suggest("anac").Any(c => c.Nome == "Anacapri"));
+Check("Normalizza accenti", Comuni.Normalize("Forlì") == "forli");
+var confini = Confini.Load();
+Check("Capri in Italia", confini.Classifica(14.2425, 40.5507).Pos == PosizioneTerritorio.Italia);
+Check("Mare vicino Capri (300 m) in tolleranza", confini.Classifica(14.2600, 40.5560).Pos == PosizioneTerritorio.Italia);
+Check("Parigi fuori", confini.Classifica(2.35, 48.85).Pos == PosizioneTerritorio.FuoriItalia);
+Check("San Marino escluso", confini.Classifica(12.4467, 43.9356).Pos == PosizioneTerritorio.Escluso);
+Check("Vaticano escluso", confini.Classifica(12.4534, 41.9029).Pos == PosizioneTerritorio.Escluso);
+Check("Golfo di Napoli aperto fuori", confini.Classifica(14.10, 40.70).Pos == PosizioneTerritorio.FuoriItalia);
+
+Console.WriteLine("== GML");
+var gml = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "fixtures", "parcels.gml"));
+var page = GmlParser.Parse(gml);
+Check("3 particelle", page.Features.Count == 3);
+Check("next", page.NextUrl?.Contains("STARTINDEX=3") == true);
+var p100 = page.Features.First(f => f.Label == "100");
+Check("rif 100", p100.Ref?.Foglio == 7 && p100.Ref.Particella == "100");
+var c100 = p100.Polygons[0].Centroid();
+Check("contiene il baricentro", p100.Contains(c100.X, c100.Y));
+var utmPoly = p100.Polygons[0].Transform(p => { var (e, n) = Crs.ToUtm(33, p.Y, p.X); return new PointD(e, n); });
+Check("area 100 plausibile", utmPoly.Area() is > 50 and < 1000, $"{utmPoly.Area():0.0} m²");
+
+Console.WriteLine("== Formato carta");
+var (w, h) = PaperSize.Calcola(250, 250, 500);
+Check("1000 px × 0,25 m a 1:500 = 50 cm", Math.Abs(w - 50) < 1e-9 && Math.Abs(h - 50) < 1e-9);
+Check("A0 superato", PaperSize.Stato(130, 80) == StatoFoglio.OltreA0);
+Check("limite", PaperSize.Stato(600, 10) == StatoFoglio.OltreLimite);
+Check("passo crocette 1:500", PaperSize.PassoCrocette(500) == 25, PaperSize.PassoCrocette(500).ToString());
+
+Console.WriteLine("== Esportazione PDF e DXF");
+var model = new ExportModel
+{
+    Zone = 33,
+    Extent = new BBox(435900, 4489150, 436000, 4489250), // 100 m × 100 m
+    Scala = 500,
+    Stili = StyleSet.Predefinito(),
+    CartiglioAttivo = true,
+    AngoloCartiglio = AngoloCartiglio.BassoDestra,
+};
+// porta le particelle di prova vicino all'estensione
+foreach (var f in page.Features)
+{
+    var polys = f.Polygons.Select(p => p.Transform(q => { var (e, n) = Crs.ToUtm(33, q.Y, q.X); return new PointD(e, n); })).ToList();
+    model.Particelle.Add(new ExportParcel { Ref = f.RefText, Label = f.Label, Polygons = polys, Selezionata = f.Label == "100" });
+}
+model.Fogli.Add(new ExportFoglio { Ref = "B696_000700", Label = "7", Polygons = new() { new Polygon(new[] { new[] { new PointD(435920, 4489160), new PointD(435990, 4489160), new PointD(435990, 4489240), new PointD(435920, 4489240) } }) } });
+var ext = model.Particelle.SelectMany(p => p.Polygons).Aggregate(BBox.Empty, (b, p) => b.Union(p.Bounds)).Expand(15);
+model = new ExportModel { Zone = 33, Extent = ext, Scala = 500, Stili = StyleSet.Predefinito() };
+foreach (var f in page.Features)
+{
+    var polys = f.Polygons.Select(p => p.Transform(q => { var (e, n) = Crs.ToUtm(33, q.Y, q.X); return new PointD(e, n); })).ToList();
+    model.Particelle.Add(new ExportParcel { Ref = f.RefText, Label = f.Label, Polygons = polys, Selezionata = f.Label == "100" });
+}
+var selRefs = page.Features.Where(f => f.Label == "100").Select(f => f.Ref!).ToList();
+model.RigheCartiglio.AddRange(Cartiglio.Costruisci(selRefs, comuni, 500, 33, "Ortofoto AGEA 2012", "Mario Rossi", new DateTime(2026, 11, 25)));
+model.Attribuzioni.Add(AdeClient.Attribution);
+// immagine RGBA di prova (gradiente semitrasparente) come vestizioni
+int iw = 64, ih = 48; var rgba = new byte[iw * ih * 4];
+for (int y = 0; y < ih; y++) for (int x = 0; x < iw; x++) { int i = (y * iw + x) * 4; rgba[i] = (byte)(x * 4); rgba[i + 1] = (byte)(y * 5); rgba[i + 2] = 128; rgba[i + 3] = 90; }
+model.Vestizioni.Add(new PlacedImage { Data = rgba, PixelWidth = iw, PixelHeight = ih, TopLeft = new PointD(ext.MinX, ext.MaxY), TopRight = new PointD(ext.MaxX, ext.MaxY), BottomLeft = new PointD(ext.MinX, ext.MinY) });
+string pdfPath = Path.Combine(outDir, "prova.pdf");
+using (var fs = File.Create(pdfPath)) PdfExporter.Export(model, fs);
+Check("PDF scritto", new FileInfo(pdfPath).Length > 1000, $"{new FileInfo(pdfPath).Length} byte, {model.PaperWidthMm:0.0}×{model.PaperHeightMm:0.0} mm");
+
+var bar = Polygon.Centroid(model.Particelle.Where(p => p.Selezionata).SelectMany(p => p.Polygons));
+foreach (var v in DxfWriter.Versioni)
+    foreach (var orig in new[] { OrigineDxf.BaricentroSelezione, OrigineDxf.Utm, OrigineDxf.GaussBoaga })
+    {
+        string path = Path.Combine(outDir, $"prova_{v.Id}_{orig}.dxf");
+        using var fs = File.Create(path);
+        var res = DxfExporter.Export(model, v.Id, orig, fs, bar);
+        Check($"DXF {v.Id} {orig}", fs.Length > 5000, res.Sistema + (res.ColoriConvertiti ? " (colori ACI)" : ""));
+    }
+
+Console.WriteLine("== DXF con immagini collegate");
+{
+    var e = model.Extent;
+    var imm = new List<DxfImmagine>
+    {
+        new(DxfExporter.LayerFoto, "prova_fondo.jpg", 800, 600, new PointD(e.MinX, e.MaxY), new PointD(e.MaxX, e.MaxY), new PointD(e.MinX, e.MinY), false),
+        new(DxfExporter.LayerMappa, "prova_vestizioni.png", 1600, 1200, new PointD(e.MinX, e.MaxY), new PointD(e.MaxX, e.MaxY), new PointD(e.MinX, e.MinY), true),
+    };
+    foreach (var v in DxfWriter.Versioni)
+        foreach (var orig in new[] { OrigineDxf.Utm, OrigineDxf.GaussBoaga })
+        {
+            string path = Path.Combine(outDir, $"img_{v.Id}_{orig}.dxf");
+            using var fs = File.Create(path);
+            DxfExporter.Export(model, v.Id, orig, fs, bar, imm);
+            Check($"DXF immagini {v.Id} {orig}", fs.Length > 5000);
+        }
+    File.WriteAllText(Path.Combine(outDir, "img_extent.txt"), FormattableString.Invariant($"{e.MinX} {e.MinY} {e.MaxX} {e.MaxY}"));
+}
+
+Console.WriteLine("== Ritaglio DXF");
+var sq = new[] { new PointD(-5, -5), new PointD(5, -5), new PointD(5, 5), new PointD(-5, 5), new PointD(-5, -5) };
+var cl = DxfExporter.ClipRing(sq, new BBox(0, -10, 10, 10));
+Check("quadrato tagliato a metà: un tratto a U", cl.Count == 1 && cl[0].Count == 4, string.Join(" ", cl.Select(c => c.Count)));
+Check("tutto dentro i limiti", cl.All(c => c.All(p => p.X >= -1e-9 && p.X <= 10 + 1e-9)));
+Check("anello esterno scartato", DxfExporter.ClipRing(sq, new BBox(20, 20, 30, 30)).Count == 0);
+
+Console.WriteLine("== Import QGIS e fonti");
+{
+    string qf = Path.Combine(AppContext.BaseDirectory, "fixtures", "progetto.qgs");
+    if (!File.Exists(qf)) qf = Path.Combine("tests", "CadastralMap.Tests", "fixtures", "progetto.qgs");
+    if (File.Exists(qf))
+    {
+        var liv = CadastralMap.Core.Imagery.QgisImport.Leggi(File.ReadAllText(qf));
+        var g = liv.FirstOrDefault(l => l.Fonte.Tipo == CadastralMap.Core.Imagery.SourceKind.Xyz);
+        Check("QGIS: XYZ Google trovato", g != null && g.Fonte.Url == "https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}" && g.Fonte.Foto, g?.Fonte.Url ?? "");
+        Check("QGIS: esclusi AdE e WMTS", liv.All(l => !l.Fonte.Url.Contains("agenziaentrate") && !l.Fonte.Url.Contains("porta-magna")), liv.Count.ToString());
+        Check("QGIS: WMS PCN decodificato", liv.Any(l => l.Fonte.Url.StartsWith("http://wms.pcn.minambiente.it/ogc?map=/ms_ogc/") && l.Fonte.Layer == "OI.ORTOIMMAGINI.1994.33"));
+        var src = CadastralMap.Core.Imagery.ImagerySources.DaUtente(g!.Fonte);
+        Check("Tile Google", src.TileUrl(15, 17500, 12400, null) == "https://mt1.google.com/vt/lyrs=s&x=17500&y=12400&z=15" && src.Attribuzione.Contains("Google"));
+    }
+    var gs = CadastralMap.Core.Imagery.ImagerySources.ById("google");
+    Check("Google in elenco, fuori dalla scelta automatica", gs != null && !CadastralMap.Core.Imagery.ImagerySources.Foto.Contains(gs)
+        && gs.TileUrl(15, 1, 2, null) == "https://mt1.google.com/vt/lyrs=s&x=1&y=2&z=15");
+    var cm = CadastralMap.Core.Imagery.ImagerySources.CmNapoli2025;
+    Check("Copertura Napoli: Capri sì, Roma no", cm.Copre(14.24, 40.55) && !cm.Copre(12.5, 41.9));
+}
+
+Console.WriteLine($"\nEsito: {ok} OK, {fail} FALLITI");
+return fail == 0 ? 0 : 1;

@@ -1,0 +1,62 @@
+# CADASTRAL-MAP 1.0.10
+
+Mappa catastale per Windows 10/11 con ricerca per comune, foglio e particella ed esportazione in scala
+(PDF vettoriale e DXF da AutoCAD 2000 a 2018) per l'inserimento nei disegni.
+
+## Compilazione
+
+Requisiti sul PC:
+- .NET 10 SDK (https://dotnet.microsoft.com/download)
+- Inno Setup 6 (https://jrsoftware.org/isdl.php), solo per creare l'installatore
+
+Doppio clic su **`build.bat`** (oppure, da PowerShell: `.\build.ps1 -Version 1.0.10`).
+
+Lo script:
+1. collauda il nucleo di calcolo (proiezioni, lettura WFS, PDF e DXF): deve finire con `0 FALLITI`;
+2. compila il programma per win-x64 con .NET incluso (cartella `publish`);
+3. scarica il programma d'installazione ufficiale di Microsoft WebView2 (`installer\redist`);
+4. crea `installer\Output\CADASTRAL-MAP-Setup-1.0.10.exe`.
+
+Per provare senza installatore: `dotnet run --project src\CadastralMap.App`.
+
+## Struttura
+
+| Cartella | Contenuto |
+|---|---|
+| `src\CadastralMap.Core` | Calcolo puro, senza interfaccia: UTM/Gauss-Boaga, grigliato NTv2, comuni e confini, client WMS/WFS dell'Agenzia, ricerca, PDF vettoriale con livelli, DXF 2000–2018 |
+| `src\CadastralMap.App` | Interfaccia Avalonia: mappa, riquadri di ricerca e scala, barra delle coordinate, opzioni, esportazione, modulo SISTER (WinForms + WebView2 su thread separato) |
+| `tests\CadastralMap.Tests` | Collaudo del nucleo (72 verifiche; Gauss-Boaga confrontato con PROJ/EPSG:3004) |
+| `installer` | Script Inno Setup con controllo e riparazione di WebView2 |
+
+## Note di funzionamento
+
+- **Ricerca**: il WFS dell'Agenzia accetta solo richieste per riquadro, quindi la ricerca passa da ingombro del comune → fogli → particelle del foglio. I risultati restano in cache per 7 giorni (modificabile).
+- **Scala**: l'area esportata è quella visibile nella finestra; la scala decide la misura del foglio
+  (es. 250 m a 1:500 = 50 cm). Avviso oltre l'A0, blocco oltre 508 cm (limite del PDF).
+- **PDF**: livelli separati (Fondo, Vestizioni, Selezione, Particelle, Foglio, Numeri, Crocette, Cartiglio, Attribuzioni);
+  con PDFIMPORT di AutoCAD, attivando i livelli PDF, diventano livelli di AutoCAD.
+- **DXF**: in metri, origine a scelta (baricentro della selezione, UTM, Gauss-Boaga). Fondo e vestizioni
+  sono salvati accanto al DXF come immagini con file mondo (.jgw/.pgw), da inserire con IMAGEATTACH o MAPIINSERT.
+  La foto Esri non viene mai salvata come file (condizioni Esri): per il DXF si usa l'ortofoto AGEA.
+- **Gauss-Boaga**: 7 parametri EPSG regionali (continente, Sicilia, Sardegna), precisione 1–3 m;
+  con un grigliato NTv2 `.gsb` caricato in Opzioni diventa centimetrica.
+- **Foto Esri**: serve la chiave API gratuita di ArcGIS Location Platform (Opzioni → Generale), salvata cifrata con DPAPI.
+- **SISTER**: il login (SPID o CIE) lo fa l'utente nella finestra del portale; "Compila campi" inserisce provincia, comune,
+  foglio e particella, l'invio lo conferma sempre l'utente.
+
+File dell'utente: `%APPDATA%\CADASTRAL-MAP\impostazioni.json`, cache in `%LOCALAPPDATA%\CADASTRAL-MAP\cache`,
+errori in `%APPDATA%\CADASTRAL-MAP\errori.log`.
+
+## Versioni
+
+- **1.0.6** – DXF: linee e testi neri ora in colore 7 di AutoCAD (visibili anche su sfondo scuro); particelle e fogli ritagliati sull'area esportata, con il riquadro del bordo e i numeri solo dentro l'area.
+- **1.0.7** – Nuovi fondi: WorldView-3 2025 e AGEA 2023 (Città Metropolitana di Napoli), AGEA 2020 a 20 cm (Regione Campania); la scelta automatica parte dalla foto più recente che copre la zona. Opzioni → Fondi personalizzati: aggiunta di fondi XYZ/WMS a mano o importati da un progetto QGIS (.qgs/.qgz), compreso Google Satellite.
+- **1.0.8** – Google Satellite già presente nell'elenco dei fondi (si sceglie a mano, la scelta automatica non lo usa); eventuali copie importate nella 1.0.7 vengono tolte.
+- **1.0.9** – `build.ps1` controlla il .NET 10 SDK e, se manca, lo installa da solo con winget (errore NETSDK1045).
+- **1.0.10** – DXF: la foto aerea e le vestizioni della mappa catastale sono già collegate nel disegno come immagini, sui layer FOTO_AEREA e MAPPA_CATASTALE, sotto alle linee (i file JPG/PNG vanno tenuti nella cartella del DXF).
+- **1.0.5** – Il fondo si cambia anche con un clic sulla scritta della foto nella barra in basso.
+- **1.0.4** – Esportazione: secondi trascorsi e pagine scaricate in tempo reale, limite di 60 s per tentativo, registro delle richieste in `%APPDATA%\\CADASTRAL-MAP\\rete.log`; voci DXF più corte.
+- **1.0.3** – La foto si vede dentro le particelle (riempimento crema del catasto reso trasparente, disattivabile in Opzioni); testi del riquadro di ricerca non più tagliati; pulsanti di zoom spostati sopra la scritta © dell'Agenzia.
+- **1.0.2** – Prima compilazione completa riuscita; `build.ps1` installa da solo Inno Setup con winget se manca.
+- **1.0.1** – Corretta la versione di Windows dichiarata nel progetto (errore NETSDK1135); tolto un pacchetto superfluo con .NET 10; aggiunto `build.bat`; corretto un conflitto di nomi nella mappa (CS0119) e le impostazioni DPI (WFO0003).
+- **1.0.0** – Prima versione.

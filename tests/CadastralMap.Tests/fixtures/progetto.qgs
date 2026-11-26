@@ -1,0 +1,30 @@
+<!DOCTYPE qgis PUBLIC 'http://mrcc.com/qgis.dtd' 'SYSTEM'>
+<qgis projectname="prova" version="3.10.0">
+  <projectlayers>
+    <maplayer type="raster">
+      <layername>Google Satellite</layername>
+      <datasource>crs=EPSG:3857&amp;format&amp;type=xyz&amp;url=https://mt1.google.com/vt/lyrs%3Ds%26x%3D%7Bx%7D%26y%3D%7By%7D%26z%3D%7Bz%7D&amp;zmax=20&amp;zmin=0</datasource>
+      <provider encoding="">wms</provider>
+    </maplayer>
+    <maplayer type="raster">
+      <layername>ORTOFOTO 94</layername>
+      <datasource>crs=EPSG:4326&amp;dpiMode=7&amp;format=image/png&amp;layers=OI.ORTOIMMAGINI.1994.33&amp;styles&amp;url=http://wms.pcn.minambiente.it/ogc?map%3D/ms_ogc/WMS_v1.3/raster/ortofoto_bn_94.map</datasource>
+      <provider encoding="">wms</provider>
+    </maplayer>
+    <maplayer type="raster">
+      <layername>Particelle</layername>
+      <datasource>crs=EPSG:25832&amp;dpiMode=7&amp;format=image/png&amp;layers=CP.CadastralParcel&amp;styles=&amp;url=https://wms.cartografia.agenziaentrate.gov.it/inspire/wms/ows01.php</datasource>
+      <provider encoding="">wms</provider>
+    </maplayer>
+    <maplayer type="raster">
+      <layername>NamedPlace</layername>
+      <datasource>crs=EPSG:3857&amp;dpiMode=7&amp;format=image/png&amp;layers=NamedPlace&amp;styles=Default&amp;tileMatrixSet=pseudomerc_2_16&amp;url=https://igmi.esercito.difesa.it/porta-magna/wmts/1.0.0</datasource>
+      <provider encoding="">wms</provider>
+    </maplayer>
+    <maplayer type="vector">
+      <layername>Locale</layername>
+      <datasource>dati/locale.shp</datasource>
+      <provider encoding="UTF-8">ogr</provider>
+    </maplayer>
+  </projectlayers>
+</qgis>

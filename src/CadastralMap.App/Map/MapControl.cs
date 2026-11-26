@@ -1,0 +1,540 @@
+using System.Globalization;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Threading;
+using CadastralMap.Core.Catasto;
+using CadastralMap.Core.Geo;
+using CadastralMap.Core.Imagery;
+
+namespace CadastralMap.App.Map;
+
+/// <summary>Immagine posizionata con tre angoli in UTM (per riquadri ruotati o richieste WMS).</summary>
+internal sealed class PlacedBitmap
+{
+    public required Bitmap Bitmap { get; init; }
+    public required int Zone { get; init; }
+    public PointD TL { get; init; }
+    public PointD TR { get; init; }
+    public PointD BL { get; init; }
+}
+
+/// <summary>Mappa a tutta finestra: fondo (foto/OSM), cartografia catastale WMS, particelle selezionate.</summary>
+public sealed class MapControl : Control
+{
+    public MapView View { get; } = new();
+
+    // ---- eventi verso la finestra
+    public event Action? ViewChanged;          // a ogni movimento
+    public event Action? ViewSettled;          // a movimento concluso (dopo una breve pausa)
+    public event Action<double, double>? PointerGround; // E, N
+    public event Action? PointerLeft;
+    public event Action<double, double, bool>? GroundClicked; // E, N, ctrl
+    public event Action<double, double>? GroundRightClicked;
+    public event Action<string>? FondoCambiato; // nome della fonte effettivamente usata
+
+    // ---- impostazioni
+    public string FondoScelto { get; set; } = "auto"; // auto | esri | agea2012 | s2 | osm | none
+    public double OpacitaCatasto { get; set; } = 0.85;
+    public bool MostraCatasto { get; set; } = true;
+    /// <summary>Toglie il riempimento crema delle particelle per vedere la foto sotto.</summary>
+    public bool RimuoviRiempimento { get; set; } = true;
+    public Func<string?> EsriKeyProvider { get; set; } = () => null;
+
+    /// <summary>Particelle evidenziate (geometrie in lon/lat).</summary>
+    public IReadOnlyList<CadFeature> Selezione { get; set; } = Array.Empty<CadFeature>();
+    /// <summary>Particella identificata con un clic (contorno tratteggiato).</summary>
+    public CadFeature? Identificata { get; set; }
+    public Color ColoreSelezione { get; set; } = Color.FromRgb(0x00, 0x57, 0xD9);
+
+    private readonly HashSet<string> _fontiGuaste = new();
+    private readonly Dictionary<string, (int Ok, int Ko)> _statFonti = new();
+    private string? _fonteAttiva;
+    public ImagerySource? FonteAttiva => ImagerySources.ById(_fonteAttiva);
+
+    // ---- riquadri XYZ
+    private sealed class Tile { public Bitmap? Bmp; public bool Loading; public bool Failed; public long Used; }
+    private readonly Dictionary<string, Tile> _tiles = new();
+    private long _tick;
+    private const int MaxTiles = 600;
+
+    // ---- immagini a vista intera (WMS)
+    private PlacedBitmap? _catasto;
+    private PlacedBitmap? _wmsFondo;
+    private CancellationTokenSource? _wmsCts;
+    private readonly DispatcherTimer _settleTimer;
+
+    // ---- interazione
+    private Point? _dragStart;
+    private Point _lastPos;
+    private bool _dragged;
+
+    public MapControl()
+    {
+        ClipToBounds = true;
+        Focusable = true;
+        Cursor = new Cursor(StandardCursorType.Hand);
+        _settleTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+        _settleTimer.Tick += (_, _) => { _settleTimer.Stop(); OnSettled(); };
+    }
+
+    private double Scaling => TopLevel.GetTopLevel(this)?.RenderScaling ?? 1.0;
+
+    /// <summary>Scala a video secondo la convenzione OGC (pixel di 0,28 mm), usata anche dal WMS.</summary>
+    public double ScalaVideo => View.Mpp / Scaling / 0.00028;
+
+    public void Refresh(bool settle = true)
+    {
+        InvalidateVisual();
+        ViewChanged?.Invoke();
+        if (settle) { _settleTimer.Stop(); _settleTimer.Start(); }
+    }
+
+    public void ResetFonti()
+    {
+        _fontiGuaste.Clear();
+        _statFonti.Clear();
+        _wmsFondo = null;
+        Refresh();
+    }
+
+    protected override void OnSizeChanged(SizeChangedEventArgs e)
+    {
+        base.OnSizeChanged(e);
+        View.Width = Math.Max(1, e.NewSize.Width);
+        View.Height = Math.Max(1, e.NewSize.Height);
+        Refresh();
+    }
+
+    // ------------------------------------------------------------------ disegno
+
+    public override void Render(DrawingContext ctx)
+    {
+        var bounds = new Rect(Bounds.Size);
+        ctx.FillRectangle(new SolidColorBrush(Color.FromRgb(0xE8, 0xEC, 0xEF)), bounds);
+        using (ctx.PushClip(bounds))
+        {
+            var src = SorgenteFondo();
+            if (src != null)
+            {
+                if (src.Kind == SourceKind.Xyz) DrawTiles(ctx, src);
+                else if (_wmsFondo != null) DrawPlaced(ctx, _wmsFondo, 1.0);
+            }
+            if (MostraCatasto && _catasto != null) DrawPlaced(ctx, _catasto, OpacitaCatasto);
+            DrawSelezione(ctx);
+        }
+    }
+
+    private void DrawPlaced(DrawingContext ctx, PlacedBitmap img, double opacity)
+    {
+        var tl = ToScreen(img.Zone, img.TL); var tr = ToScreen(img.Zone, img.TR); var bl = ToScreen(img.Zone, img.BL);
+        double w = img.Bitmap.PixelSize.Width, h = img.Bitmap.PixelSize.Height;
+        var m = new Matrix((tr.X - tl.X) / w, (tr.Y - tl.Y) / w, (bl.X - tl.X) / h, (bl.Y - tl.Y) / h, tl.X, tl.Y);
+        using (ctx.PushOpacity(opacity))
+        using (ctx.PushTransform(m))
+            ctx.DrawImage(img.Bitmap, new Rect(0, 0, w, h), new Rect(0, 0, w, h));
+    }
+
+    private Point ToScreen(int zone, PointD p)
+    {
+        var (e, n) = zone == View.Zone ? (p.X, p.Y) : Crs.UtmToUtm(zone, View.Zone, p.X, p.Y);
+        var (x, y) = View.ToScreen(e, n);
+        return new Point(x, y);
+    }
+
+    private Point LonLatToScreen(double lat, double lon)
+    {
+        var (e, n) = Crs.ToUtm(View.Zone, lat, lon);
+        var (x, y) = View.ToScreen(e, n);
+        return new Point(x, y);
+    }
+
+    private void DrawTiles(DrawingContext ctx, ImagerySource src)
+    {
+        var (clat, _) = View.CenterLatLon;
+        double physMpp = View.Mpp / Scaling;
+        double ideal = Math.Log2(156543.03392 * Math.Cos(clat * Math.PI / 180) / physMpp);
+        int z = (int)Math.Clamp(Math.Round(ideal), Math.Max(src.MinZoom, 1), src.MaxZoom);
+        var ll = View.ExtentLonLat;
+        var (x0, y0) = Crs.TileXY(z, ll.MaxY, ll.MinX);
+        var (x1, y1) = Crs.TileXY(z, ll.MinY, ll.MaxX);
+        int tx0 = (int)Math.Floor(x0), tx1 = (int)Math.Floor(x1), ty0 = (int)Math.Floor(y0), ty1 = (int)Math.Floor(y1);
+        if ((tx1 - tx0 + 1) * (ty1 - ty0 + 1) > 300) return; // vista troppo ampia per questa fonte
+        int n = 1 << z;
+        for (int ty = ty0; ty <= ty1; ty++)
+            for (int tx = tx0; tx <= tx1; tx++)
+            {
+                if (ty < 0 || ty >= n) continue;
+                int wx = ((tx % n) + n) % n;
+                var bmp = GetTile(src, z, wx, ty);
+                if (bmp != null) DrawTile(ctx, bmp, z, tx, ty, new Rect(0, 0, bmp.PixelSize.Width, bmp.PixelSize.Height));
+                else
+                {
+                    var fb = FallbackTile(src, z, wx, ty, out var sub);
+                    if (fb != null) DrawTile(ctx, fb, z, tx, ty, sub);
+                }
+            }
+        PruneTiles();
+    }
+
+    private void DrawTile(DrawingContext ctx, Bitmap bmp, int z, int tx, int ty, Rect sourceRect)
+    {
+        var (la0, lo0) = Crs.TileCorner(z, tx, ty);
+        var (la1, lo1) = Crs.TileCorner(z, tx + 1, ty);
+        var (la2, lo2) = Crs.TileCorner(z, tx, ty + 1);
+        var tl = LonLatToScreen(la0, lo0); var tr = LonLatToScreen(la1, lo1); var bl = LonLatToScreen(la2, lo2);
+        double w = sourceRect.Width, h = sourceRect.Height;
+        // leggera sovrapposizione per evitare righe chiare tra i riquadri
+        double ex = 0.6 / Math.Max(1, Math.Abs(tr.X - tl.X)) * w, ey = 0.6 / Math.Max(1, Math.Abs(bl.Y - tl.Y)) * h;
+        var m = new Matrix((tr.X - tl.X) / w, (tr.Y - tl.Y) / w, (bl.X - tl.X) / h, (bl.Y - tl.Y) / h, tl.X, tl.Y);
+        using (ctx.PushTransform(m))
+            ctx.DrawImage(bmp, sourceRect, new Rect(-ex, -ey, w + 2 * ex, h + 2 * ey));
+    }
+
+    /// <summary>Mentre il riquadro si carica, usa una porzione ingrandita di quello del livello superiore.</summary>
+    private Bitmap? FallbackTile(ImagerySource src, int z, int x, int y, out Rect sub)
+    {
+        sub = default;
+        for (int dz = 1; dz <= 4 && z - dz >= 0; dz++)
+        {
+            int px = x >> dz, py = y >> dz;
+            if (_tiles.TryGetValue(TileKey(src, z - dz, px, py), out var t) && t.Bmp != null)
+            {
+                int div = 1 << dz;
+                double size = t.Bmp.PixelSize.Width / (double)div;
+                sub = new Rect((x - (px << dz)) * size, (y - (py << dz)) * size, size, size);
+                return t.Bmp;
+            }
+        }
+        return null;
+    }
+
+    private static string TileKey(ImagerySource s, int z, int x, int y) => $"{s.Id}/{z}/{x}/{y}";
+
+    private Bitmap? GetTile(ImagerySource src, int z, int x, int y)
+    {
+        string key = TileKey(src, z, x, y);
+        if (_tiles.TryGetValue(key, out var t))
+        {
+            t.Used = ++_tick;
+            return t.Bmp;
+        }
+        t = new Tile { Loading = true, Used = ++_tick };
+        _tiles[key] = t;
+        string url = src.TileUrl(z, x, y, EsriKeyProvider());
+        bool diskCache = src.Id != "esri"; // le condizioni Esri non consentono archivi locali
+        _ = Task.Run(async () =>
+        {
+            Bitmap? bmp = null;
+            try
+            {
+                var data = diskCache
+                    ? await AppServices.Http.GetCachedAsync(url, ".tile", CancellationToken.None)
+                    : await AppServices.Http.GetBytesAsync(url, CancellationToken.None, attempts: 2);
+                if (!ImageCodec.IsImage(data)) { AppServices.Http.Cache.Remove(url, ".tile"); throw new InvalidDataException("Risposta non valida"); }
+                using var ms = new MemoryStream(data);
+                bmp = new Bitmap(ms);
+            }
+            catch { }
+            Dispatcher.UIThread.Post(() =>
+            {
+                t.Loading = false;
+                t.Bmp = bmp;
+                t.Failed = bmp == null;
+                Statistica(src.Id, bmp != null);
+                InvalidateVisual();
+            });
+        });
+        return null;
+    }
+
+    private void Statistica(string id, bool ok)
+    {
+        var (o, k) = _statFonti.GetValueOrDefault(id);
+        if (ok) o++; else k++;
+        _statFonti[id] = (o, k);
+        // fonte guasta: molti errori e nessun successo recente
+        if (!ok && k >= 6 && o == 0 && FondoScelto == "auto" && _fontiGuaste.Add(id))
+        {
+            _wmsFondo = null;
+            InvalidateVisual();
+            _settleTimer.Stop(); _settleTimer.Start();
+            NotifyFonte();
+        }
+    }
+
+    private void PruneTiles()
+    {
+        if (_tiles.Count <= MaxTiles) return;
+        foreach (var kv in _tiles.Where(k => !k.Value.Loading).OrderBy(k => k.Value.Used).Take(_tiles.Count - MaxTiles).ToList())
+        {
+            _tiles.Remove(kv.Key);
+            kv.Value.Bmp?.Dispose();
+        }
+    }
+
+    /// <summary>Fonte del fondo da usare ora (con la cascata automatica delle foto).</summary>
+    public ImagerySource? SorgenteFondo()
+    {
+        if (FondoScelto == "none") return null;
+        if (FondoScelto != "auto")
+        {
+            var s = ImagerySources.ById(FondoScelto);
+            if (s != null && s.RichiedeChiave && string.IsNullOrEmpty(EsriKeyProvider())) return ImagerySources.Agea2012;
+            if (s == null) return ImagerySources.Agea2012; // fonte personalizzata rimossa
+            return s;
+        }
+        var (cLat, cLon) = View.CenterLatLon;
+        foreach (var s in ImagerySources.Foto)
+        {
+            if (_fontiGuaste.Contains(s.Id)) continue;
+            if (!s.Copre(cLon, cLat)) continue;
+            if (s.RichiedeChiave && string.IsNullOrEmpty(EsriKeyProvider())) continue;
+            return s;
+        }
+        return ImagerySources.OpenStreetMap;
+    }
+
+    private void NotifyFonte()
+    {
+        var s = SorgenteFondo();
+        string id = s?.Id ?? "none";
+        if (id != _fonteAttiva)
+        {
+            _fonteAttiva = id;
+            FondoCambiato?.Invoke(s?.Nome ?? "nessuno");
+        }
+    }
+
+    private void DrawSelezione(DrawingContext ctx)
+    {
+        var c = ColoreSelezione;
+        var fill = new SolidColorBrush(Color.FromArgb(70, c.R, c.G, c.B));
+        var pen = new Pen(new SolidColorBrush(c), 2.5);
+        foreach (var f in Selezione) DrawFeature(ctx, f, fill, pen);
+        if (Identificata != null)
+        {
+            var penId = new Pen(new SolidColorBrush(Color.FromRgb(0xFF, 0x8C, 0x00)), 2.5) { DashStyle = new DashStyle(new double[] { 3, 2 }, 0) };
+            DrawFeature(ctx, Identificata, null, penId);
+        }
+        // etichette delle particelle selezionate
+        var tf = new Typeface(FontFamily.Default, FontStyle.Normal, FontWeight.Bold);
+        foreach (var f in Selezione)
+        {
+            var poly = f.Polygons.OrderByDescending(p => p.Area()).FirstOrDefault();
+            if (poly == null) continue;
+            var lp = poly.LabelPoint();
+            var pt = LonLatToScreen(lp.Y, lp.X);
+            var text = new FormattedText(f.Label, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, tf, 13, Brushes.White);
+            var r = new Rect(pt.X - text.Width / 2 - 4, pt.Y - text.Height / 2 - 1, text.Width + 8, text.Height + 2);
+            ctx.DrawRectangle(new SolidColorBrush(c), null, r, 3, 3);
+            ctx.DrawText(text, new Point(r.X + 4, r.Y + 1));
+        }
+    }
+
+    private void DrawFeature(DrawingContext ctx, CadFeature f, IBrush? fill, IPen pen)
+    {
+        var g = new StreamGeometry();
+        using (var gc = g.Open())
+        {
+            gc.SetFillRule(FillRule.EvenOdd);
+            foreach (var poly in f.Polygons)
+                foreach (var ring in poly.Rings)
+                {
+                    if (ring.Length < 3) continue;
+                    gc.BeginFigure(LonLatToScreen(ring[0].Y, ring[0].X), true);
+                    for (int i = 1; i < ring.Length; i++) gc.LineTo(LonLatToScreen(ring[i].Y, ring[i].X));
+                    gc.EndFigure(true);
+                }
+        }
+        ctx.DrawGeometry(fill, pen, g);
+    }
+
+    // ------------------------------------------------------------------ immagini WMS a vista intera
+
+    private void OnSettled()
+    {
+        NotifyFonte();
+        ViewSettled?.Invoke();
+        _wmsCts?.Cancel();
+        _wmsCts = new CancellationTokenSource();
+        var ct = _wmsCts.Token;
+        double scaling = Scaling;
+        int zone = View.Zone;
+        var ext = View.Extent;
+        int pw = (int)Math.Ceiling(View.Width * scaling), ph = (int)Math.Ceiling(View.Height * scaling);
+        double f = Math.Min(1.0, 2048.0 / Math.Max(pw, ph));
+        pw = Math.Max(1, (int)(pw * f)); ph = Math.Max(1, (int)(ph * f));
+
+        if (MostraCatasto && ScalaVideo <= 220_000)
+        {
+            string url = AdeClient.WmsGetMapUrl(AdeClient.LayersVideo, zone, ext, pw, ph);
+            _ = LoadWms(url, zone, ext, ct, img => { _catasto = img; }, catasto: true);
+        }
+        var src = SorgenteFondo();
+        if (src is { Kind: SourceKind.Wms })
+        {
+            string url = WmsFondoUrl(src, zone, ext, pw, ph, out var corners);
+            _ = LoadWms(url, zone, ext, ct, img => { _wmsFondo = img; }, catasto: false, corners, src.Id);
+        }
+    }
+
+    /// <summary>URL WMS del fondo: nel fuso UTM se supportato, altrimenti in lon/lat con angoli approssimati.</summary>
+    public static string WmsFondoUrl(ImagerySource src, int zone, BBox ext, int pw, int ph, out (PointD TL, PointD TR, PointD BL)? corners, string format = "image/jpeg")
+    {
+        string F(double v) => v.ToString("0.#####", CultureInfo.InvariantCulture);
+        int epsg = src.WmsEpsgBase + zone;
+        string layer = Uri.EscapeDataString((zone <= 32 ? src.WmsLayer32 : src.WmsLayer33) ?? src.WmsLayer33 ?? src.WmsLayer32 ?? "");
+        string sep = !src.Url.Contains('?') ? "?" : src.Url.EndsWith('?') || src.Url.EndsWith('&') ? "" : "&";
+        corners = null;
+        if (src.ArcGisExport)
+        {
+            // ArcGIS ImageServer: i fusi 32/33/34 ETRS89 sono sempre accettati
+            string fmt = format.Contains("png") ? "png" : "jpg";
+            return $"{src.Url}{sep}bbox={F(ext.MinX)},{F(ext.MinY)},{F(ext.MaxX)},{F(ext.MaxY)}&bboxSR={epsg}&imageSR={epsg}&size={pw},{ph}&format={fmt}&f=image";
+        }
+        if (src.WmsUtmEpsg.Contains(epsg))
+            return $"{src.Url}{sep}SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS={layer}&STYLES=&CRS=EPSG:{epsg}&BBOX={F(ext.MinX)},{F(ext.MinY)},{F(ext.MaxX)},{F(ext.MaxY)}&WIDTH={pw}&HEIGHT={ph}&FORMAT={format}";
+        // fuso non supportato: richiesta in coordinate geografiche (asse lat,lon in WMS 1.3.0)
+        var (la0, lo0) = Crs.FromUtm(zone, ext.MinX, ext.MaxY);
+        var (la1, lo1) = Crs.FromUtm(zone, ext.MaxX, ext.MinY);
+        double minLat = Math.Min(la0, la1), maxLat = Math.Max(la0, la1), minLon = Math.Min(lo0, lo1), maxLon = Math.Max(lo0, lo1);
+        var tl = Crs.ToUtm(zone, maxLat, minLon); var tr = Crs.ToUtm(zone, maxLat, maxLon); var bl = Crs.ToUtm(zone, minLat, minLon);
+        corners = (new PointD(tl.E, tl.N), new PointD(tr.E, tr.N), new PointD(bl.E, bl.N));
+        return $"{src.Url}{sep}SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS={layer}&STYLES=&CRS=EPSG:{src.WmsEpsgGeo}&BBOX={F(minLat)},{F(minLon)},{F(maxLat)},{F(maxLon)}&WIDTH={pw}&HEIGHT={ph}&FORMAT={format}";
+    }
+
+    private async Task LoadWms(string url, int zone, BBox ext, CancellationToken ct, Action<PlacedBitmap> set, bool catasto,
+        (PointD TL, PointD TR, PointD BL)? corners = null, string? sourceId = null)
+    {
+        try
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var data = await Task.Run(() => AppServices.Http.GetBytesAsync(url, ct, attempts: 3), ct);
+            if (catasto) AppServices.Ade.ReportWms(ImageCodec.IsImage(data), sw.Elapsed);
+            if (!ImageCodec.IsImage(data)) throw new InvalidDataException("Il servizio non ha restituito un'immagine");
+            if (catasto && RimuoviRiempimento) data = ImageCodec.RemoveDominantFill(data);
+            Bitmap bmp;
+            using (var ms = new MemoryStream(data)) bmp = new Bitmap(ms);
+            if (ct.IsCancellationRequested) { bmp.Dispose(); return; }
+            var c = corners ?? (new PointD(ext.MinX, ext.MaxY), new PointD(ext.MaxX, ext.MaxY), new PointD(ext.MinX, ext.MinY));
+            var img = new PlacedBitmap { Bitmap = bmp, Zone = zone, TL = c.TL, TR = c.TR, BL = c.BL };
+            Dispatcher.UIThread.Post(() =>
+            {
+                set(img);
+                if (sourceId != null) Statistica(sourceId, true);
+                InvalidateVisual();
+            });
+        }
+        catch (OperationCanceledException) { }
+        catch
+        {
+            if (catasto) AppServices.Ade.ReportWms(false, TimeSpan.Zero);
+            if (sourceId != null)
+                Dispatcher.UIThread.Post(() =>
+                {
+                    // una richiesta WMS fallita vale come più riquadri falliti
+                    for (int i = 0; i < 6; i++) Statistica(sourceId, false);
+                });
+        }
+    }
+
+    // ------------------------------------------------------------------ mouse
+
+    protected override void OnPointerPressed(PointerPressedEventArgs e)
+    {
+        base.OnPointerPressed(e);
+        var p = e.GetCurrentPoint(this);
+        if (p.Properties.IsLeftButtonPressed)
+        {
+            _dragStart = e.GetPosition(this);
+            _lastPos = _dragStart.Value;
+            _dragged = false;
+            e.Pointer.Capture(this);
+        }
+        else if (p.Properties.IsRightButtonPressed)
+        {
+            var pos = e.GetPosition(this);
+            var (ge, gn) = View.ToGround(pos.X, pos.Y);
+            GroundRightClicked?.Invoke(ge, gn);
+        }
+        Focus();
+    }
+
+    protected override void OnPointerMoved(PointerEventArgs e)
+    {
+        base.OnPointerMoved(e);
+        var pos = e.GetPosition(this);
+        if (_dragStart != null)
+        {
+            double dx = pos.X - _lastPos.X, dy = pos.Y - _lastPos.Y;
+            if (!_dragged && Math.Abs(pos.X - _dragStart.Value.X) + Math.Abs(pos.Y - _dragStart.Value.Y) > 4) _dragged = true;
+            if (_dragged)
+            {
+                View.Pan(dx, dy);
+                Refresh();
+            }
+            _lastPos = pos;
+        }
+        var (ge, gn) = View.ToGround(pos.X, pos.Y);
+        PointerGround?.Invoke(ge, gn);
+    }
+
+    protected override void OnPointerReleased(PointerReleasedEventArgs e)
+    {
+        base.OnPointerReleased(e);
+        if (_dragStart != null && e.InitialPressMouseButton == MouseButton.Left)
+        {
+            if (!_dragged)
+            {
+                var pos = e.GetPosition(this);
+                var (ge, gn) = View.ToGround(pos.X, pos.Y);
+                GroundClicked?.Invoke(ge, gn, e.KeyModifiers.HasFlag(KeyModifiers.Control));
+            }
+            _dragStart = null;
+            e.Pointer.Capture(null);
+        }
+    }
+
+    protected override void OnPointerExited(PointerEventArgs e)
+    {
+        base.OnPointerExited(e);
+        PointerLeft?.Invoke();
+    }
+
+    protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
+    {
+        base.OnPointerWheelChanged(e);
+        var pos = e.GetPosition(this);
+        double factor = Math.Pow(1.25, e.Delta.Y);
+        View.ZoomAt(factor, pos.X, pos.Y);
+        Refresh();
+        e.Handled = true;
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        double step = 80;
+        switch (e.Key)
+        {
+            case Key.Left: View.Pan(step, 0); break;
+            case Key.Right: View.Pan(-step, 0); break;
+            case Key.Up: View.Pan(0, step); break;
+            case Key.Down: View.Pan(0, -step); break;
+            case Key.Add: case Key.OemPlus: View.ZoomAt(1.5, View.Width / 2, View.Height / 2); break;
+            case Key.Subtract: case Key.OemMinus: View.ZoomAt(1 / 1.5, View.Width / 2, View.Height / 2); break;
+            default: return;
+        }
+        Refresh();
+        e.Handled = true;
+    }
+
+    public void ZoomBy(double factor)
+    {
+        View.ZoomAt(factor, View.Width / 2, View.Height / 2);
+        Refresh();
+    }
+}

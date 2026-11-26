@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>CadastralMap.Core</RootNamespace>
+    <AssemblyName>CadastralMap.Core</AssemblyName>
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Resources\comuni.json" LogicalName="CadastralMap.Core.Resources.comuni.json" />
+    <EmbeddedResource Include="Resources\italia.json" LogicalName="CadastralMap.Core.Resources.italia.json" />
+    <EmbeddedResource Include="Resources\dxf\*.dxf" LogicalName="CadastralMap.Core.Resources.dxf.%(Filename).dxf" />
+  </ItemGroup>
+
+</Project>

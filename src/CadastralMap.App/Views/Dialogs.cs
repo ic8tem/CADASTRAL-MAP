@@ -1,0 +1,61 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
+
+namespace CadastralMap.App.Views;
+
+/// <summary>Finestre di messaggio e conferma.</summary>
+public static class Dialogs
+{
+    public static async Task<string?> Ask(Window owner, string title, string message, params string[] buttons)
+    {
+        var w = new Window
+        {
+            Title = title,
+            Width = 480,
+            SizeToContent = SizeToContent.Height,
+            CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ShowInTaskbar = false,
+        };
+        string? result = null;
+        var panel = new StackPanel { Margin = new Thickness(18), Spacing = 14 };
+        panel.Children.Add(new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, FontSize = 14 });
+        var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8 };
+        if (buttons.Length == 0) buttons = new[] { "OK" };
+        for (int i = 0; i < buttons.Length; i++)
+        {
+            var label = buttons[i];
+            var b = new Button { Content = label, MinWidth = 90, HorizontalContentAlignment = HorizontalAlignment.Center };
+            if (i == 0) b.Classes.Add("accent");
+            b.Click += (_, _) => { result = label; w.Close(); };
+            row.Children.Add(b);
+        }
+        panel.Children.Add(row);
+        w.Content = panel;
+        await w.ShowDialog(owner);
+        return result;
+    }
+
+    public static Task Info(Window owner, string title, string message) => Ask(owner, title, message, "OK");
+
+    public static async Task<bool> Confirm(Window owner, string title, string message, string yes = "Continua", string no = "Annulla") =>
+        await Ask(owner, title, message, yes, no) == yes;
+
+    /// <summary>Riquadro "in rilievo" sopra la mappa.</summary>
+    public static Border Card(Control content, double width) => new()
+    {
+        Child = content,
+        Width = width,
+        Background = new SolidColorBrush(Color.FromArgb(0xF5, 0xFF, 0xFF, 0xFF)),
+        CornerRadius = new CornerRadius(10),
+        Padding = new Thickness(12),
+        BoxShadow = BoxShadows.Parse("0 3 14 0 #55000000"),
+        BorderBrush = new SolidColorBrush(Color.FromArgb(0x30, 0, 0, 0)),
+        BorderThickness = new Thickness(1),
+    };
+
+    public static TextBlock Title(string text) => new() { Text = text, FontWeight = FontWeight.SemiBold, FontSize = 15, Margin = new Thickness(0, 0, 0, 2) };
+    public static TextBlock Label(string text) => new() { Text = text, FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(Color.FromRgb(0x55, 0x5B, 0x66)) };
+}
