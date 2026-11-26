@@ -322,12 +322,12 @@ public sealed class CxfGeo
     public BBox Ingombro { get; set; } = BBox.Empty;
 
     /// <summary>
-    /// Angoli CXF: in gradi centesimali, come negli strumenti topografici catastali. Con gli assi scambiati
-    /// (X = Nord) l'angolo è misurato dal Nord in senso orario e va riportato a quello antiorario da Est.
+    /// Angoli CXF: in radianti, antiorari dall'asse X del file (verificato sui CXF dell'Agenzia: valori tra 0 e 2π).
+    /// Con gli assi scambiati (X = Nord) vanno riportati all'angolo antiorario da Est.
     /// </summary>
     public static double AngoloInGradi(double angoloCxf, bool scambio)
     {
-        double g = angoloCxf * 0.9;
+        double g = angoloCxf * 180 / Math.PI;
         return scambio ? 90 - g : g;
     }
 

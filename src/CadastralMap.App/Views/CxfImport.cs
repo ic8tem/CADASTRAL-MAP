@@ -41,47 +41,60 @@ internal static class CxfImport
             return;
         }
 
+        // uno zip dell'Agenzia può contenere tutti i fogli del comune (anche gli sviluppi "Z");
         // lo stesso foglio può arrivare in due sistemi: catastale + già georeferito (es. ETRF2000)
-        foreach (var gruppo in fogli.GroupBy(f => f.NomeMappa))
+        var gruppi = fogli.GroupBy(f => f.NomeMappa).OrderBy(g => g.Key).ToList();
+        var risultati = new List<CxfRiepilogoWindow.Voce>();
+        var cacheOnline = new Dictionary<(string, int), List<CadFeature>>();
+        int k = 0;
+        foreach (var gruppo in gruppi)
         {
+            k++;
             var locale = gruppo.FirstOrDefault(f => f.Sistema == SistemaCxf.CatastaleLocale);
             var geo = gruppo.FirstOrDefault(f => f.Sistema != SistemaCxf.CatastaleLocale);
             var cxf = locale ?? geo!;
             var comune = AppServices.Comuni.ByCode(cxf.CodiceComune);
             if (comune == null || cxf.NumeroFoglio is not int nf)
             {
-                await Dialogs.Info(owner, "Foglio non riconosciuto", $"Non riconosco comune e foglio di «{cxf.NomeMappa}».");
+                risultati.Add(new CxfRiepilogoWindow.Voce(cxf, null, null, 0, $"{cxf.NomeMappa}: comune o foglio non riconosciuti.", false));
                 continue;
             }
-            main.Stato($"Analizzo il CXF del foglio {nf} di {comune.Nome}: scarico le particelle dalla mappa online…");
-            CxfEsito esito;
+            main.Stato($"Analizzo i fogli CXF: {k} di {gruppi.Count} ({cxf.NomeMappa}), scarico le particelle dalla mappa online…");
             try
             {
-                var online = await ParticelleOnlineAsync(comune, nf);
-                esito = await Task.Run(() => locale != null && geo != null ? CxfAnalisi.AnalizzaCoppia(locale, geo, online) : CxfAnalisi.Analizza(cxf, online));
+                if (!cacheOnline.TryGetValue((comune.Codice, nf), out var tutte))
+                    cacheOnline[(comune.Codice, nf)] = tutte = await ParticelleOnlineAsync(comune, nf);
+                var online = tutte.Where(p => p.RefText.StartsWith(cxf.NomeMappa + ".", StringComparison.OrdinalIgnoreCase)).ToList();
+                var esito = await Task.Run(() => locale != null && geo != null ? CxfAnalisi.AnalizzaCoppia(locale, geo, online) : CxfAnalisi.Analizza(cxf, online));
+                string titolo = $"{comune.Nome} – foglio {Etichetta(cxf.NomeMappa)}";
+                risultati.Add(new CxfRiepilogoWindow.Voce(cxf, esito, comune, nf, titolo + "\n" + Descrivi(cxf, esito, comune.Nome, nf, gruppo.Count() > 1), esito.Georef != null));
             }
             catch (Exception ex)
             {
-                main.Stato("");
-                await Dialogs.Info(owner, "Analisi non riuscita", $"Foglio {nf} di {comune.Nome}: {ex.Message}");
-                continue;
+                risultati.Add(new CxfRiepilogoWindow.Voce(cxf, null, comune, nf, $"{cxf.NomeMappa}: analisi non riuscita ({ex.Message}).", false));
             }
-            main.Stato("");
-
-            string msg = Descrivi(cxf, esito, comune.Nome, nf, gruppo.Count() > 1);
-            bool utile = esito.Georef != null;
-            if (!utile)
-            {
-                await Dialogs.Info(owner, $"CXF foglio {nf} di {comune.Nome}", msg + "\n\nNon si riesce a portare il foglio sulla mappa: non viene usato.");
-                continue;
-            }
-            var r = await Dialogs.Ask(owner, $"CXF foglio {nf} di {comune.Nome}", msg + "\n\nVuoi usare questi dati nella visualizzazione (e nel DXF)?",
-                "Usa", "Non usare");
-            Registra(cxf, esito, comune, nf, r == "Usa");
         }
+        main.Stato("");
+
+        var win = new CxfRiepilogoWindow(risultati);
+        var scelti = await win.ShowDialog<HashSet<string>?>(owner);
+        foreach (var v in risultati.Where(v => v.Esito != null && v.Comune != null))
+            Registra(v.Cxf, v.Esito!, v.Comune!, v.Foglio, scelti?.Contains(v.Cxf.NomeMappa) == true);
         S.Save();
         main.AggiornaCxf();
         main.AggiornaCassini();
+        if (scelti is { Count: > 0 })
+            main.Stato($"Fogli CXF in uso: {scelti.Count}. Fiduciali sulla mappa sotto 1:10.000, geometria del foglio sotto 1:5.000.");
+    }
+
+    /// <summary>B696_000400 → "4", B696_00010Z → "1 (sviluppo Z)", B696_0004A0 → "4 allegato A".</summary>
+    public static string Etichetta(string nomeMappa)
+    {
+        if (nomeMappa.Length < 11 || !int.TryParse(nomeMappa.AsSpan(5, 4), out int f)) return nomeMappa;
+        string t = f.ToString();
+        if (nomeMappa[9] != '0') t += $" allegato {nomeMappa[9]}";
+        if (nomeMappa[10] != '0') t += $" (sviluppo {nomeMappa[10]})";
+        return t;
     }
 
     public static async Task<List<CadFeature>> ParticelleOnlineAsync(Comune comune, int nf, bool bypass = false) =>
@@ -120,7 +133,8 @@ internal static class CxfImport
             if (comune == null) continue;
             try
             {
-                var online = await ParticelleOnlineAsync(comune, f.Foglio);
+                var online = (await ParticelleOnlineAsync(comune, f.Foglio))
+                    .Where(p => p.RefText.StartsWith(f.NomeMappa + ".", StringComparison.OrdinalIgnoreCase)).ToList();
                 if (online.Count == 0) continue;
                 string K(string c) => c.Trim().TrimEnd('+').TrimStart('0').ToUpperInvariant();
                 var cxfSet = f.Particelle.Select(K).ToHashSet();
@@ -185,7 +199,7 @@ internal static class CxfImport
         string? nomeAg = null;
         if (usa && e.Aggancio is Helmert2D h)
         {
-            nomeAg = $"CXF {comune.Nome} foglio {cxf.NomeMappa[5..9].TrimStart('0')}{(cxf.NomeMappa.Length > 9 && cxf.NomeMappa[9] != '0' ? cxf.NomeMappa[9].ToString() : "")}";
+            nomeAg = $"CXF {comune.Nome} foglio {Etichetta(cxf.NomeMappa)}";
             S.AgganciCassini.RemoveAll(a => a.Nome == nomeAg);
             // centro del foglio in UTM, per riusare l'aggancio anche in un fuso diverso
             var c = e.Fiduciali.Count > 0 ? Crs.ToUtm(e.Zona, e.Fiduciali.Average(f => f.Lat), e.Fiduciali.Average(f => f.Lon)) : h.Inversa(0, 0);

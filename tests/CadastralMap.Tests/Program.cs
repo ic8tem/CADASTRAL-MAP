@@ -260,6 +260,28 @@ Console.WriteLine("== CXF: lettura e aggancio automatico");
     }
 }
 
+Console.WriteLine("== CXF reale dell'Agenzia (Capri, foglio 4, UTM ETRF2000)");
+{
+    string fr = Path.Combine(AppContext.BaseDirectory, "fixtures", "B696_000400.cxf");
+    if (!File.Exists(fr)) fr = Path.Combine("tests", "CadastralMap.Tests", "fixtures", "B696_000400.cxf");
+    if (File.Exists(fr))
+    {
+        var cxr = CxfFoglio.LeggiFile(fr)[0];
+        Check("CXF reale: letto", cxr.NomeMappa == "B696_000400" && cxr.Particelle.Count() > 1000 && cxr.Fiduciali.Count == 14 && cxr.Testi > 0 && cxr.Linee > 0,
+            $"{cxr.Particelle.Count()} particelle, {cxr.Bordi.Count} bordi, {cxr.Fiduciali.Count} fiduciali, {cxr.Testi} testi, {cxr.Simboli} simboli, {cxr.Linee} linee");
+        Check("CXF reale: sistema UTM", cxr.Sistema == SistemaCxf.Utm);
+        var gr = GeorefCxf.Diretta(cxr, 33);
+        var pf12 = cxr.Fiduciali.First(f => f.Numero.Trim() == "12");
+        var (rla, rlo) = gr.ToLatLon(pf12.X, pf12.Y);
+        // PF12/0040 preso sullo spigolo della particella 455 della mappa online: 40,5469286 / 14,2353716
+        var (e1, n1) = Crs.ToUtm(33, rla, rlo); var (e2, n2) = Crs.ToUtm(33, 40.5469286, 14.2353716);
+        double dpf = Math.Sqrt((e1 - e2) * (e1 - e2) + (n1 - n2) * (n1 - n2));
+        Check("CXF reale: PF12/0040 sullo spigolo della particella 455", cxr.NomeFiduciale(pf12) == "PF12/0040" && dpf < 0.10, $"{dpf * 100:0.0} cm");
+        var geoR = CxfGeo.Converti(cxr, gr);
+        Check("CXF reale: angoli dei testi in radianti", cxr.TestiCxf.All(t => t.Angolo >= -0.01 && t.Angolo <= 2 * Math.PI + 0.01) && geoR.Testi.Count == cxr.Testi);
+    }
+}
+
 Console.WriteLine("== Ritaglio DXF");
 var sq = new[] { new PointD(-5, -5), new PointD(5, -5), new PointD(5, 5), new PointD(-5, 5), new PointD(-5, -5) };
 var cl = DxfExporter.ClipRing(sq, new BBox(0, -10, 10, 10));

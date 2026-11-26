@@ -1,0 +1,20 @@
+Codice Ufficio: NA - Export cartografico prodotto in data 2026-11-26 23:30:22
+Sistema di Rappresentazione richiesto: UTM - ETRF2000  | FUSO 33 - EPSG: 7792 
+- altrimenti dedotto dalle ortofoto
+ottenuto applicando i grigliati messi a disposizione dall'IGM alla cartografia nel Datum Roma 40.
+ 
+Segue l'elenco delle mappe richieste con l'indicazione del sistema originario,
+                      della fonte utilizzata per il passaggio a Roma 40-Gauss-Boaga e UTM-ETRF2000,
+                      del livello di affidabilita' attribuibile alle coordinate esportate
+                      e dell'eventuale motivo di mancata produzione :
+ 
+B696_000100 (Cassini-Soldner + semina di punti in doppie coordinate : P1014 - Capri - 00 | Roma 40-Gauss Boaga Fuso EST + Grigliati IGM | UTM-ETRF2000 FUSO 33 EPSG: 7792 | Orientamento su originale d'impianto convalidato)
+B696_00010Z (nativamente ROMA40-GAUSS BOAGA DA RILIEVO AEROFOTOGRAMMETRICO EST | EPSG:3004)
+B696_000200 (Cassini-Soldner + semina di punti in doppie coordinate : P1014 - Capri - 00 | Roma 40-Gauss Boaga Fuso EST + Grigliati IGM | UTM-ETRF2000 FUSO 33 EPSG: 7792 | Orientamento su originale d'impianto convalidato)
+B696_00020Z (nativamente ROMA40-GAUSS BOAGA DA RILIEVO AEROFOTOGRAMMETRICO EST | EPSG:3004)
+B696_000300 (Cassini-Soldner + semina di punti in doppie coordinate : P1014 - Capri - 00 | Roma 40-Gauss Boaga Fuso EST + Grigliati IGM | UTM-ETRF2000 FUSO 33 EPSG: 7792 | Orientamento su originale d'impianto convalidato)
+B696_000400 (Cassini-Soldner + semina di punti in doppie coordinate : P1014 - Capri - 00 | Roma 40-Gauss Boaga Fuso EST + Grigliati IGM | UTM-ETRF2000 FUSO 33 EPSG: 7792 | Orientamento su originale d'impianto convalidato)
+B696_000500 (Cassini-Soldner + semina di punti in doppie coordinate : P1014 - Capri - 00 | Roma 40-Gauss Boaga Fuso EST + Grigliati IGM | UTM-ETRF2000 FUSO 33 EPSG: 7792 | Orientamento su originale d'impianto convalidato)
+B696_000600 (Cassini-Soldner + semina di punti in doppie coordinate : P1014 - Capri - 00 | Roma 40-Gauss Boaga Fuso EST + Grigliati IGM | UTM-ETRF2000 FUSO 33 EPSG: 7792 | Orientamento su originale d'impianto convalidato)
+B696_00060Z (nativamente ROMA40-GAUSS BOAGA DA RILIEVO AEROFOTOGRAMMETRICO EST | EPSG:3004)
+B696_000700 (Cassini-Soldner + semina di punti in doppie coordinate : P1014 - Capri - 00 | Roma 40-Gauss Boaga Fuso EST + Grigliati IGM | UTM-ETRF2000 FUSO 33 EPSG: 7792 | Orientamento su originale d'impianto convalidato)

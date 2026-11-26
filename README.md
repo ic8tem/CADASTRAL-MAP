@@ -14,7 +14,7 @@ Programma per Windows 10/11, macOS e Linux per consultare la mappa catastale ita
 
 **DXF** da AutoCAD 2000 a 2018 in UTM, Gauss-Boaga o con origine nel baricentro o in coordinate catastali Cassini-Soldner (aggancio sui punti fiduciali), con foto aerea e vestizioni già collegate sui layer FOTO_AEREA e MAPPA_CATASTALE.
 
-**Fogli CXF** facoltativi (servizio gratuito dell'Agenzia): punti fiduciali sulla mappa e aggancio automatico alle coordinate catastali.
+**Fogli CXF** facoltativi (servizio gratuito "Consultazione dei fogli di mappa catastale" dell'Agenzia): si carica direttamente lo zip scaricato, anche con tutti i fogli del comune; punti fiduciali sulla mappa, geometria originale del foglio e aggancio automatico alle coordinate catastali.
 
 **Visure SISTER** opzionali, con accesso SPID o CIE dell'utente.
 

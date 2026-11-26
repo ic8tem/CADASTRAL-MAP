@@ -164,6 +164,10 @@ public sealed class MapControl : Control
         var tf = new Typeface(FontFamily.Default, FontStyle.Normal, FontWeight.Normal);
         foreach (var g in Cxf)
         {
+            // salta i fogli fuori dalla vista
+            var a = LonLatToScreen(g.Ingombro.MinY, g.Ingombro.MinX); var b = LonLatToScreen(g.Ingombro.MaxY, g.Ingombro.MaxX);
+            var rf = new Rect(new Point(Math.Min(a.X, b.X), Math.Min(a.Y, b.Y)), new Point(Math.Max(a.X, b.X), Math.Max(a.Y, b.Y)));
+            if (!rf.Intersects(vista)) continue;
             var gg = new StreamGeometry();
             using (var gc = gg.Open())
             {
