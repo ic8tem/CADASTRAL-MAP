@@ -1,0 +1,27 @@
+# CADASTRAL-MAP
+
+Programma per Windows 10/11 per consultare la mappa catastale italiana dell'Agenzia delle Entrate su foto aerea o mappa, ed esportarla in scala per AutoCAD.
+
+## Funzioni
+
+**Ricerca** per comune, foglio e particella, con selezione di più particelle.
+
+**Coordinate** sempre visibili: RDN2008 / UTM (EPSG 7791/7792) e Gauss-Boaga Roma40 (EPSG 3003/3004), con grigliato NTv2 opzionale.
+
+**Fondi**: WorldView-3 2025 e AGEA 2023 (Città Metropolitana di Napoli), AGEA 2020 Campania, Esri, Google Satellite, AGEA 2012, Sentinel-2, OpenStreetMap, più fondi XYZ/WMS personalizzati o importati da un progetto QGIS.
+
+**PDF in scala** da 1:1 a 1:5000 su foglio singolo, vettoriale, con fondo e cartiglio opzionali.
+
+**DXF** da AutoCAD 2000 a 2018 in UTM, Gauss-Boaga o con origine nel baricentro, con foto aerea e vestizioni già collegate sui layer FOTO_AEREA e MAPPA_CATASTALE.
+
+**Visure SISTER** opzionali, con accesso SPID o CIE dell'utente.
+
+## Compilazione
+
+Servono Windows 10/11 e una connessione a Internet. Fare doppio clic su `build.bat`: installa da solo il .NET 10 SDK e Inno Setup se mancano, esegue le prove e crea l'installatore in `installer\Output`.
+
+## Autore
+
+Costantino Cerrotta (ccerrotta@gmail.com)
+
+I dati catastali sono dell'Agenzia delle Entrate (licenza CC BY 4.0); le foto aeree e le mappe appartengono ai rispettivi fornitori.
