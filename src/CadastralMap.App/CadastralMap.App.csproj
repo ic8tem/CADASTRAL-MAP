@@ -15,6 +15,7 @@
     <RootNamespace>CadastralMap.App</RootNamespace>
     <AssemblyName>CADASTRAL-MAP</AssemblyName>
     <Product>CADASTRAL-MAP</Product>
+    <Description>Mappa catastale italiana con export PDF in scala e DXF per AutoCAD</Description>
     <Authors>Costantino Cerrotta</Authors>
     <Copyright>© 2026 Costantino Cerrotta</Copyright>
     <Version>1.0.12</Version>

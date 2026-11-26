@@ -18,7 +18,7 @@ Programma per Windows 10/11, macOS e Linux per consultare la mappa catastale ita
 
 ## Installazione
 
-Gli installabili sono nella pagina [Releases](https://github.com/ic8tem/CADASTRAL-MAP/releases): `CADASTRAL-MAP-Setup-x.y.z.exe` per Windows, `.dmg` per macOS (Apple Silicon o Intel), `.deb` o `.tar.gz` per Linux. Su macOS, al primo avvio, apri il programma con clic destro → Apri (non è firmato da Apple). Su macOS e Linux la visura SISTER si apre nel browser.
+Gli installabili sono nella pagina [Releases](https://github.com/ic8tem/CADASTRAL-MAP/releases): `CADASTRAL-MAP-Setup-x.y.z.exe` per Windows, `.dmg` per macOS (Apple Silicon o Intel), `.deb` o `.tar.gz` per Linux. Su macOS, al primo avvio, apri il programma con clic destro → Apri (non è firmato da Apple). Su macOS e Linux la visura SISTER si apre nel browser. Il programma installato controlla da solo se c'è una versione nuova e propone l'aggiornamento.
 
 ## Compilazione
 

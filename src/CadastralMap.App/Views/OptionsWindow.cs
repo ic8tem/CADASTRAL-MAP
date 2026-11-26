@@ -53,6 +53,17 @@ public sealed class OptionsWindow : Window
     private Control BuildGenerale()
     {
         var p = new StackPanel { Spacing = 6 };
+        p.Children.Add(H("Aggiornamenti"));
+        var agg = new CheckBox { Content = "Controlla all'avvio se c'è una versione nuova (su GitHub)", IsChecked = S.ControllaAggiornamenti };
+        agg.IsCheckedChanged += (_, _) => S.ControllaAggiornamenti = agg.IsChecked == true;
+        var ora = new Button { Content = "Controlla ora" };
+        var aggStato = new TextBlock { VerticalAlignment = VerticalAlignment.Center, FontSize = 12, Text = $"Versione installata: {AppServices.Version}" };
+        ora.Click += async (_, _) => await AggiornamentiUi.ControllaAsync(this, true, t => aggStato.Text = t,
+            () => { Close(); (Owner as Window)?.Close(); });
+        var ra = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        ra.Children.Add(ora); ra.Children.Add(aggStato);
+        p.Children.Add(agg); p.Children.Add(ra);
+
         p.Children.Add(H("Foto Esri World Imagery"));
         p.Children.Add(Note("Serve una chiave API gratuita di ArcGIS Location Platform (2 milioni di riquadri al mese gratis, pagamento a consumo disattivato in partenza). La chiave è salvata nel tuo profilo utente (su Windows cifrata)."));
         var key = new TextBox { PasswordChar = '•', Width = 420, Text = AppServices.EsriKey ?? "", Watermark = "Incolla qui la chiave API" };

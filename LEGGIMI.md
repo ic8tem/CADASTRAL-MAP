@@ -49,7 +49,7 @@ errori in `%APPDATA%\CADASTRAL-MAP\errori.log`.
 
 ## Versioni
 
-- **1.0.12** – Accanto al DXF (e alle immagini) viene salvato il file .prj ufficiale IGM del sistema scelto: EPSG 7791/7792/7793 per RDN2008 / UTM, 3003/3004 per Gauss-Boaga; il codice EPSG compare anche nel messaggio finale.
+- **1.0.12** – Accanto al DXF (e alle immagini) viene salvato il file .prj ufficiale IGM del sistema scelto: EPSG 7791/7792/7793 per RDN2008 / UTM, 3003/3004 per Gauss-Boaga; il codice EPSG compare anche nel messaggio finale. Aggiornamenti automatici: all'avvio il programma controlla su GitHub se c'è una versione nuova e la installa (su Windows si chiude, si aggiorna e si riapre); si può disattivare o controllare a mano in Opzioni → Generale. Corretto il testo tagliato del menu Fondo.
 - **1.0.11** – Versioni per macOS (Apple Silicon e Intel, .dmg) e Linux (.deb e .tar.gz) oltre a Windows; su macOS e Linux SISTER si apre nel browser con i dati dell'immobile copiati negli appunti. Gli installabili vengono compilati su GitHub ad ogni release.
 - **1.0.10** – DXF: la foto aerea e le vestizioni della mappa catastale sono già collegate nel disegno come immagini, sui layer FOTO_AEREA e MAPPA_CATASTALE, sotto alle linee (i file JPG/PNG vanno tenuti nella cartella del DXF).
 - **1.0.9** – `build.ps1` controlla il .NET 10 SDK e, se manca, lo installa da solo con winget (errore NETSDK1045).

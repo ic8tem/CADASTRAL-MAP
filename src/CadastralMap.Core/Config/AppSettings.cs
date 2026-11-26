@@ -87,6 +87,11 @@ public sealed class AppSettings
     public double UltimoCentroLon { get; set; } = 14.2425;
     public double UltimiMetriPerPixel { get; set; } = 1.0;
     public bool SisterTieniSessione { get; set; } = true;
+    /// <summary>Controlla all'avvio (una volta al giorno) se su GitHub c'è una versione nuova.</summary>
+    public bool ControllaAggiornamenti { get; set; } = true;
+    public DateTime UltimoControlloAggiornamenti { get; set; }
+    /// <summary>Versione che l'utente ha scelto di saltare.</summary>
+    public string? VersioneSaltata { get; set; }
 
     [JsonIgnore]
     public StyleSet Stile => Stili.FirstOrDefault(s => s.Nome == StileAttivo) ?? Stili.FirstOrDefault() ?? StyleSet.Predefinito();

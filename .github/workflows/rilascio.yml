@@ -1,25 +1,43 @@
-# Compila CADASTRAL-MAP per Windows, macOS e Linux e allega gli installabili alla release.
-# Parte quando si pubblica una release con tag vX.Y.Z (o a mano da Actions).
+# Compila CADASTRAL-MAP per Windows, macOS e Linux e pubblica la release con gli installabili.
+# Parte da solo quando sul ramo main cambia la versione nel progetto (se la release non esiste ancora),
+# oppure a mano da Actions → Rilascio → Run workflow.
 name: Rilascio
 
 on:
-  release:
-    types: [published]
+  push:
+    branches: [main]
+    paths: ['src/CadastralMap.App/CadastralMap.App.csproj']
   workflow_dispatch:
-    inputs:
-      versione:
-        description: 'Versione (es. 1.0.11)'
-        required: true
 
 permissions:
   contents: write
 
 env:
-  VERSIONE: ${{ github.event.inputs.versione || github.ref_name }}
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
 
 jobs:
+  versione:
+    runs-on: ubuntu-latest
+    outputs:
+      versione: ${{ steps.v.outputs.versione }}
+      nuova: ${{ steps.v.outputs.nuova }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        name: Legge la versione dal progetto
+        run: |
+          v=$(grep -oP '(?<=<Version>)[^<]+' src/CadastralMap.App/CadastralMap.App.csproj)
+          echo "versione=$v" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/v$v" >/dev/null; then
+            echo "La release v$v esiste già: niente da fare."
+            echo "nuova=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "nuova=true" >> "$GITHUB_OUTPUT"
+          fi
+
   windows:
+    needs: versione
+    if: needs.versione.outputs.nuova == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -30,13 +48,15 @@ jobs:
       - name: Compila e crea l'installatore
         shell: pwsh
         run: |
-          $v = "$env:VERSIONE".TrimStart('v')
+          $v = "${{ needs.versione.outputs.versione }}"
           ./build.ps1 -Version $v
           Compress-Archive -Path publish/* -DestinationPath "installer/Output/CADASTRAL-MAP-$v-windows-portatile.zip"
       - uses: actions/upload-artifact@v4
         with: { name: windows, path: installer/Output/* }
 
   macos:
+    needs: versione
+    if: needs.versione.outputs.nuova == 'true'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -46,13 +66,15 @@ jobs:
         run: dotnet run --project tests/CadastralMap.Tests -c Release -- "$RUNNER_TEMP/out"
       - name: Pacchetti .dmg (Apple Silicon e Intel)
         run: |
-          v="${VERSIONE#v}"
+          v="${{ needs.versione.outputs.versione }}"
           packaging/macos.sh "$v" osx-arm64
           packaging/macos.sh "$v" osx-x64
       - uses: actions/upload-artifact@v4
         with: { name: macos, path: dist/*.dmg }
 
   linux:
+    needs: versione
+    if: needs.versione.outputs.nuova == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -63,7 +85,7 @@ jobs:
       - name: Collaudo del nucleo
         run: dotnet run --project tests/CadastralMap.Tests -c Release -- "$RUNNER_TEMP/out"
       - name: Pacchetti .deb e .tar.gz
-        run: packaging/linux.sh "${VERSIONE#v}"
+        run: packaging/linux.sh "${{ needs.versione.outputs.versione }}"
       - uses: actions/upload-artifact@v4
         with:
           name: linux
@@ -72,15 +94,24 @@ jobs:
             dist/*.tar.gz
 
   release:
-    needs: [windows, macos, linux]
+    needs: [versione, windows, macos, linux]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+      - name: Note della versione (da LEGGIMI.md)
+        run: |
+          v="${{ needs.versione.outputs.versione }}"
+          grep -F -- "- **$v** –" LEGGIMI.md | sed "s/^- \*\*$v\*\* – //" > note.md || true
+          printf '\n\nInstallabili: `CADASTRAL-MAP-Setup-%s.exe` per Windows (o lo zip portatile), `.dmg` per macOS (Apple Silicon o Intel), `.deb` o `.tar.gz` per Linux. I programmi già installati propongono l'\''aggiornamento da soli.\n' "$v" >> note.md
+          cat note.md
       - uses: actions/download-artifact@v4
         with: { path: pacchetti, merge-multiple: true }
-      - name: Allega alla release
+      - name: Pubblica la release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.event.inputs.versione && format('v{0}', github.event.inputs.versione) || github.ref_name }}
-          name: CADASTRAL-MAP ${{ github.event.inputs.versione || github.ref_name }}
+          tag_name: v${{ needs.versione.outputs.versione }}
+          target_commitish: ${{ github.sha }}
+          name: CADASTRAL-MAP ${{ needs.versione.outputs.versione }}
+          body_path: note.md
           files: pacchetti/*
-          fail_on_unmatched_files: false
+          make_latest: true

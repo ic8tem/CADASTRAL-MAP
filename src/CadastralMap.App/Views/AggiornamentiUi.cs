@@ -1,0 +1,63 @@
+using Avalonia.Controls;
+using CadastralMap.Core.Config;
+
+namespace CadastralMap.App.Views;
+
+/// <summary>Controllo degli aggiornamenti con le finestre di dialogo.</summary>
+internal static class AggiornamentiUi
+{
+    private static AppSettings S => AppServices.Settings;
+    private static bool _inCorso;
+
+    /// <param name="manuale">true dal pulsante "Controlla ora": avvisa anche se non c'è niente di nuovo.</param>
+    /// <param name="stato">riga di stato per l'avanzamento dello scaricamento.</param>
+    /// <param name="chiudi">chiude il programma quando parte l'installazione.</param>
+    public static async Task ControllaAsync(Window owner, bool manuale, Action<string>? stato = null, Action? chiudi = null)
+    {
+        if (_inCorso) return;
+        if (!manuale && (!S.ControllaAggiornamenti || (DateTime.Now - S.UltimoControlloAggiornamenti).TotalHours < 20)) return;
+        _inCorso = true;
+        try
+        {
+            var rel = await Aggiornamenti.UltimaAsync();
+            if (rel == null)
+            {
+                if (manuale) await Dialogs.Info(owner, "Aggiornamenti", "Non riesco a contattare GitHub: controlla la connessione e riprova.");
+                return;
+            }
+            S.UltimoControlloAggiornamenti = DateTime.Now;
+            S.Save();
+            if (rel.Versione <= Aggiornamenti.Attuale)
+            {
+                if (manuale) await Dialogs.Info(owner, "Aggiornamenti", $"Hai già l'ultima versione ({Aggiornamenti.Attuale}).");
+                return;
+            }
+            if (!manuale && S.VersioneSaltata == rel.Tag) return;
+
+            string note = rel.Note.Trim();
+            if (note.Length > 700) note = note[..700] + "…";
+            string msg = $"È disponibile CADASTRAL-MAP {rel.Versione} (hai la {Aggiornamenti.Attuale}).";
+            if (note.Length > 0) msg += "\n\nNovità:\n" + note;
+            if (rel.UrlPacchetto == null) msg += "\n\nPer questo sistema il pacchetto si scarica dalla pagina delle versioni.";
+            else if (OperatingSystem.IsWindows()) msg += "\n\nCon \"Aggiorna ora\" il programma scarica l'installatore, si chiude, si aggiorna e si riapre da solo.";
+            var r = await Dialogs.Ask(owner, "Aggiornamento disponibile", msg, "Aggiorna ora", "Più tardi", "Salta questa versione");
+            if (r == "Salta questa versione") { S.VersioneSaltata = rel.Tag; S.Save(); return; }
+            if (r != "Aggiorna ora") return;
+            if (rel.UrlPacchetto == null) { Piattaforma.ApriUrl(Aggiornamenti.PaginaRelease); return; }
+
+            stato?.Invoke("Scarico l'aggiornamento…");
+            var prog = new Progress<int>(p => stato?.Invoke($"Scarico l'aggiornamento… {p}%"));
+            string file = await Aggiornamenti.ScaricaAsync(rel, prog, CancellationToken.None);
+            stato?.Invoke("Aggiornamento scaricato.");
+            if (Aggiornamenti.Installa(file)) { S.Save(); chiudi?.Invoke(); }
+            else await Dialogs.Info(owner, "Aggiornamento scaricato", $"Il pacchetto è in {file}: installalo per completare l'aggiornamento.");
+        }
+        catch (Exception ex)
+        {
+            CrashLog.Write(ex);
+            stato?.Invoke("Aggiornamento non riuscito.");
+            await Dialogs.Info(owner, "Aggiornamento non riuscito", ex.Message + "\n\nPuoi scaricarlo da " + Aggiornamenti.PaginaRelease);
+        }
+        finally { _inCorso = false; }
+    }
+}

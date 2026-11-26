@@ -83,14 +83,14 @@ public sealed class MainWindow : Window
     private readonly TextBlock _warnText = new() { Foreground = Brushes.White, FontWeight = FontWeight.SemiBold, FontSize = 12 };
 
     // in alto a sinistra
-    private readonly ComboBox _fondoBox = new() { Width = 250 };
+    private readonly ComboBox _fondoBox = new() { Width = 410 };
     private readonly Slider _opacity = new() { Minimum = 0, Maximum = 100, Width = 120, VerticalAlignment = VerticalAlignment.Center };
 
     private (string Id, string Nome)[] Fondi = Array.Empty<(string, string)>();
 
     private static (string Id, string Nome)[] ElencoFondi()
     {
-        var l = new List<(string, string)> { ("auto", "Foto automatica (la più recente disponibile)") };
+        var l = new List<(string, string)> { ("auto", "Foto automatica (la più recente)") };
         foreach (var s in ImagerySources.Predefinite)
             l.Add((s.Id, s.Id == "esri" ? "Esri World Imagery (chiave API)" : s.Nome));
         foreach (var s in ImagerySources.Personalizzate) l.Add((s.Id, "★ " + s.Nome));
@@ -156,7 +156,12 @@ public sealed class MainWindow : Window
             S.UltimoCentroLat = lat; S.UltimoCentroLon = lon; S.UltimiMetriPerPixel = _map.View.Mpp;
             S.Save();
         };
-        Opened += (_, _) => { _map.Refresh(); UpdatePaper(); _map.Focus(); };
+        Opened += (_, _) =>
+        {
+            _map.Refresh(); UpdatePaper(); _map.Focus();
+            // controllo degli aggiornamenti su GitHub (una volta al giorno, dopo qualche secondo)
+            DispatcherTimer.RunOnce(() => _ = AggiornamentiUi.ControllaAsync(this, false, t => _exportStatus.Text = t, Close), TimeSpan.FromSeconds(4));
+        };
     }
 
     // ================================================================== costruzione interfaccia

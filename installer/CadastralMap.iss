@@ -52,6 +52,8 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExe}"; Tasks: deskto
 
 [Run]
 Filename: "{app}\{#MyAppExe}"; Description: "Avvia {#MyAppName}"; Flags: nowait postinstall skipifsilent
+; dopo un aggiornamento automatico (installazione silenziosa) riapre il programma
+Filename: "{app}\{#MyAppExe}"; Flags: nowait skipifnotsilent runasoriginaluser
 
 [Code]
 const
