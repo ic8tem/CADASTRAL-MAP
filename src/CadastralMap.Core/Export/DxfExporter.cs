@@ -48,7 +48,7 @@ public static class DxfExporter
     public const string LayerMappa = "MAPPA_CATASTALE";
 
     public static DxfExportResult Export(ExportModel m, string version, OrigineDxf origine, Stream output, PointD? baricentroUtm = null,
-        IReadOnlyList<DxfImmagine>? immagini = null)
+        IReadOnlyList<DxfImmagine>? immagini = null, Helmert2D? cassini = null, string? nomeAggancio = null)
     {
         var st = m.Stili;
         var dxf = new DxfWriter(version);
@@ -87,6 +87,16 @@ public static class DxfExporter
                 fuso = gc.Fuso;
                 epsg = PrjIgm.EpsgGaussBoaga(gc.Fuso);
                 sistema = $"Gauss-Boaga Roma40 fuso {(gc.Fuso == Crs.Fuso.Est ? "Est" : "Ovest")} · EPSG {epsg}" + (gc.Precise ? " (grigliato IGM)" : " (7 parametri, ±1–3 m)");
+                break;
+            }
+            case OrigineDxf.CassiniSoldner:
+            {
+                var h = cassini ?? throw new InvalidOperationException("Per il DXF in Cassini-Soldner serve un aggancio su almeno 2 punti fiduciali (pulsante \"Cassini-Soldner…\").");
+                // asse X del disegno = Y catastale (Est), asse Y del disegno = X catastale (Nord)
+                T = (e, n) => h.Applica(e, n);
+                sistema = $"Cassini-Soldner catastale (aggancio «{nomeAggancio}» su {h.NumeroPunti} punti" +
+                          (h.NumeroPunti > 2 ? $", scarto medio {h.ScartoQuadraticoMedio:0.00} m)" : ")") +
+                          " – nel disegno X = Y catastale (Est), Y = X catastale (Nord)";
                 break;
             }
             case OrigineDxf.BaricentroSelezione:
@@ -158,16 +168,20 @@ public static class DxfExporter
 
         if (m.MostraCrocette)
         {
+            // crocette sui valori tondi del sistema del disegno (UTM, Gauss-Boaga o catastale)
             double step = st.PassoCrocetteM > 0 ? st.PassoCrocetteM : PaperSize.PassoCrocette(m.Scala);
             double arm = H(2.5);
-            double e0 = Math.Ceiling(m.Extent.MinX / step) * step, n0 = Math.Ceiling(m.Extent.MinY / step) * step;
+            var quad = new[] { T(ext.MinX, ext.MinY), T(ext.MaxX, ext.MinY), T(ext.MaxX, ext.MaxY), T(ext.MinX, ext.MaxY) };
+            double x0 = Math.Ceiling(quad.Min(q => q.X) / step) * step, x1 = quad.Max(q => q.X);
+            double y0 = Math.Ceiling(quad.Min(q => q.Y) / step) * step, y1 = quad.Max(q => q.Y);
             int count = 0;
-            for (double e = e0; e <= m.Extent.MaxX && count < 20000; e += step)
-                for (double n = n0; n <= m.Extent.MaxY && count < 20000; n += step, count++)
+            for (double x = x0; x <= x1 && count < 20000; x += step)
+                for (double y = y0; y <= y1 && count < 20000; y += step)
                 {
-                    var a = T(e - arm, n); var b = T(e + arm, n); var c = T(e, n - arm); var d = T(e, n + arm);
-                    dxf.AddLine("Crocette", a.X, a.Y, b.X, b.Y);
-                    dxf.AddLine("Crocette", c.X, c.Y, d.X, d.Y);
+                    if (!DentroQuadrilatero(quad, x, y)) continue;
+                    count++;
+                    dxf.AddLine("Crocette", x - arm, y, x + arm, y);
+                    dxf.AddLine("Crocette", x, y - arm, x, y + arm);
                 }
         }
 
@@ -261,6 +275,14 @@ public static class DxfExporter
     /// <summary>
     /// File mondo generico (anche ruotato) dagli angoli esterni dell'immagine nel sistema di destinazione.
     /// </summary>
+    private static bool DentroQuadrilatero((double X, double Y)[] q, double x, double y)
+    {
+        bool dentro = false;
+        for (int i = 0, j = q.Length - 1; i < q.Length; j = i++)
+            if ((q[i].Y > y) != (q[j].Y > y) && x < (q[j].X - q[i].X) * (y - q[i].Y) / (q[j].Y - q[i].Y) + q[i].X) dentro = !dentro;
+        return dentro;
+    }
+
     public static string WorldFile(int pxW, int pxH, (double X, double Y) tl, (double X, double Y) tr, (double X, double Y) bl)
     {
         double a = (tr.X - tl.X) / pxW, d = (tr.Y - tl.Y) / pxW;

@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 namespace CadastralMap.Core.Config;
 
 public enum AngoloCartiglio { BassoDestra, BassoSinistra, AltoDestra, AltoSinistra }
-public enum OrigineDxf { BaricentroSelezione, Utm, GaussBoaga }
+public enum OrigineDxf { BaricentroSelezione, Utm, GaussBoaga, CassiniSoldner }
 public enum TipoLinea { Continua, Tratteggiata }
 
 /// <summary>Stile di un livello di esportazione (PDF e DXF).</summary>
@@ -92,6 +92,11 @@ public sealed class AppSettings
     public DateTime UltimoControlloAggiornamenti { get; set; }
     /// <summary>Versione che l'utente ha scelto di saltare.</summary>
     public string? VersioneSaltata { get; set; }
+    /// <summary>Agganci alle coordinate catastali Cassini-Soldner (uno per comune o gruppo di fogli).</summary>
+    public List<CadastralMap.Core.Geo.AggancioCassini> AgganciCassini { get; set; } = new();
+    public string? AggancioAttivo { get; set; }
+
+    public CadastralMap.Core.Geo.AggancioCassini? Aggancio => AgganciCassini.FirstOrDefault(a => a.Nome == AggancioAttivo);
 
     [JsonIgnore]
     public StyleSet Stile => Stili.FirstOrDefault(s => s.Nome == StileAttivo) ?? Stili.FirstOrDefault() ?? StyleSet.Predefinito();

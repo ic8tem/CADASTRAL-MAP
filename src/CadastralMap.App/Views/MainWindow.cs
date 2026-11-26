@@ -48,6 +48,13 @@ public sealed class MainWindow : Window
     private readonly ListBox _selList = new() { MaxHeight = 150, FontSize = 12 };
     private readonly TextBlock _selTotal = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
     private Comune? _comune;
+    // aggancio Cassini-Soldner
+    private readonly TextBlock _csText = new() { FontFamily = new FontFamily("Consolas, Cascadia Mono, monospace"), FontSize = 13, IsVisible = false };
+    private Helmert2D? _cassini;
+    private int _cassiniZona;
+    private Action<double, double, string>? _cattura;
+    private Action<string>? _catturaStato;
+    private CassiniWindow? _cassiniWin;
     private List<CadFeature> _fogli = new();
     private CancellationTokenSource? _searchCts;
 
@@ -156,9 +163,11 @@ public sealed class MainWindow : Window
             S.UltimoCentroLat = lat; S.UltimoCentroLon = lon; S.UltimiMetriPerPixel = _map.View.Mpp;
             S.Save();
         };
+        KeyDown += (_, e) => { if (e.Key == Key.Escape && _cattura != null) { AnnullaCattura(); e.Handled = true; } };
         Opened += (_, _) =>
         {
             _map.Refresh(); UpdatePaper(); _map.Focus();
+            AggiornaCassini();
             // controllo degli aggiornamenti su GitHub (una volta al giorno, dopo qualche secondo)
             DispatcherTimer.RunOnce(() => _ = AggiornamentiUi.ControllaAsync(this, false, t => _exportStatus.Text = t, Close), TimeSpan.FromSeconds(4));
         };
@@ -305,6 +314,7 @@ public sealed class MainWindow : Window
         _dxfOrigin.Items.Add("0,0 nel baricentro");
         _dxfOrigin.Items.Add("UTM RDN2008 (reali)");
         _dxfOrigin.Items.Add("Gauss-Boaga (reali)");
+        _dxfOrigin.Items.Add("Cassini-Soldner catastale (aggancio su punti fiduciali)");
         _dxfOrigin.SelectedIndex = (int)S.DxfOrigine;
         _dxfOrigin.SelectionChanged += (_, _) =>
         {
@@ -332,6 +342,9 @@ public sealed class MainWindow : Window
         expPanel.Children.Add(Dialogs.Label("Origine delle coordinate DXF"));
         expPanel.Children.Add(_dxfOrigin);
         expPanel.Children.Add(_dxfBaricentro);
+        var bCassini = new Button { Content = "Cassini-Soldner: punti fiduciali…", FontSize = 12, HorizontalAlignment = HorizontalAlignment.Stretch };
+        bCassini.Click += (_, _) => OpenCassini();
+        expPanel.Children.Add(bCassini);
         exp.Content = expPanel;
 
         var btns = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), ColumnSpacing = 6 };
@@ -367,7 +380,8 @@ public sealed class MainWindow : Window
         _utmText.Text = "UTM  —"; _gbText.Text = "Gauss-Boaga  —";
         Control Sep() => new Border { Width = 1, Background = new SolidColorBrush(Color.FromArgb(0x40, 0, 0, 0)), Margin = new Thickness(10, 2) };
         var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        left.Children.Add(_utmText); left.Children.Add(Sep()); left.Children.Add(_gbText); left.Children.Add(Sep()); left.Children.Add(_scaleText);
+        left.Children.Add(_utmText); left.Children.Add(Sep()); left.Children.Add(_gbText); left.Children.Add(Sep());
+        left.Children.Add(_csText); left.Children.Add(_csSep); left.Children.Add(_scaleText);
         DockPanel.SetDock(left, Dock.Left);
         bar.Children.Add(left);
         _warn.Child = _warnText;
@@ -421,8 +435,16 @@ public sealed class MainWindow : Window
 
     // ================================================================== mappa e barra in basso
 
+    private readonly Border _csSep = new() { Width = 1, Margin = new Thickness(8, 2), Background = new SolidColorBrush(Color.FromRgb(0xC8, 0xCC, 0xD2)), IsVisible = false };
+
     private void OnPointerGround(double e, double n)
     {
+        if (_cassini != null)
+        {
+            var (ce, cn) = _map.View.Zone == _cassiniZona ? (e, n) : Crs.UtmToUtm(_map.View.Zone, _cassiniZona, e, n);
+            var (cy, cx) = _cassini.Applica(ce, cn);
+            _csText.Text = $"Cassini  X {cx.ToString("N2", It)}  Y {cy.ToString("N2", It)}";
+        }
         int zone = _map.View.Zone;
         _utmText.Text = $"UTM {zone}N RDN2008  E {e.ToString("N2", It)}  N {n.ToString("N2", It)}";
         var (lat, lon) = Crs.FromUtm(zone, e, n);
@@ -629,6 +651,7 @@ public sealed class MainWindow : Window
 
     private async Task OnMapClick(double e, double n, bool ctrl)
     {
+        if (_cattura != null) { await CatturaSuMappa(e, n); return; }
         var (lat, lon) = Crs.FromUtm(_map.View.Zone, e, n);
         if (_map.ScalaVideo > 20000) { _searchStatus.Text = "Avvicinati per identificare le particelle (sotto 1:20.000)."; return; }
         _searchStatus.Text = "Identifico la particella…";
@@ -845,6 +868,18 @@ public sealed class MainWindow : Window
         if (origine == OrigineDxf.BaricentroSelezione && req.Selezione.Count == 0 &&
             !await Dialogs.Confirm(this, "Nessuna particella selezionata", "Senza particelle selezionate l'origine 0,0 sarà al centro della vista. Continuare?"))
             return;
+        Helmert2D? cassini = null;
+        string? nomeAggancio = S.Aggancio?.Nome;
+        if (origine == OrigineDxf.CassiniSoldner)
+        {
+            cassini = S.Aggancio?.Calcola(req.Zone);
+            if (cassini == null)
+            {
+                if (await Dialogs.Confirm(this, "Cassini-Soldner", "Per esportare in coordinate catastali serve un aggancio con almeno 2 punti fiduciali presi sulla mappa. Aprire la finestra dei punti fiduciali?", "Apri", "Annulla"))
+                    OpenCassini();
+                return;
+            }
+        }
         var path = await AskSavePath("Esporta DXF", "dxf", ExportService.NomeSuggerito(req.Selezione, scala.Value));
         if (path == null) return;
         string version = S.DxfVersione;
@@ -861,13 +896,13 @@ public sealed class MainWindow : Window
             var selFeat = bIdx > 0 && bIdx - 1 < req.Selezione.Count ? new[] { req.Selezione[bIdx - 1] } : req.Selezione.ToArray();
             if (selFeat.Length > 0) bar = Polygon.Centroid(selFeat.SelectMany(f => ExportService.ToUtm(f, req.Zone)));
             ExportMsg("Scrivo il DXF…");
-            var res = await Task.Run(() => { using var fs = File.Create(path); return DxfExporter.Export(model, version, origine, fs, bar); }, ct);
-            var imgs = await Task.Run(() => ExportService.SaveDxfImagesAsync(req, path, origine, res.OffsetE, res.OffsetN, progress, ct), ct);
+            var res = await Task.Run(() => { using var fs = File.Create(path); return DxfExporter.Export(model, version, origine, fs, bar, null, cassini, nomeAggancio); }, ct);
+            var imgs = await Task.Run(() => ExportService.SaveDxfImagesAsync(req, path, origine, res.OffsetE, res.OffsetN, progress, ct, cassini), ct);
             if (imgs.Immagini.Count > 0)
             {
                 // riscrive il DXF con le immagini collegate sotto alle linee
                 ExportMsg("Collego le immagini al DXF…");
-                res = await Task.Run(() => { using var fs = File.Create(path); return DxfExporter.Export(model, version, origine, fs, bar, imgs.Immagini); }, ct);
+                res = await Task.Run(() => { using var fs = File.Create(path); return DxfExporter.Export(model, version, origine, fs, bar, imgs.Immagini, cassini, nomeAggancio); }, ct);
             }
             // file .prj ufficiali IGM accanto al DXF e alle immagini (non per l'origine locale)
             bool prj = PrjIgm.ScriviAccanto(path, res.Epsg);
@@ -918,6 +953,78 @@ public sealed class MainWindow : Window
         RicaricaFondi();
         _map.ResetFonti();
         S.Save();
+    }
+
+    public string? ComuneCorrente => _comune?.Codice;
+
+    /// <summary>Il prossimo clic sulla mappa prende un punto, agganciato allo spigolo di particella più vicino.</summary>
+    public void CatturaPunto(Action<double, double, string> fatto, Action<string> stato)
+    {
+        _cattura = fatto; _catturaStato = stato;
+        _searchStatus.Text = "Fai clic sul punto fiduciale nella mappa (Esc per annullare).";
+        _map.Cursor = new Cursor(StandardCursorType.Cross);
+    }
+
+    public void AnnullaCattura()
+    {
+        if (_cattura == null) return;
+        _cattura = null; _catturaStato = null;
+        _map.Cursor = Cursor.Default;
+        _searchStatus.Text = "";
+    }
+
+    /// <summary>Ricalcola l'aggancio attivo e mostra o nasconde le coordinate catastali nella barra.</summary>
+    public void AggiornaCassini()
+    {
+        var ag = S.Aggancio;
+        var primo = ag?.Punti.FirstOrDefault(p => p.Usa && p.Completo);
+        _cassiniZona = primo != null ? Crs.UtmZoneFor(primo.Lon!.Value) : _map.View.Zone;
+        _cassini = ag?.Calcola(_cassiniZona);
+        _csText.IsVisible = _csSep.IsVisible = _cassini != null;
+        if (_cassini != null) _csText.Text = "Cassini  —";
+    }
+
+    private async Task CatturaSuMappa(double e, double n)
+    {
+        var fatto = _cattura!; var stato = _catturaStato;
+        int zone = _map.View.Zone;
+        var (lat, lon) = Crs.FromUtm(zone, e, n);
+        string nota = "punto cliccato";
+        try
+        {
+            stato?.Invoke("Cerco lo spigolo di particella più vicino…");
+            var (p, _) = await Task.Run(() => AppServices.Ade.IdentifyAsync(lon, lat, CancellationToken.None));
+            if (p != null)
+            {
+                double best = double.MaxValue; (double E, double N) bp = (e, n);
+                foreach (var poly in ExportService.ToUtm(p, zone))
+                    foreach (var ring in poly.Rings)
+                        foreach (var v in ring)
+                        {
+                            double d = Math.Sqrt((v.X - e) * (v.X - e) + (v.Y - n) * (v.Y - n));
+                            if (d < best) { best = d; bp = (v.X, v.Y); }
+                        }
+                // aggancio allo spigolo se entro ~12 pixel dal clic
+                if (best <= Math.Max(0.5, _map.View.Mpp * 12))
+                {
+                    (lat, lon) = Crs.FromUtm(zone, bp.E, bp.N);
+                    nota = $"spigolo della particella {p.Label} (foglio {p.Ref?.FoglioLabel}), a {best:0.0} m dal clic";
+                }
+            }
+        }
+        catch { }
+        AnnullaCattura();
+        _searchStatus.Text = "Punto preso: " + nota + ".";
+        fatto(lat, lon, nota);
+        _cassiniWin?.Activate();
+    }
+
+    private void OpenCassini()
+    {
+        if (_cassiniWin != null) { _cassiniWin.Activate(); return; }
+        _cassiniWin = new CassiniWindow(this);
+        _cassiniWin.Closed += (_, _) => { _cassiniWin = null; AggiornaCassini(); };
+        _cassiniWin.Show(this);
     }
 
     private void OpenSister()

@@ -159,6 +159,34 @@ using (var ms = new MemoryStream())
     Check("EPSG UTM 33 = 7792, GB Est = 3004, locale nessuno", r1.Epsg == 7792 && r2.Epsg == 3004 && r3.Epsg == null, $"{r1.Sistema} | {r2.Sistema}");
 }
 
+Console.WriteLine("== Aggancio Cassini-Soldner");
+{
+    // parametri veri: rotazione 0,7°, scala 1,0003, traslazione
+    double ang = 0.7 * Math.PI / 180, sc = 1.0003;
+    double A = sc * Math.Cos(ang), B = sc * Math.Sin(ang), C = -431000, D = -4484000;
+    (double, double) Vero(double e, double n) => (A * e - B * n + C, B * e + A * n + D);
+    var ag = new AggancioCassini { Nome = "prova" };
+    var pts = new[] { (435900.0, 4489150.0), (436300.0, 4489900.0), (435200.0, 4488700.0), (437100.0, 4489400.0) };
+    var rnd = new Random(1);
+    foreach (var (e, n) in pts)
+    {
+        var (y, x) = Vero(e, n);
+        var (pla, plo) = Crs.FromUtm(33, e, n);
+        ag.Punti.Add(new PuntoAggancio { Nome = "PF", CsX = x + (rnd.NextDouble() - 0.5) * 0.4, CsY = y + (rnd.NextDouble() - 0.5) * 0.4, Lat = pla, Lon = plo });
+    }
+    var hc = ag.Calcola(33)!;
+    Check("Helmert: scala e rotazione ritrovate", Math.Abs(hc.Scala - sc) < 2e-4 && Math.Abs(hc.RotazioneGradi - 0.7) < 0.02, $"scala {hc.Scala:0.000000} rot {hc.RotazioneGradi:0.0000}° sqm {hc.ScartoQuadraticoMedio:0.000} m");
+    Check("Helmert: scarti sotto 0,4 m", hc.Scarti.All(x => x < 0.4));
+    var (ie, inn) = hc.Inversa(hc.Applica(436000, 4489000).Est, hc.Applica(436000, 4489000).Nord);
+    Check("Helmert: inversa", Math.Abs(ie - 436000) < 1e-6 && Math.Abs(inn - 4489000) < 1e-6);
+    var ag2 = new AggancioCassini { Punti = { ag.Punti[0], ag.Punti[1] } };
+    Check("Helmert con 2 punti: esatto", ag2.Calcola(33)!.Scarti.All(x => x < 1e-6));
+    using var ms = new MemoryStream();
+    var rc = DxfExporter.Export(model, "R2018", OrigineDxf.CassiniSoldner, ms, bar, null, hc, "prova");
+    var txt = System.Text.Encoding.UTF8.GetString(ms.ToArray());
+    Check("DXF Cassini-Soldner scritto", ms.Length > 5000 && rc.Epsg == null, rc.Sistema);
+}
+
 Console.WriteLine("== Ritaglio DXF");
 var sq = new[] { new PointD(-5, -5), new PointD(5, -5), new PointD(5, 5), new PointD(-5, 5), new PointD(-5, -5) };
 var cl = DxfExporter.ClipRing(sq, new BBox(0, -10, 10, 10));

@@ -219,7 +219,7 @@ public static class ExportService
     /// Il fondo Esri non è consentito: al suo posto si usa l'ortofoto AGEA.
     /// </summary>
     public static async Task<DxfImageResult> SaveDxfImagesAsync(ExportRequest r, string dxfPath, OrigineDxf origine, double offE, double offN,
-        IProgress<string> progress, CancellationToken ct)
+        IProgress<string> progress, CancellationToken ct, Helmert2D? cassini = null)
     {
         var files = new List<string>();
         var immagini = new List<DxfImmagine>();
@@ -240,6 +240,7 @@ public static class ExportService
                     var gb = Crs.ToGaussBoaga(lat, lon);
                     return (gb.E, gb.N);
                 case OrigineDxf.BaricentroSelezione: return (e - offE, n - offN);
+                case OrigineDxf.CassiniSoldner when cassini != null: return cassini.Applica(e, n);
                 default: return (e, n);
             }
         }

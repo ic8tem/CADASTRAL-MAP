@@ -12,7 +12,7 @@ Programma per Windows 10/11, macOS e Linux per consultare la mappa catastale ita
 
 **PDF in scala** da 1:1 a 1:5000 su foglio singolo, vettoriale, con fondo e cartiglio opzionali.
 
-**DXF** da AutoCAD 2000 a 2018 in UTM, Gauss-Boaga o con origine nel baricentro, con foto aerea e vestizioni già collegate sui layer FOTO_AEREA e MAPPA_CATASTALE.
+**DXF** da AutoCAD 2000 a 2018 in UTM, Gauss-Boaga o con origine nel baricentro o in coordinate catastali Cassini-Soldner (aggancio sui punti fiduciali), con foto aerea e vestizioni già collegate sui layer FOTO_AEREA e MAPPA_CATASTALE.
 
 **Visure SISTER** opzionali, con accesso SPID o CIE dell'utente.
 
