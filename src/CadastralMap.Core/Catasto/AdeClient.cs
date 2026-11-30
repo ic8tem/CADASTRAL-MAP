@@ -151,15 +151,38 @@ public sealed class AdeClient
         while (url != null && pageNo < maxPages)
         {
             pageNo++;
-            var bytes = await _http.GetCachedAsync(url, ".gml", ct, bypassCache, Report);
-            FeaturePage page;
-            try { page = GmlParser.Parse(Encoding.UTF8.GetString(bytes)); }
-            catch
+            FeaturePage? page = null;
+            // il WFS dell'Agenzia a volte risponde 200 con un testo di poche centinaia di byte invece della FeatureCollection:
+            // non va messo in cache (altrimenti l'area resta vuota per giorni) e la richiesta va ripetuta
+            for (int tentativo = 1; ; tentativo++)
             {
-                _http.Cache.Remove(url, ".gml");
-                throw;
+                var bytes = await _http.GetCachedAsync(url, ".gml", ct, bypassCache || tentativo > 1, Report);
+                string text = Encoding.UTF8.GetString(bytes);
+                bool valida = text.Contains("FeatureCollection", StringComparison.Ordinal) && !text.Contains("ExceptionReport", StringComparison.Ordinal);
+                if (valida)
+                {
+                    try { page = GmlParser.Parse(text); }
+                    catch { valida = false; }
+                }
+                if (!valida)
+                {
+                    _http.Cache.Remove(url, ".gml");
+                    string pezzo = new string(text.Take(160).Select(c => char.IsControl(c) ? ' ' : c).ToArray()).Trim();
+                    HttpFetcher.Log?.Invoke($"WFS anomalo ({bytes.Length} byte, tentativo {tentativo}): {pezzo}");
+                    if (tentativo >= 4)
+                        throw new IOException($"Il servizio WFS dell'Agenzia delle Entrate ha risposto in modo anomalo ({bytes.Length} byte) per 4 volte: riprova tra qualche minuto.");
+                    await Task.Delay(1000 * tentativo, ct);
+                    continue;
+                }
+                if (page!.Features.Count == 0)
+                {
+                    // una pagina vuota non resta in cache; alla prima pagina si riprova una volta, per sicurezza
+                    _http.Cache.Remove(url, ".gml");
+                    if (tentativo == 1 && pageNo == 1) { await Task.Delay(800, ct); continue; }
+                }
+                break;
             }
-            all.AddRange(page.Features);
+            all.AddRange(page!.Features);
             progress?.Report($"{all.Count} elementi scaricati (pagina {pageNo})…");
             if (stop != null && page.Features.Any(stop)) break;
             url = page.Features.Count == 0 ? null : page.NextUrl;

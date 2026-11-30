@@ -1,4 +1,4 @@
-# CADASTRAL-MAP 1.0.16
+# CADASTRAL-MAP 1.0.17
 
 Mappa catastale per Windows 10/11, macOS e Linux con ricerca per comune, foglio e particella ed esportazione in scala
 (PDF vettoriale e DXF da AutoCAD 2000 a 2018) per l'inserimento nei disegni.
@@ -9,13 +9,13 @@ Requisiti sul PC:
 - .NET 10 SDK (https://dotnet.microsoft.com/download)
 - Inno Setup 6 (https://jrsoftware.org/isdl.php), solo per creare l'installatore
 
-Doppio clic su **`build.bat`** (oppure, da PowerShell: `.\build.ps1 -Version 1.0.16`).
+Doppio clic su **`build.bat`** (oppure, da PowerShell: `.\build.ps1 -Version 1.0.17`).
 
 Lo script:
 1. collauda il nucleo di calcolo (proiezioni, lettura WFS, PDF e DXF): deve finire con `0 FALLITI`;
 2. compila il programma per win-x64 con .NET incluso (cartella `publish`);
 3. scarica il programma d'installazione ufficiale di Microsoft WebView2 (`installer\redist`);
-4. crea `installer\Output\CADASTRAL-MAP-Setup-1.0.16.exe`.
+4. crea `installer\Output\CADASTRAL-MAP-Setup-1.0.17.exe`.
 
 Per provare senza installatore: `dotnet run --project src\CadastralMap.App`.
 
@@ -49,6 +49,7 @@ errori in `%APPDATA%\CADASTRAL-MAP\errori.log`.
 
 ## Versioni
 
+- **1.0.17** – WFS dell'Agenzia: quando risponde "200" ma con un testo di poche centinaia di byte al posto delle particelle (visto in rete.log), la risposta non viene più salvata in cache e la richiesta viene ripetuta fino a 4 volte; prima l'area restava vuota per 7 giorni. Anche le pagine senza particelle non restano in cache. Le risposte anomale sono scritte in rete.log con il loro inizio.
 - **1.0.16** – Zip dell'Agenzia con più fogli (anche tutto il comune, con gli sviluppi "Z"): si carica così com'è; il programma analizza tutti i fogli e mostra un solo riepilogo, con la scelta di quali usare. Ogni foglio è confrontato solo con le particelle del suo stesso foglio/sviluppo. Angoli dei testi CXF in radianti (verificato su un CXF reale di Capri: PF12/0040 a 4,7 cm dallo spigolo della particella 455).
 - **1.0.15** – CXF: si può caricare lo stesso foglio in due sistemi (catastale e ETRF2000) e l'aggancio si calcola sugli spigoli identici dei due file; la geometria originale del foglio (bordi, linee, testi, simboli) si vede sulla mappa sotto 1:5.000 e, a scelta, va nel DXF al posto di quella online (layer "Linee CXF" e "Testi CXF"). All'avvio il programma confronta i fogli CXF con la mappa online e avvisa solo se sono cambiati. Clic su un punto fiduciale: coordinate catastali, UTM, Gauss-Boaga e geografiche, da copiare, e apertura del PDF della monografia dalla cartella scelta.
 - **1.0.14** – Caricamento facoltativo dei fogli CXF (anche gli zip scaricati gratis da "Consultazione dei fogli di mappa catastale" dell'Agenzia): il programma li confronta con la mappa online e mostra in un riquadro cosa si ottiene (aggancio automatico alle coordinate catastali Cassini-Soldner calcolato su tutti gli spigoli, punti fiduciali del foglio, particelle diverse tra le due mappe), poi chiede se usarli. I fiduciali compaiono sulla mappa sotto 1:10.000; dopo 6 mesi il programma ricorda di riscaricare il foglio.
