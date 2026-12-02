@@ -1,4 +1,4 @@
-# CADASTRAL-MAP 1.0.18
+# CADASTRAL-MAP 1.0.19
 
 Mappa catastale per Windows 10/11, macOS e Linux con ricerca per comune, foglio e particella ed esportazione in scala
 (PDF vettoriale e DXF da AutoCAD 2000 a 2018) per l'inserimento nei disegni.
@@ -9,13 +9,13 @@ Requisiti sul PC:
 - .NET 10 SDK (https://dotnet.microsoft.com/download)
 - Inno Setup 6 (https://jrsoftware.org/isdl.php), solo per creare l'installatore
 
-Doppio clic su **`build.bat`** (oppure, da PowerShell: `.\build.ps1 -Version 1.0.18`).
+Doppio clic su **`build.bat`** (oppure, da PowerShell: `.\build.ps1 -Version 1.0.19`).
 
 Lo script:
 1. collauda il nucleo di calcolo (proiezioni, lettura WFS, PDF e DXF): deve finire con `0 FALLITI`;
 2. compila il programma per win-x64 con .NET incluso (cartella `publish`);
 3. scarica il programma d'installazione ufficiale di Microsoft WebView2 (`installer\redist`);
-4. crea `installer\Output\CADASTRAL-MAP-Setup-1.0.18.exe`.
+4. crea `installer\Output\CADASTRAL-MAP-Setup-1.0.19.exe`.
 
 Per provare senza installatore: `dotnet run --project src\CadastralMap.App`.
 
@@ -49,8 +49,9 @@ errori in `%APPDATA%\CADASTRAL-MAP\errori.log`.
 
 ## Versioni
 
+- **1.0.19** – Crediti in Informazioni, README e note: Manoj Kumar R citato per nome, senza nominativo.
 - **1.0.18** – Punti fiduciali dalla TAF (Tabella Attuale dei punti Fiduciali) dell'Agenzia: con "Punti fiduciali TAF (Agenzia)…" il programma scarica gratis il file della provincia (lo stesso che usa Pregeo, aggiornato ogni mese) e lo riscarica da solo dopo 30 giorni; si può anche caricare un .taf o .zip scaricato a mano. Sulla mappa compaiono in arancio i fiduciali assenti dai CXF (per Capri 89 punti nella TAF, compresi PF24/0040 e PF17/0050); i punti catastali sono portati in mappa con l'aggancio Cassini-Soldner, quelli in Gauss-Boaga con Roma40 corretto sui fiduciali in comune con i CXF. Il clic su un fiduciale mostra anche le coordinate ufficiali, l'attendibilità, la quota, la monografia, la data dell'ultima modifica e la distanza dal punto disegnato in mappa (segnalata se oltre 10 m). Nella finestra Cassini-Soldner il pulsante "Coordinate dalla TAF" scrive X e Y dei punti chiamati come PF12/0040. I punti con coordinate fuori zona rispetto al resto del comune (es. PF26/0020 di Capri) vengono segnalati e non disegnati.
-  Base comune (gruppo A, idee di VU2CPL da JTDX-VU e MSHV per macOS, codice scritto da capo): le impostazioni conservano le voci che la versione non conosce e, se due copie del programma sono aperte, ognuna scrive solo le voci che ha cambiato; il controllo automatico degli aggiornamenti tace e riprova dopo un'ora se GitHub non risponde, confronta le versioni anche con rc e beta, non parte nelle copie compilate a mano, apre la finestra senza prendere la tastiera e con Invio su "Più tardi"; versione con il numero della compilazione nel titolo e in Informazioni; nella barra di stato l'ora dell'ultima risposta riuscita del catasto; la rotella cambia tendine e caselle numeriche solo dopo un clic sul campo; finestra principale ingrandita da sola sugli schermi piccoli e messaggi lunghi che scorrono; gli stili di serie nuovi vengono proposti una sola volta.
+  Base comune (gruppo A, idee di Manoj Kumar R da JTDX-VU e MSHV per macOS, codice scritto da capo): le impostazioni conservano le voci che la versione non conosce e, se due copie del programma sono aperte, ognuna scrive solo le voci che ha cambiato; il controllo automatico degli aggiornamenti tace e riprova dopo un'ora se GitHub non risponde, confronta le versioni anche con rc e beta, non parte nelle copie compilate a mano, apre la finestra senza prendere la tastiera e con Invio su "Più tardi"; versione con il numero della compilazione nel titolo e in Informazioni; nella barra di stato l'ora dell'ultima risposta riuscita del catasto; la rotella cambia tendine e caselle numeriche solo dopo un clic sul campo; finestra principale ingrandita da sola sugli schermi piccoli e messaggi lunghi che scorrono; gli stili di serie nuovi vengono proposti una sola volta.
 - **1.0.17** – WFS dell'Agenzia: quando risponde "200" ma con un testo di poche centinaia di byte al posto delle particelle (visto in rete.log), la risposta non viene più salvata in cache e la richiesta viene ripetuta fino a 4 volte; prima l'area restava vuota per 7 giorni. Anche le pagine senza particelle non restano in cache. Le risposte anomale sono scritte in rete.log con il loro inizio.
 - **1.0.16** – Zip dell'Agenzia con più fogli (anche tutto il comune, con gli sviluppi "Z"): si carica così com'è; il programma analizza tutti i fogli e mostra un solo riepilogo, con la scelta di quali usare. Ogni foglio è confrontato solo con le particelle del suo stesso foglio/sviluppo. Angoli dei testi CXF in radianti (verificato su un CXF reale di Capri: PF12/0040 a 4,7 cm dallo spigolo della particella 455).
 - **1.0.15** – CXF: si può caricare lo stesso foglio in due sistemi (catastale e ETRF2000) e l'aggancio si calcola sugli spigoli identici dei due file; la geometria originale del foglio (bordi, linee, testi, simboli) si vede sulla mappa sotto 1:5.000 e, a scelta, va nel DXF al posto di quella online (layer "Linee CXF" e "Testi CXF"). All'avvio il programma confronta i fogli CXF con la mappa online e avvisa solo se sono cambiati. Clic su un punto fiduciale: coordinate catastali, UTM, Gauss-Boaga e geografiche, da copiare, e apertura del PDF della monografia dalla cartella scelta.

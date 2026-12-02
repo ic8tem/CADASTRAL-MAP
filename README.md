@@ -34,4 +34,4 @@ Costantino Cerrotta (ccerrotta@gmail.com)
 
 I dati catastali sono dell'Agenzia delle Entrate (licenza CC BY 4.0); le foto aeree e le mappe appartengono ai rispettivi fornitori.
 
-Alcune scelte di base (impostazioni che non perdono le voci sconosciute, controllo degli aggiornamenti, rotella sui campi solo dopo un clic) riprendono idee di VU2CPL (Manoj Kumar R) dai suoi port [JTDX-VU](https://github.com/vu2cpl/jtdx-vu) e [MSHV per macOS](https://github.com/vu2cpl/mshv-macos-port) (GPLv3): sono solo idee, il codice è scritto da capo.
+Alcune scelte di base (impostazioni che non perdono le voci sconosciute, controllo degli aggiornamenti, rotella sui campi solo dopo un clic) riprendono idee di Manoj Kumar R dai suoi port JTDX-VU e MSHV per macOS (GPLv3): sono solo idee, il codice è scritto da capo.
