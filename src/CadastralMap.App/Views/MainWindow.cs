@@ -92,6 +92,7 @@ public sealed class MainWindow : Window
     // in alto a sinistra
     private readonly ComboBox _fondoBox = new() { Width = 410 };
     private readonly Slider _opacity = new() { Minimum = 0, Maximum = 100, Width = 120, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Button _btnMisura = new() { Content = "Misura" };
 
     private (string Id, string Nome)[] Fondi = Array.Empty<(string, string)>();
 
@@ -141,7 +142,9 @@ public sealed class MainWindow : Window
         _map.PointerGround += OnPointerGround;
         _map.PointerLeft += () => { _utmText.Text = "UTM  —"; _gbText.Text = "Gauss-Boaga  —"; };
         _map.GroundClicked += (e, n, ctrl) => _ = OnMapClick(e, n, ctrl);
-        _map.GroundRightClicked += (e, n) => _ = CopyCoords(e, n);
+        AppServices.Ade.RiservaUsata += () => Dispatcher.UIThread.Post(() =>
+            _statoText.Text = "Catasto: non risponde – dati dalla copia sul computer");
+        _map.GroundRightClicked += (e, n) => { if (_map.MisuraAttiva) FineMisura(); else _ = CopyCoords(e, n); };
         _map.FondoCambiato += nome => UpdateFotoText(null);
         AppServices.Ade.StatoCambiato += s => Dispatcher.UIThread.Post(() => UpdateStato(s));
 
@@ -163,7 +166,11 @@ public sealed class MainWindow : Window
             S.UltimoCentroLat = lat; S.UltimoCentroLon = lon; S.UltimiMetriPerPixel = _map.View.Mpp;
             S.Save();
         };
-        KeyDown += (_, e) => { if (e.Key == Key.Escape && _cattura != null) { AnnullaCattura(); e.Handled = true; } };
+        KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape && _cattura != null) { AnnullaCattura(); e.Handled = true; }
+            else if (e.Key == Key.Escape && (_map.MisuraAttiva || _map.Misura.Count > 0)) { FineMisura(cancella: true); e.Handled = true; }
+        };
         Opened += (_, _) =>
         {
             // schermi piccoli (es. 1366×768): la finestra non deve uscire dallo schermo
@@ -227,8 +234,19 @@ public sealed class MainWindow : Window
         row2.Children.Add(new TextBlock { Text = "Catasto:", VerticalAlignment = VerticalAlignment.Center, FontSize = 12 });
         row2.Children.Add(_opacity);
         row2.Children.Add(bOpt); row2.Children.Add(bSister); row2.Children.Add(bInfo);
+        _btnMisura.Click += (_, _) => AvviaMisura();
+        ToolTip.SetTip(_btnMisura, "Distanza, area e perimetro con clic sulla mappa");
+        var bVisura = new Button { Content = "Visura online" };
+        ToolTip.SetTip(bVisura, "Visura catastale gratuita sul sito dell'Agenzia (SPID, CIE o CNS)");
+        bVisura.Click += (_, _) => _ = VisuraOnline();
+        var bOffline = new Button { Content = "Copia sul computer…" };
+        ToolTip.SetTip(bOffline, "Particelle del comune salvate sul computer, usate quando il servizio dell'Agenzia non risponde");
+        bOffline.Click += (_, _) => _ = GestisciOffline();
+        var row3 = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        row3.Children.Add(new TextBlock { Text = "Strumenti:", VerticalAlignment = VerticalAlignment.Center, FontSize = 12 });
+        row3.Children.Add(_btnMisura); row3.Children.Add(bVisura); row3.Children.Add(bOffline);
         var panel = new StackPanel { Spacing = 6 };
-        panel.Children.Add(row1); panel.Children.Add(row2);
+        panel.Children.Add(row1); panel.Children.Add(row2); panel.Children.Add(row3);
         var card = Dialogs.Card(panel, double.NaN);
         card.Padding = new Thickness(10, 8);
         card.HorizontalAlignment = HorizontalAlignment.Left;
@@ -370,6 +388,25 @@ public sealed class MainWindow : Window
         ToolTip.SetTip(bCxf, "File CXF scaricati gratis dal servizio \"Consultazione dei fogli di mappa catastale\" dell'Agenzia delle Entrate: aggiungono i punti fiduciali e l'aggancio automatico alle coordinate catastali.");
         bCxf.Click += (_, _) => _ = CaricaCxf();
         expPanel.Children.Add(bCxf);
+        var chkOi = new CheckBox { Content = "Originali d'impianto sulla mappa", IsChecked = S.MostraOriginali, FontSize = 12 };
+        chkOi.IsCheckedChanged += (_, _) => { S.MostraOriginali = chkOi.IsChecked == true; S.Save(); _map.MostraOriginali = S.MostraOriginali; _map.InvalidateVisual(); };
+        var opOi = new Slider { Minimum = 10, Maximum = 100, Value = S.OpacitaOriginaliPercento, Width = 110, VerticalAlignment = VerticalAlignment.Center };
+        ToolTip.SetTip(opOi, "Trasparenza degli originali d'impianto");
+        opOi.PropertyChanged += (_, e) =>
+        {
+            if (e.Property != Slider.ValueProperty) return;
+            S.OpacitaOriginaliPercento = (int)opOi.Value; _map.OpacitaOriginali = opOi.Value / 100.0; _map.InvalidateVisual();
+        };
+        var rigaOi = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        rigaOi.Children.Add(chkOi); rigaOi.Children.Add(opOi);
+        expPanel.Children.Add(rigaOi);
+        var chkOiDxf = new CheckBox { Content = "Nel DXF gli originali d'impianto (layer ORIGINALE_IMPIANTO)", IsChecked = S.OriginaliNelDxf, FontSize = 12 };
+        chkOiDxf.IsCheckedChanged += (_, _) => { S.OriginaliNelDxf = chkOiDxf.IsChecked == true; S.Save(); };
+        expPanel.Children.Add(chkOiDxf);
+        var bOi = new Button { Content = "Originali d'impianto…", FontSize = 12, HorizontalAlignment = HorizontalAlignment.Stretch };
+        ToolTip.SetTip(bOi, "Mappe storiche dell'impianto (JPG + JGW dell'Agenzia): caricarle, vederle, nasconderle");
+        bOi.Click += (_, _) => _ = GestisciOriginali();
+        expPanel.Children.Add(bOi);
         var bTaf = new Button { Content = "Punti fiduciali TAF (Agenzia)…", FontSize = 12, HorizontalAlignment = HorizontalAlignment.Stretch };
         ToolTip.SetTip(bTaf, "Tabella Attuale dei punti Fiduciali: le coordinate ufficiali di tutti i fiduciali della provincia, gratuita e aggiornata ogni mese dall'Agenzia delle Entrate.");
         bTaf.Click += (_, _) => _ = GestisciTaf();
@@ -687,6 +724,7 @@ public sealed class MainWindow : Window
     private async Task OnMapClick(double e, double n, bool ctrl)
     {
         if (_cattura != null) { await CatturaSuMappa(e, n); return; }
+        if (_map.MisuraAttiva) { _map.Misura.Add((e, n)); AggiornaTestoMisura(); _map.InvalidateVisual(); return; }
         if (_map.FiducialeVicino(_map.SchermoDaUtm(e, n)) is int ipf and >= 0) { await MostraFiduciale(ipf); return; }
         var (lat, lon) = Crs.FromUtm(_map.View.Zone, e, n);
         if (_map.ScalaVideo > 20000) { _searchStatus.Text = "Avvicinati per identificare le particelle (sotto 1:20.000)."; return; }
@@ -935,6 +973,12 @@ public sealed class MainWindow : Window
             ExportMsg("Scrivo il DXF…");
             var res = await Task.Run(() => { using var fs = File.Create(path); return DxfExporter.Export(model, version, origine, fs, bar, null, cassini, nomeAggancio); }, ct);
             var imgs = await Task.Run(() => ExportService.SaveDxfImagesAsync(req, path, origine, res.OffsetE, res.OffsetN, progress, ct, cassini), ct);
+            try
+            {
+                foreach (var (img, file) in OriginaliPerDxf(req, path, origine, res.OffsetE, res.OffsetN, cassini))
+                { imgs.Immagini.Insert(0, img); imgs.Files.Add(file); }
+            }
+            catch (Exception ex) { CrashLog.Write(ex); }
             if (imgs.Immagini.Count > 0)
             {
                 // riscrive il DXF con le immagini collegate sotto alle linee
@@ -1015,6 +1059,275 @@ public sealed class MainWindow : Window
         _map.Cxf = _cxfGeo.ToList();
         _map.MostraCxf = S.MostraCxf;
         AggiornaFiduciali();
+        AggiornaOriginali();
+    }
+
+    // ------------------------------------------------------------------ originali d'impianto
+
+    /// <summary>Da coordinate del file mondo di un originale a gradi ETRF2000 (null se manca l'aggancio per il Cassini-Soldner).</summary>
+    private (double Lat, double Lon)? OiInGradi(OriginaleImpianto o, (double X, double Y) p, Dictionary<string, (Helmert2D, int)?> cache)
+    {
+        switch (o.Sistema)
+        {
+            case SistemaOi.CassiniSoldner:
+                if (AggancioPer(o.Comune, o.Foglio, cache) is not { } ag) return null;
+                var (e, n) = ag.H.Inversa(p.X, p.Y);
+                return Crs.FromUtm(ag.Zona, e, n);
+            case SistemaOi.GaussBoagaOvest: return Crs.FromGaussBoaga(p.X, p.Y, Crs.Fuso.Ovest);
+            case SistemaOi.GaussBoagaEst: return Crs.FromGaussBoaga(p.X, p.Y, Crs.Fuso.Est);
+            case SistemaOi.UtmEtrf:
+                var bb = AppServices.Comuni.ByCode(o.Comune)?.Ingombro;
+                int z = bb is BBox b2 ? Crs.UtmZoneFor((b2.MinX + b2.MaxX) / 2) : _map.View.Zone;
+                return Crs.FromUtm(z, p.X, p.Y);
+            default: return (p.Y, p.X);
+        }
+    }
+
+    private readonly List<(OriginaleImpianto Oi, OiSullaMappa Map)> _oiPosizionati = new();
+    private readonly List<OriginaleImpianto> _oiSenzaAggancio = new();
+
+    /// <summary>Posiziona sulla mappa gli originali d'impianto (incorporati e caricati) non nascosti.</summary>
+    public void AggiornaOriginali()
+    {
+        _oiPosizionati.Clear(); _oiSenzaAggancio.Clear();
+        var cache = new Dictionary<string, (Helmert2D, int)?>();
+        foreach (var o in OriginaliService.Tutti)
+        {
+            if (S.OriginaliNascosti.Contains(o.NomeMappa, StringComparer.OrdinalIgnoreCase)) continue;
+            var tl = OiInGradi(o, o.AltoSinistra, cache); var tr = OiInGradi(o, o.AltoDestra, cache); var bl = OiInGradi(o, o.BassoSinistra, cache);
+            if (tl == null || tr == null || bl == null) { _oiSenzaAggancio.Add(o); continue; }
+            _oiPosizionati.Add((o, new OiSullaMappa { File = o.FileImmagine, Nome = o.NomeMappa, W = o.Larghezza, H = o.Altezza, TL = tl.Value, TR = tr.Value, BL = bl.Value }));
+        }
+        _map.Originali = _oiPosizionati.Select(x => x.Map).ToList();
+        _map.MostraOriginali = S.MostraOriginali;
+        _map.OpacitaOriginali = S.OpacitaOriginaliPercento / 100.0;
+        _map.InvalidateVisual();
+    }
+
+    /// <summary>Carica originali d'impianto (zip dell'Agenzia o JPG con JGW) e riepiloga.</summary>
+    public async Task GestisciOriginali()
+    {
+        var tutti = OriginaliService.Tutti;
+        string elenco = tutti.Count == 0 ? "nessuno" : string.Join("\n", tutti.Select(o =>
+            $"• {AppServices.Comuni.ByCode(o.Comune)?.Nome ?? o.Comune} foglio {o.Etichetta} – 1:{o.Scala}, {o.DescrizioneSistema}" +
+            (o.ScartoMedio is double sm ? $", scarto medio della georeferenziazione {sm.ToString("0.00", It)} m" : "") +
+            (OriginaliService.Incorporato(o) ? " (incluso nel programma)" : "") +
+            (S.OriginaliNascosti.Contains(o.NomeMappa, StringComparer.OrdinalIgnoreCase) ? " – nascosto" : "") +
+            (_oiSenzaAggancio.Contains(o) ? " – manca l'aggancio Cassini-Soldner del comune" : "")));
+        var r = await Dialogs.Ask(this, "Originali d'impianto",
+            "Gli originali d'impianto sono le mappe disegnate a mano all'impianto del catasto. Si scaricano gratis con SPID o CIE dall'Area riservata " +
+            "dell'Agenzia (\"Consultazione dei fogli di mappa catastale\" → \"Fogli Originali di Impianto\"): zip con immagine JPG, file JGW e metadati TXT.\n\n" +
+            "Quelli in coordinate catastali si posizionano con l'aggancio Cassini-Soldner del comune (dai CXF, dai punti fiduciali o dall'origine catastale).\n\n" +
+            "Originali disponibili:\n" + elenco,
+            "Carica zip o JPG…", "Mostra/nascondi…", "OK");
+        if (r == "Carica zip o JPG…")
+        {
+            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "Originali d'impianto (zip dell'Agenzia o JPG con JGW)", AllowMultiple = true,
+                FileTypeFilter = new[] { new FilePickerFileType("Originali d'impianto") { Patterns = new[] { "*.zip", "*.jpg", "*.jpeg" } }, FilePickerFileTypes.All },
+            });
+            var paths = files.Select(f => f.TryGetLocalPath()).Where(p => p != null).Select(p => p!).ToList();
+            if (paths.Count == 0) return;
+            var (letti, err) = await Task.Run(() => OriginaliService.Importa(paths));
+            foreach (var o in letti) S.OriginaliNascosti.RemoveAll(n => string.Equals(n, o.NomeMappa, StringComparison.OrdinalIgnoreCase));
+            S.MostraOriginali = true; S.Save();
+            AggiornaOriginali();
+            var msg = $"Caricati {letti.Count} originali: " + string.Join(", ", letti.Select(o => $"foglio {o.Etichetta}")) + ".";
+            var senza = letti.Where(o => _oiSenzaAggancio.Any(x => x.NomeMappa == o.NomeMappa)).ToList();
+            if (senza.Count > 0) msg += "\n\nNon ancora sulla mappa (manca l'aggancio Cassini-Soldner del comune): " + string.Join(", ", senza.Select(o => o.NomeMappa)) +
+                                        ".\nCarica i CXF dei fogli o crea l'aggancio nella finestra \"Cassini-Soldner: punti fiduciali…\".";
+            if (err.Count > 0) msg += "\n\nNon letti:\n" + string.Join("\n", err);
+            await Dialogs.Info(this, "Originali d'impianto", msg);
+            if (letti.FirstOrDefault(o => _oiPosizionati.Any(x => x.Oi.NomeMappa == o.NomeMappa)) is { } primo)
+                CentraSuOriginale(primo);
+        }
+        else if (r == "Mostra/nascondi…")
+        {
+            var nomi = await Dialogs.Input(this, "Originali nascosti",
+                "Scrivi i fogli da nascondere, separati da virgola, come nel nome del file (es. B696_000100, B696_000700). Lascia vuoto per mostrarli tutti.",
+                string.Join(", ", S.OriginaliNascosti));
+            if (nomi == null) return;
+            S.OriginaliNascosti = nomi.Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries).Select(x => x.Trim().ToUpperInvariant()).Distinct().ToList();
+            S.Save();
+            AggiornaOriginali();
+        }
+    }
+
+    private void CentraSuOriginale(OriginaleImpianto o)
+    {
+        var x = _oiPosizionati.FirstOrDefault(v => v.Oi.NomeMappa == o.NomeMappa).Map;
+        if (x == null) return;
+        _map.View.SetCenterLatLon((x.TR.Lat + x.BL.Lat) / 2, (x.TR.Lon + x.BL.Lon) / 2);
+        _map.View.SetMpp(1.0);
+        _map.Refresh();
+    }
+
+    /// <summary>Originali d'impianto che toccano l'area esportata, come immagini collegate al DXF (spigoli in UTM del fuso dell'esportazione).</summary>
+    private List<(DxfImmagine Img, string File)> OriginaliPerDxf(ExportRequest req, string dxfPath, OrigineDxf origine, double offE, double offN, Helmert2D? cassini)
+    {
+        var res = new List<(DxfImmagine, string)>();
+        if (!S.OriginaliNelDxf || !S.MostraOriginali) return res;
+        string basePath = Path.Combine(Path.GetDirectoryName(dxfPath)!, Path.GetFileNameWithoutExtension(dxfPath));
+        foreach (var (o, m) in _oiPosizionati)
+        {
+            var a = Crs.ToUtm(req.Zone, m.TL.Lat, m.TL.Lon); var b = Crs.ToUtm(req.Zone, m.TR.Lat, m.TR.Lon); var c = Crs.ToUtm(req.Zone, m.BL.Lat, m.BL.Lon);
+            var box = new BBox(Math.Min(Math.Min(a.E, b.E), c.E), Math.Min(Math.Min(a.N, b.N), c.N),
+                               Math.Max(Math.Max(a.E, b.E), b.E + c.E - a.E), Math.Max(Math.Max(a.N, b.N), b.N + c.N - a.N));
+            if (!box.Intersects(req.Extent)) continue;
+            string nome = basePath + "_OI_" + o.NomeMappa + ".jpg";
+            File.Copy(o.FileImmagine, nome, true);
+            (double X, double Y) T(double e, double n) => origine switch
+            {
+                OrigineDxf.GaussBoaga => ((Func<(double, double)>)(() => { var (la, lo) = Crs.FromUtm(req.Zone, e, n); var g = Crs.ToGaussBoaga(la, lo); return (g.E, g.N); }))(),
+                OrigineDxf.BaricentroSelezione => (e - offE, n - offN),
+                OrigineDxf.CassiniSoldner when cassini != null => cassini.Applica(e, n),
+                _ => (e, n),
+            };
+            // file mondo nello stesso sistema del DXF; in catastale è quello originale dell'Agenzia
+            string jgw = Path.ChangeExtension(nome, ".jgw");
+            if (origine == OrigineDxf.CassiniSoldner && o.Sistema == SistemaOi.CassiniSoldner) File.Copy(Path.ChangeExtension(o.FileImmagine, ".jgw"), jgw, true);
+            else File.WriteAllText(jgw, DxfExporter.WorldFile(o.Larghezza, o.Altezza, T(a.E, a.N), T(b.E, b.N), T(c.E, c.N)));
+            res.Add((new DxfImmagine("ORIGINALE_IMPIANTO", Path.GetFileName(nome), o.Larghezza, o.Altezza,
+                new PointD(a.E, a.N), new PointD(b.E, b.N), new PointD(c.E, c.N), false), nome));
+        }
+        return res;
+    }
+
+    // ------------------------------------------------------------------ misura, visura, copia sul computer
+
+    private void AvviaMisura()
+    {
+        if (_map.MisuraAttiva) { FineMisura(); return; }
+        _map.Misura.Clear();
+        _map.MisuraAttiva = true;
+        _btnMisura.Content = "Fine misura";
+        _searchStatus.Text = "Misura: fai clic sui punti; clic destro o \"Fine misura\" per finire, Esc per cancellare. Con 3 o più punti si calcola anche l'area.";
+        _map.InvalidateVisual();
+    }
+
+    private void FineMisura(bool cancella = false)
+    {
+        _map.MisuraAttiva = false;
+        if (cancella) _map.Misura.Clear();
+        _btnMisura.Content = "Misura";
+        if (!cancella) AggiornaTestoMisura();
+        else _searchStatus.Text = "";
+        _map.InvalidateVisual();
+    }
+
+    private void AggiornaTestoMisura()
+    {
+        if (_map.Misura.Count == 0) { _searchStatus.Text = ""; return; }
+        var (lung, ultimo, area, perim) = MapControl.CalcolaMisura(_map.Misura);
+        var it = CultureInfo.GetCultureInfo("it-IT");
+        string t = $"Misura: {_map.Misura.Count} punti, lunghezza {lung.ToString("N2", it)} m (ultimo tratto {ultimo.ToString("N2", it)} m)";
+        if (area is double a) t += $"; area {a.ToString("N1", it)} m² ({(a / 10000).ToString("N4", it)} ha), perimetro {perim!.Value.ToString("N2", it)} m";
+        _searchStatus.Text = t + ". Distanze sul terreno (fattore di scala UTM tolto).";
+    }
+
+    /// <summary>Visura catastale gratuita sul sito dell'Agenzia (SPID/CIE): copia i dati dell'immobile e apre la pagina.</summary>
+    private async Task VisuraOnline()
+    {
+        var target = _selList.SelectedItem as SelItem ?? _sel.FirstOrDefault();
+        string testo = target?.F is { } f
+            ? $"{AppServices.Comuni.ByCode(f.Ref?.CodiceComune ?? "")?.Nome ?? f.AdministrativeUnit} – foglio {f.Ref?.FoglioLabel} – particella {f.Label}"
+            : _comune != null && !string.IsNullOrWhiteSpace(_foglioBox.Text) ? $"{_comune.Nome} – foglio {_foglioBox.Text} – particella {_partBox.Text}" : "";
+        if (testo.Length > 0) { var cb = TopLevel.GetTopLevel(this)?.Clipboard; if (cb != null) await cb.SetTextAsync(testo); }
+        var r = await Dialogs.Ask(this, "Visura catastale online",
+            "Dal 1° gennaio 2025 la visura catastale online è gratuita anche per immobili di cui non sei intestatario. Si accede con SPID, CIE o CNS." +
+            (testo.Length > 0 ? "\n\nDati dell'immobile copiati negli appunti:\n" + testo : "\n\nSeleziona prima una particella per copiarne i dati."),
+            "Apri la pagina dell'Agenzia", "Chiudi");
+        if (r == "Apri la pagina dell'Agenzia")
+            Piattaforma.ApriUrl("https://www.agenziaentrate.gov.it/portale/web/guest/schede/fabbricatiterreni/visura-catastale/visura-catastale-online");
+    }
+
+    /// <summary>Copia delle particelle di un comune sul computer, usata quando il servizio dell'Agenzia non risponde.</summary>
+    private async Task GestisciOffline()
+    {
+        var c = _comune;
+        var salvati = AppServices.Offline.Comuni;
+        string elenco = salvati.Count == 0 ? "nessuno" : string.Join(", ", salvati.Select(k => $"{AppServices.Comuni.ByCode(k)?.Nome ?? k} ({AppServices.Offline.DataComune(k):dd/MM/yyyy})"));
+        if (c == null)
+        {
+            await Dialogs.Info(this, "Copia sul computer", "Scegli prima un comune nella ricerca.\n\nComuni già salvati: " + elenco);
+            return;
+        }
+        var r = await Dialogs.Ask(this, "Copia del comune sul computer",
+            $"Quando il servizio dell'Agenzia non risponde, il programma usa la copia salvata (la barra di stato lo segnala).\n\nComuni già salvati: {elenco}\n\n" +
+            $"Per {c.Nome}:\n• \"Scarica dal servizio\": scarica ora particelle e fogli dal servizio online, a riquadri (per un comune grande ci vuole qualche minuto);\n" +
+            "• \"Dal download massivo…\": usa lo zip regionale gratuito dell'Agenzia (CC BY 4.0, aggiornato ogni sei mesi) già scaricato.",
+            "Scarica dal servizio", "Dal download massivo…", "Pagina del download massivo", "Elimina copia", "Chiudi");
+        switch (r)
+        {
+            case "Scarica dal servizio": await ScaricaComuneOffline(c); break;
+            case "Dal download massivo…":
+            {
+                var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+                {
+                    Title = "Zip del download massivo (regione, provincia o comune)",
+                    FileTypeFilter = new[] { new FilePickerFileType("Zip") { Patterns = new[] { "*.zip" } } },
+                });
+                var path = files.FirstOrDefault()?.TryGetLocalPath();
+                if (path == null) return;
+                _searchStatus.Text = $"Cerco {c.Nome} nello zip (può richiedere qualche minuto)…";
+                try
+                {
+                    var est = await Task.Run(() => { using var fs = File.OpenRead(path); return CatastoOffline.EstraiComune(fs, c.Codice, c.Sigla, c.Provincia); });
+                    if (est == null) { _searchStatus.Text = ""; await Dialogs.Info(this, "Copia sul computer", $"Nello zip non c'è {c.Nome} ({c.Codice})."); return; }
+                    AppServices.Offline.Salva(c.Codice, est.Value.Particelle, est.Value.Fogli);
+                    var n = AppServices.Offline.Cerca("CP:CadastralParcel", c.Ingombro ?? new BBox(-180, -90, 180, 90))?.Count ?? 0;
+                    _searchStatus.Text = $"Copia di {c.Nome} salvata: {n} particelle.";
+                }
+                catch (Exception ex) { _searchStatus.Text = ""; await Dialogs.Info(this, "Copia sul computer", "Zip non leggibile: " + ex.Message); }
+                break;
+            }
+            case "Pagina del download massivo":
+                var ds = CatastoOffline.DatasetRegione(c.Regione);
+                await Dialogs.Info(this, "Download massivo", ds == null
+                    ? "Per il Trentino-Alto Adige il catasto è delle Province autonome: il download massivo dell'Agenzia non lo comprende."
+                    : $"Il file della regione è {ds} (può essere grande, centinaia di MB). Si apre il collegamento nel browser: salvalo e poi caricalo con \"Dal download massivo…\".");
+                if (ds != null) Piattaforma.ApriUrl(CatastoOffline.UrlDataset(ds));
+                break;
+            case "Elimina copia":
+                AppServices.Offline.Elimina(c.Codice);
+                _searchStatus.Text = $"Copia di {c.Nome} eliminata.";
+                break;
+        }
+    }
+
+    private async Task ScaricaComuneOffline(Comune c)
+    {
+        var area = c.Ingombro;
+        if (area is not BBox b) { await Dialogs.Info(this, "Copia sul computer", "Ingombro del comune non disponibile."); return; }
+        const double passo = 0.01; // circa 1 km
+        int nx = Math.Max(1, (int)Math.Ceiling((b.MaxX - b.MinX) / passo)), ny = Math.Max(1, (int)Math.Ceiling((b.MaxY - b.MinY) / passo));
+        if (nx * ny > 300 && !await Dialogs.Confirm(this, "Copia sul computer", $"{c.Nome} richiede {nx * ny} riquadri: ci vorrà parecchio tempo. Continuare?")) return;
+        var ct = NewSearchCts();
+        var part = new Dictionary<string, CadFeature>(); var fogli = new Dictionary<string, CadFeature>();
+        var riserva = AppServices.Ade.Riserva;
+        AppServices.Ade.Riserva = null; // la copia si fa solo dai dati online
+        try
+        {
+            int k = 0;
+            for (int i = 0; i < nx; i++)
+                for (int j = 0; j < ny; j++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    k++;
+                    _searchStatus.Text = $"Copia di {c.Nome}: riquadro {k} di {nx * ny}, {part.Count} particelle…";
+                    var box = new BBox(b.MinX + i * passo, b.MinY + j * passo, Math.Min(b.MaxX, b.MinX + (i + 1) * passo), Math.Min(b.MaxY, b.MinY + (j + 1) * passo));
+                    var pp = await Task.Run(() => AppServices.Ade.GetFeaturesAsync("CP:CadastralParcel", box, ct), ct);
+                    foreach (var f in pp.Where(f => f.Ref?.CodiceComune == null || string.Equals(f.Ref.CodiceComune, c.Codice, StringComparison.OrdinalIgnoreCase))) part.TryAdd(f.RefText, f);
+                    var zz = await Task.Run(() => AppServices.Ade.GetFeaturesAsync("CP:CadastralZoning", box, ct), ct);
+                    foreach (var f in zz.Where(f => f.Ref?.CodiceComune == null || string.Equals(f.Ref.CodiceComune, c.Codice, StringComparison.OrdinalIgnoreCase))) fogli.TryAdd(f.RefText, f);
+                }
+            AppServices.Offline.SalvaElementi(c.Codice, part.Values, fogli.Values);
+            _searchStatus.Text = $"Copia di {c.Nome} salvata sul computer: {part.Count} particelle, {fogli.Count} fogli.";
+        }
+        catch (OperationCanceledException) { _searchStatus.Text = "Copia interrotta."; }
+        catch (Exception ex) { _searchStatus.Text = "Copia non riuscita: " + ex.Message; }
+        finally { AppServices.Ade.Riserva = riserva; }
     }
 
     /// <summary>Punto fiduciale mostrabile: dal CXF (posizione in mappa), dalla TAF (coordinate ufficiali) o da entrambi.</summary>
@@ -1052,15 +1365,30 @@ public sealed class MainWindow : Window
     }
 
     /// <summary>Aggancio Cassini-Soldner da usare per un punto della TAF: quello del suo foglio, poi quello attivo, poi uno del comune.</summary>
-    private (Helmert2D H, int Zona)? AggancioPer(PuntoTaf p, Dictionary<string, (Helmert2D, int)?> cache)
+    private (Helmert2D H, int Zona)? AggancioPer(PuntoTaf p, Dictionary<string, (Helmert2D, int)?> cache) => AggancioPer(p.Comune, p.Foglio, cache);
+
+    /// <summary>
+    /// Aggancio Cassini-Soldner per un foglio di un comune: quello del foglio, poi quello attivo, poi uno del comune;
+    /// in mancanza, quello calcolato dall'origine catastale del comune se è stata inserita o importata.
+    /// </summary>
+    private (Helmert2D H, int Zona)? AggancioPer(string comune, int foglio, Dictionary<string, (Helmert2D, int)?> cache)
     {
-        var ags = S.AgganciCassini.Where(a => string.Equals(a.CodiceComune, p.Comune, StringComparison.OrdinalIgnoreCase)).ToList();
-        var rx = new System.Text.RegularExpressions.Regex($@"foglio\s+0*{p.Foglio}(\b|[^0-9])", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        var ags = S.AgganciCassini.Where(a => string.Equals(a.CodiceComune, comune, StringComparison.OrdinalIgnoreCase)).ToList();
+        var rx = new System.Text.RegularExpressions.Regex($@"foglio\s+0*{foglio}(\b|[^0-9])", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
         var ag = ags.FirstOrDefault(a => rx.IsMatch(a.Nome)) ?? ags.FirstOrDefault(a => a.Nome == S.AggancioAttivo) ?? ags.FirstOrDefault();
+        var b = AppServices.Comuni.ByCode(comune)?.Ingombro;
+        int zona = Crs.UtmZoneFor(b is BBox bb ? (bb.MinX + bb.MaxX) / 2 : 15);
+        if (ag == null && b is BBox area && S.OriginiCassini.TryGetValue(comune, out var testoOrigine))
+        {
+            if (cache.TryGetValue("origine:" + comune, out var co)) return co;
+            (Helmert2D, int)? ro = null;
+            try { var h0 = OrigineCassini.Leggi(testoOrigine).Aggancio("origine", comune, area, zona).Calcola(zona); if (h0 != null) ro = (h0, zona); }
+            catch (Exception ex) { CrashLog.Write(ex); }
+            cache["origine:" + comune] = ro;
+            return ro;
+        }
         if (ag == null) return null;
         if (cache.TryGetValue(ag.Nome, out var c)) return c;
-        var b = AppServices.Comuni.ByCode(p.Comune)?.Ingombro;
-        int zona = Crs.UtmZoneFor(b is BBox bb ? (bb.MinX + bb.MaxX) / 2 : 15);
         Helmert2D? h = null;
         try { h = ag.Calcola(zona); } catch (Exception ex) { CrashLog.Write(ex); }
         (Helmert2D, int)? r = h != null && h.NumeroPunti >= 2 ? (h, zona) : null;
@@ -1293,6 +1621,9 @@ public sealed class MainWindow : Window
         _cassini = ag?.Calcola(_cassiniZona);
         _csText.IsVisible = _csSep.IsVisible = _cassini != null;
         if (_cassini != null) _csText.Text = "Cassini  —";
+        // gli originali d'impianto e i fiduciali TAF dipendono dagli agganci
+        AggiornaOriginali();
+        AggiornaFiduciali();
     }
 
     private async Task CatturaSuMappa(double e, double n)

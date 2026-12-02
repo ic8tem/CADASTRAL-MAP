@@ -386,5 +386,89 @@ Console.WriteLine("== Base comune: versioni e impostazioni");
     }
 }
 
+Console.WriteLine("== Originali d'impianto di Capri, origini Cassini, copia offline");
+{
+    string dirOi = Path.Combine("src", "CadastralMap.App", "Assets", "oi");
+    for (int up = 0; up < 6 && !Directory.Exists(dirOi); up++) dirOi = Path.Combine("..", dirOi);
+    if (Directory.Exists(dirOi))
+    {
+        var oi4 = OriginaleImpianto.Leggi(Path.Combine(dirOi, "B696_000400.jpg"));
+        Check("OI: foglio 4 letto", oi4.Comune == "B696" && oi4.Foglio == 4 && oi4.Larghezza == 8224 && oi4.Altezza == 5592 && oi4.Scala == 2000
+            && oi4.ScartoMedio == 0.48 && oi4.Sistema == SistemaOi.CassiniSoldner && oi4.NomeComune == "CAPRI",
+            $"{oi4.Larghezza}x{oi4.Altezza} 1:{oi4.Scala} medio {oi4.ScartoMedio} {oi4.Sistema}");
+        var (x0, y0) = oi4.AltoSinistra; var (x1, y1) = oi4.BassoDestra;
+        // PF12/0040 della TAF: Nord 4829.817, Est 4295.712 → dentro il foglio 4
+        Check("OI: PF12/0040 cade nel foglio 4", 4295.712 > x0 && 4295.712 < x1 && 4829.817 < y0 && 4829.817 > y1, $"Est {x0:0}..{x1:0}, Nord {y1:0}..{y0:0}");
+        var tutti = Directory.GetFiles(dirOi, "*.jpg").Select(OriginaleImpianto.Leggi).ToList();
+        Check("OI: 7 fogli di Capri incorporati", tutti.Count == 7 && tutti.All(o => o.Comune == "B696") && tutti.First(o => o.Foglio == 7).Scala == 1000);
+        string tmpOi = Path.Combine(Path.GetTempPath(), "cm-oi-" + Guid.NewGuid().ToString("N"));
+        string zipOi = Path.Combine(tmpOi, "prova.zip");
+        Directory.CreateDirectory(tmpOi);
+        using (var z = System.IO.Compression.ZipFile.Open(zipOi, System.IO.Compression.ZipArchiveMode.Create))
+            foreach (var est7 in new[] { ".jpg", ".jgw", ".txt" }) System.IO.Compression.ZipFileExtensions.CreateEntryFromFile(z, Path.Combine(dirOi, "B696_000700" + est7), "B696_000700" + est7);
+        var imp = OriginaleImpianto.Importa(zipOi, Path.Combine(tmpOi, "dest"));
+        Check("OI: importazione da zip", imp.Count == 1 && imp[0].Foglio == 7 && File.Exists(imp[0].FileImmagine));
+        try { Directory.Delete(tmpOi, true); } catch { }
+    }
+    else Check("OI: cartella degli originali", false, dirOi);
+
+    // Cassini-Soldner: andata e ritorno, e aggancio dall'origine (origine di prova vicino a Capri)
+    var orig = OrigineCassini.Leggi("+proj=cass +lat_0=40.55 +lon_0=14.24 +x_0=0 +y_0=0 +ellps=bessel +towgs84=-104.1,-49.1,-9.9,0.971,-2.917,0.714,-11.68 +units=m +no_defs");
+    var (ces, cno) = orig.DaEtrf(40.5502, 14.2391);
+    var (rla, rlo) = orig.VersoEtrf(ces, cno);
+    double dRit = TafPosizioni.Distanza(40.5502, 14.2391, rla, rlo);
+    Check("Cassini: andata e ritorno", dRit < 0.001, $"{ces:0.000} {cno:0.000}, ritorno {dRit * 1000:0.000} mm");
+    var (fe, fn) = orig.Diretta(40.55, 14.24);
+    Check("Cassini: origine in (0,0)", Math.Abs(fe) < 1e-6 && Math.Abs(fn) < 1e-6);
+    var agO = orig.Aggancio("prova", "B696", new BBox(14.19, 40.53, 14.27, 40.57), 33);
+    var hO = agO.Calcola(33)!;
+    var (ue, un) = Crs.ToUtm(33, 40.5502, 14.2391);
+    var (pe, pn) = hO.Applica(ue, un);
+    double dAg = Math.Sqrt(Math.Pow(pe - ces, 2) + Math.Pow(pn - cno, 2));
+    Check("Cassini: aggancio dall'origine (4 parametri) entro 2 cm", dAg < 0.02, $"{dAg * 100:0.00} cm");
+    var wkt = OrigineCassini.Leggi("PROJCS[\"x\",GEOGCS[\"y\",DATUM[\"z\",SPHEROID[\"Bessel 1841\",6377397.155,299.1528128],TOWGS84[-104.1,-49.1,-9.9,0.971,-2.917,0.714,-11.68]]],PROJECTION[\"Cassini_Soldner\"],PARAMETER[\"latitude_of_origin\",40.55],PARAMETER[\"central_meridian\",14.24],PARAMETER[\"false_easting\",0],PARAMETER[\"false_northing\",0]]");
+    var (we, wn) = wkt.DaEtrf(40.5502, 14.2391);
+    Check("Cassini: WKT uguale alla stringa PROJ", Math.Abs(we - ces) < 1e-6 && Math.Abs(wn - cno) < 1e-6);
+    var tab = TabellaOrigini.Leggi("CodCata;srtext\nB696;\"+proj=cass +lat_0=40.55 +lon_0=14.24 +ellps=bessel\"\nXX;niente\n");
+    Check("Cassini: tabella delle origini", tab.Count == 1 && tab["B696"].Contains("cass"));
+
+    // GML del download massivo: GML 3.1 featureMember in ordine lon lat
+    string gml31 = "<wfs:FeatureCollection xmlns:wfs=\"http://www.opengis.net/wfs\" xmlns:gml=\"http://www.opengis.net/gml\" xmlns:ms=\"x\"><gml:featureMember><ms:CadastralParcel gml:id=\"a\"><ms:NATIONALCADASTRALREFERENCE>B696_000400.455</ms:NATIONALCADASTRALREFERENCE><ms:LABEL>455</ms:LABEL><ms:msGeometry><gml:Polygon><gml:exterior><gml:LinearRing><gml:posList>14.24 40.55 14.241 40.55 14.241 40.551 14.24 40.55</gml:posList></gml:LinearRing></gml:exterior></gml:Polygon></ms:msGeometry></ms:CadastralParcel></gml:featureMember></wfs:FeatureCollection>";
+    var lib = GmlLibero.Leggi(gml31, false);
+    Check("GML libero: 3.1 lon lat", lib.Count == 1 && lib[0].Label == "455" && Math.Abs(lib[0].Polygons[0].Exterior[0].X - 14.24) < 1e-9 && lib[0].Ref?.Foglio == 4);
+    string gml32 = gml31.Replace("http://www.opengis.net/gml", "http://www.opengis.net/gml/3.2").Replace("14.24 40.55 14.241 40.55 14.241 40.551 14.24 40.55", "40.55 14.24 40.55 14.241 40.551 14.241 40.55 14.24");
+    var lib2 = GmlLibero.Leggi(gml32, false);
+    Check("GML libero: lat lon riconosciuto", lib2.Count == 1 && Math.Abs(lib2[0].Polygons[0].Exterior[1].X - 14.241) < 1e-9);
+
+    // copia offline: zip annidati regione → provincia → comune, poi ricerca per area
+    string tmpOff = Path.Combine(Path.GetTempPath(), "cm-off-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(tmpOff);
+    byte[] Zip(params (string Nome, byte[] Dati)[] voci)
+    {
+        using var ms = new MemoryStream();
+        using (var z = new System.IO.Compression.ZipArchive(ms, System.IO.Compression.ZipArchiveMode.Create, true))
+            foreach (var (n, d) in voci) { using var s2 = z.CreateEntry(n).Open(); s2.Write(d); }
+        return ms.ToArray();
+    }
+    var comuneZip = Zip(("B696_CAPRI_ple.gml", System.Text.Encoding.UTF8.GetBytes(gml31)), ("B696_CAPRI_map.gml", System.Text.Encoding.UTF8.GetBytes("<x/>")));
+    var altroZip = Zip(("A024_ALTRO_ple.gml", System.Text.Encoding.UTF8.GetBytes("<x/>")));
+    var provZip = Zip(("A024_ALTRO.zip", altroZip), ("B696_CAPRI.zip", comuneZip));
+    var regZip = Zip(("AV.zip", Zip(("A000_X.zip", altroZip))), ("NA.zip", provZip));
+    using (var rs = new MemoryStream(regZip))
+    {
+        var est = CatastoOffline.EstraiComune(rs, "B696", "NA", "Napoli");
+        Check("Offline: comune estratto dagli zip annidati", est != null && est.Value.Particelle.Contains("B696_000400.455"));
+        var off = new CatastoOffline(tmpOff);
+        off.Salva("B696", est!.Value.Particelle, null);
+        var trov = off.Cerca("CP:CadastralParcel", new BBox(14.2395, 40.5495, 14.2405, 40.5505));
+        var fuori = off.Cerca("CP:CadastralParcel", new BBox(15.0, 41.0, 15.1, 41.1));
+        Check("Offline: ricerca per area", trov is { Count: 1 } && fuori == null);
+        off.SalvaElementi("B696", lib, Array.Empty<CadFeature>());
+        var trov2 = new CatastoOffline(tmpOff).Cerca("CP:CadastralParcel", new BBox(14.2395, 40.5495, 14.2405, 40.5505));
+        Check("Offline: salvataggio compatto (JSON)", trov2 is { Count: 1 } && trov2[0].Label == "455" && trov2[0].Polygons[0].Exterior.Length == 4);
+    }
+    try { Directory.Delete(tmpOff, true); } catch { }
+}
+
 Console.WriteLine($"\nEsito: {ok} OK, {fail} FALLITI");
 return fail == 0 ? 0 : 1;

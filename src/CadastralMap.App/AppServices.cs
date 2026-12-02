@@ -16,6 +16,8 @@ public static class AppServices
     public static CatastoService Catasto { get; private set; } = null!;
     public static Comuni Comuni { get; private set; } = null!;
     public static Confini Confini { get; private set; } = null!;
+    /// <summary>Copie dei comuni sul computer (riserva quando il WFS non risponde).</summary>
+    public static CatastoOffline Offline { get; private set; } = null!;
     public static string Version => typeof(AppServices).Assembly.GetName().Version?.ToString(3) ?? "1.0.0";
 
     /// <summary>Numero della compilazione su GitHub Actions; null per le copie compilate a mano o in Debug.</summary>
@@ -53,6 +55,8 @@ public static class AppServices
         HttpFetcher.Log = NetLog.Write;
         Ade = new AdeClient(Http);
         Catasto = new CatastoService(Ade, Http);
+        Offline = new CatastoOffline(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CADASTRAL-MAP", "offline"));
+        Ade.Riserva = (tipo, area) => Settings.UsaCopiaOffline ? Offline.Cerca(tipo, area) : null;
         Comuni = Comuni.Load();
         Confini = Confini.Load();
         LoadGrid();
@@ -62,9 +66,31 @@ public static class AppServices
     {
         Crs.Roma40Grid = null;
         var path = Settings.GrigliatoRoma40;
-        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) path = GrigliatoTrovato();
+        if (path == null) return;
         try { Crs.Roma40Grid = Ntv2Grid.Load(path); }
         catch (Exception ex) { CrashLog.Write(ex); }
+    }
+
+    /// <summary>
+    /// Grigliato NTv2 (.gsb) messo dall'utente in una cartella nota, usato senza doverlo scegliere nelle Opzioni:
+    /// "griglie" accanto al programma, Documenti/CADASTRAL-MAP o la cartella dei dati del programma.
+    /// </summary>
+    public static string? GrigliatoTrovato()
+    {
+        var cartelle = new[]
+        {
+            Path.Combine(AppContext.BaseDirectory, "griglie"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "CADASTRAL-MAP"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CADASTRAL-MAP", "griglie"),
+        };
+        foreach (var c in cartelle)
+        {
+            if (!Directory.Exists(c)) continue;
+            var f = Directory.GetFiles(c, "*.gsb").OrderBy(x => x).FirstOrDefault();
+            if (f != null) return f;
+        }
+        return null;
     }
 
     public static void Shutdown()

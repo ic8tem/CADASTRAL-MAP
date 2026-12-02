@@ -145,6 +145,26 @@ public sealed class AdeClient
     public async Task<List<CadFeature>> GetFeaturesAsync(string typeName, BBox lonLat, CancellationToken ct,
         Func<CadFeature, bool>? stop = null, IProgress<string>? progress = null, bool bypassCache = false, int maxPages = 200)
     {
+        try { return await GetFeaturesOnlineAsync(typeName, lonLat, ct, stop, progress, bypassCache, maxPages); }
+        catch (Exception ex) when (!ct.IsCancellationRequested && Riserva != null && ex is IOException or HttpRequestException or TaskCanceledException or GmlParser.WfsException)
+        {
+            List<CadFeature>? r = null;
+            try { r = Riserva(typeName, lonLat); } catch { }
+            if (r == null) throw;
+            HttpFetcher.Log?.Invoke($"WFS non disponibile ({ex.Message}): uso la copia sul computer, {r.Count} elementi");
+            RiservaUsata?.Invoke();
+            return r;
+        }
+    }
+
+    /// <summary>Copia sul computer da usare quando il WFS non risponde (null se non copre l'area).</summary>
+    public Func<string, BBox, List<CadFeature>?>? Riserva { get; set; }
+    /// <summary>Avvisa che è stata usata la copia sul computer.</summary>
+    public event Action? RiservaUsata;
+
+    private async Task<List<CadFeature>> GetFeaturesOnlineAsync(string typeName, BBox lonLat, CancellationToken ct,
+        Func<CadFeature, bool>? stop, IProgress<string>? progress, bool bypassCache, int maxPages)
+    {
         var all = new List<CadFeature>();
         string? url = WfsBboxUrl(typeName, lonLat);
         int pageNo = 0;

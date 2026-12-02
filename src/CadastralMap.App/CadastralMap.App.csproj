@@ -18,8 +18,8 @@
     <Description>Mappa catastale italiana con export PDF in scala e DXF per AutoCAD</Description>
     <Authors>Costantino Cerrotta</Authors>
     <Copyright>© 2026 Costantino Cerrotta</Copyright>
-    <Version>1.0.19</Version>
-    <FileVersion>1.0.19.0</FileVersion>
+    <Version>1.0.20</Version>
+    <FileVersion>1.0.20.0</FileVersion>
     <ApplicationIcon>Assets\cadastral-map.ico</ApplicationIcon>
     <SelfContained>true</SelfContained>
     <PublishSingleFile>false</PublishSingleFile>
@@ -66,6 +66,15 @@
 
   <ItemGroup>
     <AvaloniaResource Include="Assets\cadastral-map.ico" />
+  </ItemGroup>
+
+  <!-- originali d'impianto incorporati (Capri): copiati accanto al programma -->
+  <ItemGroup>
+    <Content Include="Assets\oi\*.*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      <Link>oi\%(Filename)%(Extension)</Link>
+    </Content>
   </ItemGroup>
 
 </Project>

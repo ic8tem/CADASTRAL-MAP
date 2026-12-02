@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Platform.Storage;
 using CadastralMap.Core.Config;
 using CadastralMap.Core.Geo;
 
@@ -49,6 +50,22 @@ internal sealed class CassiniWindow : Window
             Text = "In alternativa ai punti presi a mano: con il CXF del foglio, scaricato gratis dall'Area riservata dell'Agenzia (\"Consultazione dei fogli di mappa catastale\", sistema catastale), l'aggancio si calcola da solo su tutti gli spigoli.",
         });
         p.Children.Add(cxfRow);
+
+        var origRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var bOrig = new Button { Content = "Da origine catastale…" };
+        ToolTip.SetTip(bOrig, "Aggancio calcolato dall'origine Cassini-Soldner del comune (stringa PROJ o WKT), senza punti presi a mano");
+        bOrig.Click += async (_, _) => await DaOrigine();
+        var bTab = new Button { Content = "Importa tabella origini…" };
+        ToolTip.SetTip(bTab, "CSV con codice catastale (es. CodCata) e stringa PROJ o WKT (es. srtext) per molti comuni");
+        bTab.Click += async (_, _) => await ImportaTabellaOrigini();
+        origRow.Children.Add(bOrig); origRow.Children.Add(bTab);
+        origRow.Children.Add(new TextBlock
+        {
+            VerticalAlignment = VerticalAlignment.Center, FontSize = 11, TextWrapping = TextWrapping.Wrap, MaxWidth = 520,
+            Text = "Con l'origine catastale del comune l'aggancio si calcola con la proiezione Cassini-Soldner rigorosa; " +
+                   "le origini non sono pubblicate dall'Agenzia in un elenco libero, quindi vanno inserite o importate.",
+        });
+        p.Children.Add(origRow);
 
         var top = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         var nuovo = new Button { Content = "Nuovo aggancio" };
@@ -135,6 +152,62 @@ internal sealed class CassiniWindow : Window
             S.AggancioAttivo = ag.Nome;
         }
         RicaricaElenco();
+    }
+
+    /// <summary>Crea un aggancio dall'origine Cassini-Soldner del comune in uso (stringa PROJ o WKT).</summary>
+    private async Task DaOrigine()
+    {
+        string? com = _main.ComuneCorrente;
+        if (com == null) { await Dialogs.Info(this, "Origine catastale", "Scegli prima un comune nella ricerca."); return; }
+        var comune = AppServices.Comuni.ByCode(com);
+        S.OriginiCassini.TryGetValue(com, out var esistente);
+        var testo = await Dialogs.Input(this, "Origine catastale",
+            $"Origine Cassini-Soldner di {comune?.Nome ?? com}: stringa PROJ (es. +proj=cass +lat_0=… +lon_0=… +x_0=… +y_0=… +ellps=bessel +towgs84=…) " +
+            "oppure WKT. Senza +towgs84 la precisione è di qualche metro.", esistente ?? "", multiriga: true);
+        if (string.IsNullOrWhiteSpace(testo)) return;
+        try
+        {
+            var o = OrigineCassini.Leggi(testo);
+            var area = comune?.Ingombro ?? throw new InvalidOperationException("Ingombro del comune non disponibile.");
+            int zona = Crs.UtmZoneFor((area.MinX + area.MaxX) / 2);
+            string nome = $"Origine {comune?.Nome ?? com}";
+            var ag = o.Aggancio(nome, com, area, zona);
+            S.OriginiCassini[com] = testo.Trim();
+            S.AgganciCassini.RemoveAll(a => a.Nome == nome);
+            S.AgganciCassini.Add(ag); S.AggancioAttivo = nome; S.Save();
+            RicaricaElenco();
+            _main.AggiornaCassini();
+            await Dialogs.Info(this, "Origine catastale", $"Aggancio \"{nome}\" creato: {ag.Fonte}.");
+        }
+        catch (Exception ex) { await Dialogs.Info(this, "Origine catastale", "Origine non valida: " + ex.Message); }
+    }
+
+    /// <summary>Importa una tabella CSV di origini comunali (codice catastale + stringa PROJ o WKT).</summary>
+    private async Task ImportaTabellaOrigini()
+    {
+        var files = await StorageProvider.OpenFilePickerAsync(new Avalonia.Platform.Storage.FilePickerOpenOptions
+        {
+            Title = "Tabella delle origini Cassini-Soldner (CSV)",
+            FileTypeFilter = new[] { new Avalonia.Platform.Storage.FilePickerFileType("CSV") { Patterns = new[] { "*.csv", "*.txt" } } },
+        });
+        var path = files.FirstOrDefault()?.TryGetLocalPath();
+        if (path == null) return;
+        try
+        {
+            var t = CadastralMap.Core.Geo.TabellaOrigini.Leggi(await File.ReadAllTextAsync(path));
+            int valide = 0; var errate = new List<string>();
+            foreach (var (k, v) in t)
+            {
+                try { OrigineCassini.Leggi(v); S.OriginiCassini[k] = v; valide++; }
+                catch { errate.Add(k); }
+            }
+            S.Save();
+            _main.AggiornaCassini();
+            await Dialogs.Info(this, "Tabella delle origini", $"Origini importate: {valide}." +
+                (errate.Count > 0 ? $"\nNon valide: {string.Join(", ", errate.Take(20))}{(errate.Count > 20 ? "…" : "")}." : "") +
+                "\n\nPer i comuni senza CXF né punti fiduciali, originali d'impianto e fiduciali TAF si posizionano ora dall'origine.");
+        }
+        catch (Exception ex) { await Dialogs.Info(this, "Tabella delle origini", ex.Message); }
     }
 
     /// <summary>Riempie X e Y dei punti dell'aggancio con le coordinate catastali della TAF (per nome PFnn/FFFA).</summary>

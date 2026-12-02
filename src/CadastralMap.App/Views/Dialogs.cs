@@ -50,6 +50,33 @@ public static class Dialogs
         return result;
     }
 
+    /// <summary>Chiede un testo (anche su più righe). Null se annullato.</summary>
+    public static async Task<string?> Input(Window owner, string title, string message, string iniziale = "", bool multiriga = false)
+    {
+        var w = new Window
+        {
+            Title = title, Width = 560, SizeToContent = SizeToContent.Height, CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false,
+        };
+        string? result = null;
+        var panel = new StackPanel { Margin = new Thickness(18), Spacing = 12 };
+        panel.Children.Add(new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, FontSize = 13 });
+        var box = new TextBox { Text = iniziale, AcceptsReturn = multiriga, TextWrapping = multiriga ? TextWrapping.Wrap : TextWrapping.NoWrap, MinHeight = multiriga ? 110 : 0 };
+        panel.Children.Add(box);
+        var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8 };
+        var ok = new Button { Content = "OK", MinWidth = 90, IsDefault = !multiriga };
+        ok.Classes.Add("accent");
+        var no = new Button { Content = "Annulla", MinWidth = 90, IsCancel = true };
+        ok.Click += (_, _) => { result = box.Text ?? ""; w.Close(); };
+        no.Click += (_, _) => w.Close();
+        row.Children.Add(ok); row.Children.Add(no);
+        panel.Children.Add(row);
+        w.Content = panel;
+        w.Opened += (_, _) => box.Focus();
+        await w.ShowDialog(owner);
+        return result;
+    }
+
     public static Task Info(Window owner, string title, string message) => Ask(owner, title, message, "OK");
 
     public static async Task<bool> Confirm(Window owner, string title, string message, string yes = "Continua", string no = "Annulla") =>

@@ -123,6 +123,17 @@ public sealed class AppSettings
     public bool AggiornaTaf { get; set; } = true;
     /// <summary>Mostra sulla mappa i punti fiduciali della TAF che non sono nei CXF caricati.</summary>
     public bool MostraTaf { get; set; } = true;
+    /// <summary>Originali d'impianto sulla mappa (quelli incorporati e quelli caricati).</summary>
+    public bool MostraOriginali { get; set; } = true;
+    public int OpacitaOriginaliPercento { get; set; } = 70;
+    /// <summary>Originali d'impianto collegati nel DXF (layer ORIGINALE_IMPIANTO).</summary>
+    public bool OriginaliNelDxf { get; set; } = true;
+    /// <summary>Originali nascosti dall'utente (nome mappa, es. B696_000100).</summary>
+    public List<string> OriginaliNascosti { get; set; } = new();
+    /// <summary>Origini Cassini-Soldner per comune (codice → stringa PROJ o WKT), inserite o importate dall'utente.</summary>
+    public Dictionary<string, string> OriginiCassini { get; set; } = new();
+    /// <summary>Usa la copia sul computer quando il WFS dell'Agenzia non risponde.</summary>
+    public bool UsaCopiaOffline { get; set; } = true;
 
     [JsonIgnore]
     public StyleSet Stile => Stili.FirstOrDefault(s => s.Nome == StileAttivo) ?? Stili.FirstOrDefault() ?? StyleSet.Predefinito();

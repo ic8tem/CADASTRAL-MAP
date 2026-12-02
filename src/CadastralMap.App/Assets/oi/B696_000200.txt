@@ -1,0 +1,5 @@
+Codice Ufficio: NA - Export cartografico prodotto in data 14-NOV-2025 16:04:06
+Legenda
+Nome mappa|Comune|Foglio|Allegato|Sviluppo|Denominatore di scala|Data di orientamento|Ricampionato ?|Numero di coppie omologhe attive per il ricampionamento|Scarto massimo (m)|Scarto medio (m)|Deviazione Standard|
+
+B696_000200|CAPRI|_|2|0|0|2000|05.09.2018|SI|70|1.2|0.54|0.24|

@@ -53,6 +53,19 @@ public sealed class MapControl : Control
     public List<CxfGeo> Cxf { get; set; } = new();
     public bool MostraCxf { get; set; } = true;
 
+    /// <summary>Originali d'impianto da disegnare (spigoli in gradi ETRF2000).</summary>
+    public List<OiSullaMappa> Originali { get; set; } = new();
+    public bool MostraOriginali { get; set; } = true;
+    public double OpacitaOriginali { get; set; } = 0.7;
+    private readonly Dictionary<string, Bitmap?> _oiBasso = new();
+    private readonly Dictionary<string, Bitmap?> _oiAlto = new();
+    private readonly List<string> _oiAltoOrdine = new();
+
+    /// <summary>Misura in corso: vertici in UTM del fuso della vista.</summary>
+    public bool MisuraAttiva { get; set; }
+    public List<(double E, double N)> Misura { get; } = new();
+    private Point? _cursoreMisura;
+
     public Point SchermoDaUtm(double e, double n)
     {
         var (lat, lon) = Crs.FromUtm(View.Zone, e, n);
@@ -147,11 +160,130 @@ public sealed class MapControl : Control
                 if (src.Kind == SourceKind.Xyz) DrawTiles(ctx, src);
                 else if (_wmsFondo != null) DrawPlaced(ctx, _wmsFondo, 1.0);
             }
+            DrawOriginali(ctx);
             if (MostraCatasto && _catasto != null) DrawPlaced(ctx, _catasto, OpacitaCatasto);
             DrawCxf(ctx);
             DrawSelezione(ctx);
             DrawFiduciali(ctx);
+            DrawMisura(ctx);
         }
+    }
+
+    // ------------------------------------------------------------------ originali d'impianto
+
+    private void DrawOriginali(DrawingContext ctx)
+    {
+        if (!MostraOriginali || Originali.Count == 0 || ScalaVideo > 25000) return;
+        var schermo = new Rect(Bounds.Size);
+        foreach (var o in Originali)
+        {
+            var tl = LonLatToScreen(o.TL.Lat, o.TL.Lon); var tr = LonLatToScreen(o.TR.Lat, o.TR.Lon); var bl = LonLatToScreen(o.BL.Lat, o.BL.Lon);
+            var br = new Point(tr.X + bl.X - tl.X, tr.Y + bl.Y - tl.Y);
+            double x0 = Math.Min(Math.Min(tl.X, tr.X), Math.Min(bl.X, br.X)), x1 = Math.Max(Math.Max(tl.X, tr.X), Math.Max(bl.X, br.X));
+            double y0 = Math.Min(Math.Min(tl.Y, tr.Y), Math.Min(bl.Y, br.Y)), y1 = Math.Max(Math.Max(tl.Y, tr.Y), Math.Max(bl.Y, br.Y));
+            if (!new Rect(x0, y0, x1 - x0, y1 - y0).Intersects(schermo)) continue;
+            double larghezzaSchermo = Math.Sqrt((tr.X - tl.X) * (tr.X - tl.X) + (tr.Y - tl.Y) * (tr.Y - tl.Y));
+            var bmp = BitmapOi(o, larghezzaSchermo > 1500);
+            if (bmp == null) continue;
+            double w = bmp.PixelSize.Width, h = bmp.PixelSize.Height;
+            var m = new Matrix((tr.X - tl.X) / w, (tr.Y - tl.Y) / w, (bl.X - tl.X) / h, (bl.Y - tl.Y) / h, tl.X, tl.Y);
+            using (ctx.PushOpacity(OpacitaOriginali))
+            using (ctx.PushTransform(m))
+                ctx.DrawImage(bmp, new Rect(0, 0, w, h), new Rect(0, 0, w, h));
+        }
+    }
+
+    /// <summary>Immagine dell'originale: anteprima (1600 px) sempre, piena risoluzione (fino a 6000 px) da vicino, al massimo 2 alla volta.</summary>
+    private Bitmap? BitmapOi(OiSullaMappa o, bool dettaglio)
+    {
+        if (dettaglio)
+        {
+            if (_oiAlto.TryGetValue(o.File, out var alto))
+            {
+                if (alto != null) { _oiAltoOrdine.Remove(o.File); _oiAltoOrdine.Add(o.File); return alto; }
+            }
+            else CaricaOi(o, true);
+        }
+        if (_oiBasso.TryGetValue(o.File, out var basso)) return basso;
+        CaricaOi(o, false);
+        return null;
+    }
+
+    private void CaricaOi(OiSullaMappa o, bool alto)
+    {
+        var d = alto ? _oiAlto : _oiBasso;
+        d[o.File] = null; // segnaposto: caricamento in corso
+        int larghezza = alto ? Math.Min(o.W, 6000) : Math.Min(o.W, 1600);
+        Task.Run(() =>
+        {
+            Bitmap? b = null;
+            try { using var fs = File.OpenRead(o.File); b = Bitmap.DecodeToWidth(fs, larghezza, BitmapInterpolationMode.HighQuality); }
+            catch { }
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (b == null) { d.Remove(o.File); return; }
+                d[o.File] = b;
+                if (alto)
+                {
+                    _oiAltoOrdine.Remove(o.File); _oiAltoOrdine.Add(o.File);
+                    while (_oiAltoOrdine.Count > 2)
+                    {
+                        var via = _oiAltoOrdine[0]; _oiAltoOrdine.RemoveAt(0);
+                        if (_oiAlto.TryGetValue(via, out var vb)) { _oiAlto.Remove(via); vb?.Dispose(); }
+                    }
+                }
+                InvalidateVisual();
+            });
+        });
+    }
+
+    // ------------------------------------------------------------------ misura
+
+    /// <summary>Fattore di scala UTM nel punto (per passare dalle distanze sulla carta a quelle sul terreno).</summary>
+    public static double ScalaUtm(double e) { double x = e - 500000; return 0.9996 * (1 + x * x / (2 * 6381000.0 * 6381000.0)); }
+
+    /// <summary>Lunghezza (m sul terreno) della spezzata e, con 3 o più punti, area e perimetro del poligono chiuso.</summary>
+    public static (double Lunghezza, double Ultimo, double? Area, double? Perimetro) CalcolaMisura(IReadOnlyList<(double E, double N)> p)
+    {
+        double lung = 0, ultimo = 0;
+        for (int i = 1; i < p.Count; i++)
+        {
+            double k = ScalaUtm((p[i].E + p[i - 1].E) / 2);
+            ultimo = Math.Sqrt(Math.Pow(p[i].E - p[i - 1].E, 2) + Math.Pow(p[i].N - p[i - 1].N, 2)) / k;
+            lung += ultimo;
+        }
+        if (p.Count < 3) return (lung, ultimo, null, null);
+        double a = 0, em = p.Average(q => q.E);
+        for (int i = 0; i < p.Count; i++) { var q1 = p[i]; var q2 = p[(i + 1) % p.Count]; a += q1.E * q2.N - q2.E * q1.N; }
+        double k2 = ScalaUtm(em);
+        double chiusura = Math.Sqrt(Math.Pow(p[0].E - p[^1].E, 2) + Math.Pow(p[0].N - p[^1].N, 2)) / k2;
+        return (lung, ultimo, Math.Abs(a) / 2 / (k2 * k2), lung + chiusura);
+    }
+
+    private void DrawMisura(DrawingContext ctx)
+    {
+        if (Misura.Count == 0) return;
+        var col = new SolidColorBrush(Color.FromRgb(0xFF, 0x6A, 0x00));
+        var pen = new Pen(col, 2);
+        var pts = Misura.Select(q => { var (x, y) = View.ToScreen(q.E, q.N); return new Point(x, y); }).ToList();
+        if (MisuraAttiva && _cursoreMisura is Point c) pts.Add(c);
+        if (pts.Count >= 3)
+        {
+            var g = new StreamGeometry();
+            using (var gc = g.Open()) { gc.BeginFigure(pts[0], true); foreach (var q in pts.Skip(1)) gc.LineTo(q); gc.EndFigure(true); }
+            ctx.DrawGeometry(new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0x6A, 0x00)), null, g);
+        }
+        for (int i = 1; i < pts.Count; i++) ctx.DrawLine(pen, pts[i - 1], pts[i]);
+        foreach (var q in pts.Take(Misura.Count)) ctx.DrawEllipse(Brushes.White, pen, q, 4, 4);
+        // lunghezza totale vicino all'ultimo punto
+        var tutti = Misura.ToList();
+        if (MisuraAttiva && _cursoreMisura is Point cc) { var (ge, gn) = View.ToGround(cc.X, cc.Y); tutti.Add((ge, gn)); }
+        var (lung, ultimo, area, _) = CalcolaMisura(tutti);
+        string t = $"{lung.ToString("N2", CultureInfo.GetCultureInfo("it-IT"))} m" + (area is double ar ? $"  ·  {ar.ToString("N1", CultureInfo.GetCultureInfo("it-IT"))} m²" : "");
+        var ft = new FormattedText(t, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, new Typeface(FontFamily.Default, FontStyle.Normal, FontWeight.SemiBold), 13, Brushes.Black);
+        var pos = new Point(pts[^1].X + 10, pts[^1].Y - 22);
+        ctx.FillRectangle(new SolidColorBrush(Color.FromArgb(0xE0, 0xFF, 0xFF, 0xFF)), new Rect(pos.X - 4, pos.Y - 2, ft.Width + 8, ft.Height + 4), 3);
+        ctx.DrawText(ft, pos);
     }
 
     private void DrawCxf(DrawingContext ctx)
@@ -591,6 +723,7 @@ public sealed class MapControl : Control
         }
         var (ge, gn) = View.ToGround(pos.X, pos.Y);
         PointerGround?.Invoke(ge, gn);
+        if (MisuraAttiva && Misura.Count > 0) { _cursoreMisura = pos; InvalidateVisual(); }
     }
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
@@ -648,4 +781,16 @@ public sealed class MapControl : Control
         View.ZoomAt(factor, View.Width / 2, View.Height / 2);
         Refresh();
     }
+}
+
+/// <summary>Originale d'impianto posizionato sulla mappa: tre spigoli (alto a sinistra, alto a destra, basso a sinistra) in gradi.</summary>
+public sealed class OiSullaMappa
+{
+    public required string File { get; init; }
+    public required string Nome { get; init; }
+    public int W { get; init; }
+    public int H { get; init; }
+    public (double Lat, double Lon) TL { get; init; }
+    public (double Lat, double Lon) TR { get; init; }
+    public (double Lat, double Lon) BL { get; init; }
 }

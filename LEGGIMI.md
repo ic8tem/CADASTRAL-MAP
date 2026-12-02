@@ -1,4 +1,4 @@
-# CADASTRAL-MAP 1.0.19
+# CADASTRAL-MAP 1.0.20
 
 Mappa catastale per Windows 10/11, macOS e Linux con ricerca per comune, foglio e particella ed esportazione in scala
 (PDF vettoriale e DXF da AutoCAD 2000 a 2018) per l'inserimento nei disegni.
@@ -9,13 +9,13 @@ Requisiti sul PC:
 - .NET 10 SDK (https://dotnet.microsoft.com/download)
 - Inno Setup 6 (https://jrsoftware.org/isdl.php), solo per creare l'installatore
 
-Doppio clic su **`build.bat`** (oppure, da PowerShell: `.\build.ps1 -Version 1.0.19`).
+Doppio clic su **`build.bat`** (oppure, da PowerShell: `.\build.ps1 -Version 1.0.20`).
 
 Lo script:
 1. collauda il nucleo di calcolo (proiezioni, lettura WFS, PDF e DXF): deve finire con `0 FALLITI`;
 2. compila il programma per win-x64 con .NET incluso (cartella `publish`);
 3. scarica il programma d'installazione ufficiale di Microsoft WebView2 (`installer\redist`);
-4. crea `installer\Output\CADASTRAL-MAP-Setup-1.0.19.exe`.
+4. crea `installer\Output\CADASTRAL-MAP-Setup-1.0.20.exe`.
 
 Per provare senza installatore: `dotnet run --project src\CadastralMap.App`.
 
@@ -49,6 +49,7 @@ errori in `%APPDATA%\CADASTRAL-MAP\errori.log`.
 
 ## Versioni
 
+- **1.0.20** – Originali d'impianto: il programma legge gli zip dell'Agenzia ("Fogli Originali di Impianto": JPG + JGW + TXT, anche più zip insieme o zip annidati) e i JPG con JGW; quelli in coordinate catastali si posizionano con l'aggancio Cassini-Soldner del foglio o del comune, quelli in Gauss-Boaga o UTM direttamente. Sulla mappa, sotto le linee del catasto, con trasparenza regolabile; nel DXF come immagini collegate sul layer ORIGINALE_IMPIANTO (in catastale con il file mondo originale dell'Agenzia). I 7 fogli dell'impianto di Capri sono inclusi nel programma e compaiono da soli (verificati sulla geometria dei CXF). Misura sulla mappa: lunghezza, ultimo tratto, area e perimetro, con il fattore di scala UTM tolto. "Visura online": copia i dati della particella e apre la visura gratuita dell'Agenzia (SPID, CIE o CNS). "Copia sul computer": particelle e fogli di un comune salvati sul computer, scaricati dal servizio a riquadri o presi dallo zip del download massivo dell'Agenzia (CC BY 4.0); quando il servizio online non risponde il programma usa la copia e lo segnala nella barra di stato. Origini Cassini-Soldner: aggancio calcolato con la proiezione rigorosa da una stringa PROJ o WKT del comune, anche da una tabella CSV importata (le origini non sono pubblicate dall'Agenzia in un elenco libero). Grigliato NTv2 (.gsb) usato da solo se è nella cartella "griglie" accanto al programma o in Documenti/CADASTRAL-MAP.
 - **1.0.19** – Crediti in Informazioni, README e note: Manoj Kumar R citato per nome, senza nominativo.
 - **1.0.18** – Punti fiduciali dalla TAF (Tabella Attuale dei punti Fiduciali) dell'Agenzia: con "Punti fiduciali TAF (Agenzia)…" il programma scarica gratis il file della provincia (lo stesso che usa Pregeo, aggiornato ogni mese) e lo riscarica da solo dopo 30 giorni; si può anche caricare un .taf o .zip scaricato a mano. Sulla mappa compaiono in arancio i fiduciali assenti dai CXF (per Capri 89 punti nella TAF, compresi PF24/0040 e PF17/0050); i punti catastali sono portati in mappa con l'aggancio Cassini-Soldner, quelli in Gauss-Boaga con Roma40 corretto sui fiduciali in comune con i CXF. Il clic su un fiduciale mostra anche le coordinate ufficiali, l'attendibilità, la quota, la monografia, la data dell'ultima modifica e la distanza dal punto disegnato in mappa (segnalata se oltre 10 m). Nella finestra Cassini-Soldner il pulsante "Coordinate dalla TAF" scrive X e Y dei punti chiamati come PF12/0040. I punti con coordinate fuori zona rispetto al resto del comune (es. PF26/0020 di Capri) vengono segnalati e non disegnati.
   Base comune (gruppo A, idee di Manoj Kumar R da JTDX-VU e MSHV per macOS, codice scritto da capo): le impostazioni conservano le voci che la versione non conosce e, se due copie del programma sono aperte, ognuna scrive solo le voci che ha cambiato; il controllo automatico degli aggiornamenti tace e riprova dopo un'ora se GitHub non risponde, confronta le versioni anche con rc e beta, non parte nelle copie compilate a mano, apre la finestra senza prendere la tastiera e con Invio su "Più tardi"; versione con il numero della compilazione nel titolo e in Informazioni; nella barra di stato l'ora dell'ultima risposta riuscita del catasto; la rotella cambia tendine e caselle numeriche solo dopo un clic sul campo; finestra principale ingrandita da sola sugli schermi piccoli e messaggi lunghi che scorrono; gli stili di serie nuovi vengono proposti una sola volta.
