@@ -18,6 +18,24 @@ public static class AppServices
     public static Confini Confini { get; private set; } = null!;
     public static string Version => typeof(AppServices).Assembly.GetName().Version?.ToString(3) ?? "1.0.0";
 
+    /// <summary>Numero della compilazione su GitHub Actions; null per le copie compilate a mano o in Debug.</summary>
+    public static string? NumeroCompilazione
+    {
+        get
+        {
+#if DEBUG
+            return null;
+#else
+            foreach (var a in typeof(AppServices).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute), false))
+                if (a is System.Reflection.AssemblyMetadataAttribute m && m.Key == "NumeroCompilazione" && !string.IsNullOrEmpty(m.Value)) return m.Value;
+            return null;
+#endif
+        }
+    }
+
+    /// <summary>Versione esatta, con il numero della compilazione (per titolo e Informazioni).</summary>
+    public static string VersioneCompleta => Version + (NumeroCompilazione is string n ? $" (compilazione {n})" : " (compilazione locale)");
+
     public static void Init()
     {
         Settings = AppSettings.Load();

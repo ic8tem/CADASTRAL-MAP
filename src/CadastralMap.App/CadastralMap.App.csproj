@@ -18,8 +18,8 @@
     <Description>Mappa catastale italiana con export PDF in scala e DXF per AutoCAD</Description>
     <Authors>Costantino Cerrotta</Authors>
     <Copyright>© 2026 Costantino Cerrotta</Copyright>
-    <Version>1.0.17</Version>
-    <FileVersion>1.0.17.0</FileVersion>
+    <Version>1.0.18</Version>
+    <FileVersion>1.0.18.0</FileVersion>
     <ApplicationIcon>Assets\cadastral-map.ico</ApplicationIcon>
     <SelfContained>true</SelfContained>
     <PublishSingleFile>false</PublishSingleFile>
@@ -27,6 +27,14 @@
     <InvariantGlobalization>false</InvariantGlobalization>
     <SatelliteResourceLanguages>it;en</SatelliteResourceLanguages>
   </PropertyGroup>
+
+  <!-- numero della compilazione su GitHub Actions: le copie compilate a mano non controllano gli aggiornamenti da sole -->
+  <ItemGroup Condition="'$(GITHUB_RUN_NUMBER)' != ''">
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>NumeroCompilazione</_Parameter1>
+      <_Parameter2>$(GITHUB_RUN_NUMBER)</_Parameter2>
+    </AssemblyAttribute>
+  </ItemGroup>
 
   <PropertyGroup Condition="'$(SuWindows)' == 'true'">
     <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>

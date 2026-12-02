@@ -124,7 +124,7 @@ public sealed class MainWindow : Window
 
     public MainWindow()
     {
-        Title = $"CADASTRAL-MAP {AppServices.Version}";
+        Title = $"CADASTRAL-MAP {AppServices.VersioneCompleta}";
         Width = 1400; Height = 900; MinWidth = 900; MinHeight = 600;
         WindowState = WindowState.Maximized;
         try { Icon = new WindowIcon(Avalonia.Platform.AssetLoader.Open(new Uri("avares://CADASTRAL-MAP/Assets/cadastral-map.ico"))); } catch { }
@@ -166,10 +166,22 @@ public sealed class MainWindow : Window
         KeyDown += (_, e) => { if (e.Key == Key.Escape && _cattura != null) { AnnullaCattura(); e.Handled = true; } };
         Opened += (_, _) =>
         {
+            // schermi piccoli (es. 1366×768): la finestra non deve uscire dallo schermo
+            var sc = Screens.ScreenFromWindow(this) ?? Screens.Primary;
+            if (sc != null)
+            {
+                var wa = sc.WorkingArea.Size.ToSize(sc.Scaling);
+                if (Width > wa.Width || Height > wa.Height) WindowState = WindowState.Maximized;
+            }
             _map.Refresh(); UpdatePaper(); _map.Focus();
             AggiornaCassini();
             AggiornaCxf();
             DispatcherTimer.RunOnce(() => _ = ControllaCxfAsync(), TimeSpan.FromSeconds(8));
+            DispatcherTimer.RunOnce(async () =>
+            {
+                try { if (await TafService.AggiornaVecchieAsync()) { AggiornaFiduciali(); _searchStatus.Text = "Tabella dei punti fiduciali (TAF) aggiornata dal sito dell'Agenzia."; } }
+                catch (Exception ex) { CrashLog.Write(ex); }
+            }, TimeSpan.FromSeconds(12));
             // controllo degli aggiornamenti su GitHub (una volta al giorno, dopo qualche secondo)
             DispatcherTimer.RunOnce(() => _ = AggiornamentiUi.ControllaAsync(this, false, t => _exportStatus.Text = t, Close), TimeSpan.FromSeconds(4));
         };
@@ -343,7 +355,9 @@ public sealed class MainWindow : Window
         chkCxfMappa.IsCheckedChanged += (_, _) => { S.MostraCxf = chkCxfMappa.IsChecked == true; _map.MostraCxf = S.MostraCxf; _map.InvalidateVisual(); };
         var chkCxfDxf = new CheckBox { Content = "Nel DXF la geometria dei fogli CXF (dove caricati)", IsChecked = S.DxfUsaCxf, FontSize = 12 };
         chkCxfDxf.IsCheckedChanged += (_, _) => S.DxfUsaCxf = chkCxfDxf.IsChecked == true;
-        expPanel.Children.Add(chkCxfMappa); expPanel.Children.Add(chkCxfDxf);
+        var chkTaf = new CheckBox { Content = "Fiduciali della TAF sulla mappa (arancio)", IsChecked = S.MostraTaf, FontSize = 12 };
+        chkTaf.IsCheckedChanged += (_, _) => { S.MostraTaf = chkTaf.IsChecked == true; S.Save(); AggiornaFiduciali(); };
+        expPanel.Children.Add(chkCxfMappa); expPanel.Children.Add(chkCxfDxf); expPanel.Children.Add(chkTaf);
         expPanel.Children.Add(Dialogs.Label("Versione DXF"));
         expPanel.Children.Add(_dxfVersion);
         expPanel.Children.Add(Dialogs.Label("Origine delle coordinate DXF"));
@@ -356,6 +370,10 @@ public sealed class MainWindow : Window
         ToolTip.SetTip(bCxf, "File CXF scaricati gratis dal servizio \"Consultazione dei fogli di mappa catastale\" dell'Agenzia delle Entrate: aggiungono i punti fiduciali e l'aggancio automatico alle coordinate catastali.");
         bCxf.Click += (_, _) => _ = CaricaCxf();
         expPanel.Children.Add(bCxf);
+        var bTaf = new Button { Content = "Punti fiduciali TAF (Agenzia)…", FontSize = 12, HorizontalAlignment = HorizontalAlignment.Stretch };
+        ToolTip.SetTip(bTaf, "Tabella Attuale dei punti Fiduciali: le coordinate ufficiali di tutti i fiduciali della provincia, gratuita e aggiornata ogni mese dall'Agenzia delle Entrate.");
+        bTaf.Click += (_, _) => _ = GestisciTaf();
+        expPanel.Children.Add(bTaf);
         exp.Content = expPanel;
 
         var btns = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), ColumnSpacing = 6 };
@@ -528,13 +546,18 @@ public sealed class MainWindow : Window
         _fotoText.Text += "  ▾";
     }
 
+    private DateTime? _ultimaRispostaOk;
+
+    /// <summary>Stato dei servizi dell'Agenzia nella barra in basso, con l'ora dell'ultima risposta riuscita (mai finestre per gli errori di rete).</summary>
     private void UpdateStato(StatoServizio s)
     {
+        if (s == StatoServizio.Ok) _ultimaRispostaOk = DateTime.Now;
+        string ultima = _ultimaRispostaOk is DateTime t ? $" – ultima risposta alle {t:HH:mm}" : "";
         (_statoDot.Fill, _statoText.Text) = s switch
         {
             StatoServizio.Ok => ((IBrush)new SolidColorBrush(Color.FromRgb(0x2E, 0xA0, 0x43)), "Catasto: in linea"),
-            StatoServizio.Lento => (new SolidColorBrush(Color.FromRgb(0xE0, 0xA8, 0x00)), "Catasto: lento"),
-            StatoServizio.NonRaggiungibile => (new SolidColorBrush(Color.FromRgb(0xD0, 0x30, 0x30)), "Catasto: non raggiungibile"),
+            StatoServizio.Lento => (new SolidColorBrush(Color.FromRgb(0xE0, 0xA8, 0x00)), "Catasto: lento" + ultima),
+            StatoServizio.NonRaggiungibile => (new SolidColorBrush(Color.FromRgb(0xD0, 0x30, 0x30)), "Catasto: non raggiungibile, riprovo da solo" + ultima),
             _ => (Brushes.Gray, "Catasto: …"),
         };
     }
@@ -552,6 +575,7 @@ public sealed class MainWindow : Window
     private void SetComune(Comune c)
     {
         _comune = c;
+        AggiornaFiduciali();
         _fogli = new();
         _foglioBox.ItemsSource = null;
         _sezioneBox.Items.Clear();
@@ -988,10 +1012,137 @@ public sealed class MainWindow : Window
             try { _cxfGeo.Add(CxfGeo.Converti(CxfFoglio.LeggiFile(f.FileSalvato)[0], f.Georef)); }
             catch (Exception ex) { CrashLog.Write(ex); }
         }
-        _map.Fiduciali = _fiduciali.Select(x => (x.Pf.Nome, x.Pf.Lat, x.Pf.Lon)).ToList();
         _map.Cxf = _cxfGeo.ToList();
         _map.MostraCxf = S.MostraCxf;
+        AggiornaFiduciali();
+    }
+
+    /// <summary>Punto fiduciale mostrabile: dal CXF (posizione in mappa), dalla TAF (coordinate ufficiali) o da entrambi.</summary>
+    private sealed record VocePf(string Nome, string Comune, FiducialeTrovato? Cxf, PosizioneTaf? Taf);
+    private readonly List<VocePf> _pfVisibili = new();
+
+    /// <summary>Unisce i fiduciali dei CXF con quelli della TAF dei comuni in uso e li passa alla mappa.</summary>
+    public void AggiornaFiduciali()
+    {
+        var voci = _fiduciali.Select(f => new VocePf(f.Pf.Nome, f.Comune, f.Pf, null)).ToList();
+        var comuni = _fiduciali.Select(f => f.Comune).ToList();
+        if (_comune != null) comuni.Add(_comune.Codice);
+        foreach (var com in comuni.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            List<PuntoTaf> punti;
+            try { punti = TafService.Punti(com); } catch (Exception ex) { CrashLog.Write(ex); continue; }
+            if (punti.Count == 0) continue;
+            var inMappa = new Dictionary<string, (double, double)>();
+            foreach (var f in _fiduciali.Where(f => string.Equals(f.Comune, com, StringComparison.OrdinalIgnoreCase)))
+                inMappa.TryAdd(f.Pf.Nome, (f.Pf.Lat, f.Pf.Lon));
+            var agganci = new Dictionary<string, (Helmert2D, int)?>();
+            foreach (var pos in TafPosizioni.Calcola(punti, p => AggancioPer(p, agganci), inMappa))
+            {
+                bool unito = false;
+                for (int i = 0; i < voci.Count; i++)
+                    if (voci[i].Cxf != null && voci[i].Nome == pos.Punto.Nome && string.Equals(voci[i].Comune, com, StringComparison.OrdinalIgnoreCase))
+                    { voci[i] = voci[i] with { Taf = pos }; unito = true; }
+                if (!unito) voci.Add(new VocePf(pos.Punto.Nome, com, null, pos));
+            }
+        }
+        _pfVisibili.Clear();
+        _pfVisibili.AddRange(voci.Where(v => v.Cxf != null || (S.MostraTaf && v.Taf?.Lat != null)));
+        _map.Fiduciali = _pfVisibili.Select(v => v.Cxf != null ? (v.Nome, v.Cxf.Lat, v.Cxf.Lon, false) : (v.Nome, v.Taf!.Lat!.Value, v.Taf.Lon!.Value, true)).ToList();
         _map.InvalidateVisual();
+    }
+
+    /// <summary>Aggancio Cassini-Soldner da usare per un punto della TAF: quello del suo foglio, poi quello attivo, poi uno del comune.</summary>
+    private (Helmert2D H, int Zona)? AggancioPer(PuntoTaf p, Dictionary<string, (Helmert2D, int)?> cache)
+    {
+        var ags = S.AgganciCassini.Where(a => string.Equals(a.CodiceComune, p.Comune, StringComparison.OrdinalIgnoreCase)).ToList();
+        var rx = new System.Text.RegularExpressions.Regex($@"foglio\s+0*{p.Foglio}(\b|[^0-9])", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        var ag = ags.FirstOrDefault(a => rx.IsMatch(a.Nome)) ?? ags.FirstOrDefault(a => a.Nome == S.AggancioAttivo) ?? ags.FirstOrDefault();
+        if (ag == null) return null;
+        if (cache.TryGetValue(ag.Nome, out var c)) return c;
+        var b = AppServices.Comuni.ByCode(p.Comune)?.Ingombro;
+        int zona = Crs.UtmZoneFor(b is BBox bb ? (bb.MinX + bb.MaxX) / 2 : 15);
+        Helmert2D? h = null;
+        try { h = ag.Calcola(zona); } catch (Exception ex) { CrashLog.Write(ex); }
+        (Helmert2D, int)? r = h != null && h.NumeroPunti >= 2 ? (h, zona) : null;
+        cache[ag.Nome] = r;
+        return r;
+    }
+
+    /// <summary>Scarico o caricamento della TAF della provincia del comune in uso.</summary>
+    public async Task GestisciTaf()
+    {
+        string? com = _comune?.Codice ?? _fiduciali.Select(f => f.Comune).FirstOrDefault();
+        if (com == null) { await Dialogs.Info(this, "Punti fiduciali TAF", "Scegli prima un comune nella ricerca."); return; }
+        var c = AppServices.Comuni.ByCode(com);
+        string nome = c?.Nome ?? com;
+        var t = TafService.Per(com);
+        string r;
+        if (t == null)
+            r = await Dialogs.Ask(this, "Punti fiduciali TAF",
+                $"La Tabella Attuale dei punti Fiduciali (TAF) è l'archivio ufficiale dell'Agenzia delle Entrate con le coordinate di tutti i punti fiduciali, " +
+                $"anche di quelli che non compaiono nei CXF. È gratuita, si scarica senza registrazione e l'Agenzia la aggiorna ogni mese.\n\n" +
+                $"Scarico ora la TAF della provincia di {c?.Provincia ?? c?.Sigla ?? ""} (qualche MB)? Il programma la riscaricherà da solo quando avrà più di 30 giorni.",
+                "Scarica", "Carica file TAF…", "Annulla");
+        else
+            r = await Dialogs.Ask(this, "Punti fiduciali TAF",
+                $"TAF {(t.Ufficio.Length > 0 ? "dell'ufficio " + t.Ufficio : "caricata da file")}, aggiornata il {t.Aggiornata:dd/MM/yyyy}: " +
+                $"{TafService.Punti(com).Count} punti fiduciali per {nome}.\n\n" + RiepilogoTaf(com),
+                "Riscarica ora", "Carica file TAF…", "Apri pagina dell'Agenzia", "OK");
+        if (r is "Scarica" or "Riscarica ora")
+        {
+            _searchStatus.Text = "Scarico la TAF dal sito dell'Agenzia delle Entrate…";
+            var (nt, err) = await TafService.ScaricaAsync(com);
+            if (nt == null) { _searchStatus.Text = ""; await Dialogs.Info(this, "Punti fiduciali TAF", err ?? "Errore."); return; }
+            AggiornaFiduciali();
+            _searchStatus.Text = $"TAF scaricata: {TafService.Punti(com).Count} punti fiduciali per {nome}.";
+            await Dialogs.Info(this, "Punti fiduciali TAF", $"TAF scaricata ({nt.Comuni.Count} comuni nel file).\n\n" + RiepilogoTaf(com));
+        }
+        else if (r == "Carica file TAF…")
+        {
+            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "File TAF dell'Agenzia (.taf o .zip)",
+                FileTypeFilter = new[] { new FilePickerFileType("TAF") { Patterns = new[] { "*.taf", "*.TAF", "*.zip" } }, FilePickerFileTypes.All },
+            });
+            var path = files.FirstOrDefault()?.TryGetLocalPath();
+            if (path == null) return;
+            var (nt, err) = TafService.CaricaFile(path);
+            if (nt == null) { await Dialogs.Info(this, "Punti fiduciali TAF", err ?? "Errore."); return; }
+            AggiornaFiduciali();
+            await Dialogs.Info(this, "Punti fiduciali TAF", $"TAF caricata ({nt.Comuni.Count} comuni nel file).\n\n" + RiepilogoTaf(com));
+        }
+        else if (r == "Apri pagina dell'Agenzia") Piattaforma.ApriUrl(Taf.PaginaInfo);
+    }
+
+    /// <summary>Riepilogo dei punti TAF del comune: sistemi, posizione in mappa, differenze con i CXF.</summary>
+    private string RiepilogoTaf(string com)
+    {
+        var punti = TafService.Punti(com);
+        if (punti.Count == 0) return "Il comune non è presente nella TAF.";
+        var inMappa = new Dictionary<string, (double, double)>();
+        foreach (var f in _fiduciali.Where(f => string.Equals(f.Comune, com, StringComparison.OrdinalIgnoreCase))) inMappa.TryAdd(f.Pf.Nome, (f.Pf.Lat, f.Pf.Lon));
+        var ag = new Dictionary<string, (Helmert2D, int)?>();
+        var pos = TafPosizioni.Calcola(punti, p => AggancioPer(p, ag), inMappa);
+        var sb = new System.Text.StringBuilder();
+        int cs = punti.Count(p => p.Sistema == SistemaTaf.CassiniSoldner), gb = punti.Count(p => p.Sistema is SistemaTaf.GaussBoagaEst or SistemaTaf.GaussBoagaOvest);
+        int nv = punti.Count - cs - gb;
+        sb.AppendLine($"• {cs} in coordinate catastali Cassini-Soldner, {gb} in Gauss-Boaga" + (nv > 0 ? $", {nv} con coordinate non valide ({string.Join(", ", punti.Where(p => p.Sistema == SistemaTaf.NonValide).Select(p => p.Nome))})" : "") + ".");
+        int sulla = pos.Count(p => p.Lat != null);
+        sb.AppendLine($"• {sulla} posizionabili sulla mappa; quelli assenti dai CXF sono in arancio (sotto 1:10.000).");
+        int senzaAg = pos.Count(p => p.Lat == null && p.Punto.Sistema == SistemaTaf.CassiniSoldner);
+        if (senzaAg > 0) sb.AppendLine($"• {senzaAg} punti catastali restano fuori mappa finché non c'è un aggancio Cassini-Soldner del comune (dai CXF o con i punti presi a mano).");
+        var conf = pos.Where(p => p.ScartoDaMappa != null).ToList();
+        if (conf.Count > 0)
+        {
+            var sc = conf.Select(p => p.ScartoDaMappa!.Value).OrderBy(x => x).ToList();
+            sb.AppendLine($"• Confronto con i fiduciali disegnati nei CXF ({conf.Count} in comune): differenza mediana {sc[sc.Count / 2].ToString("0.0", It)} m.");
+            var anom = conf.Where(p => p.ScartoDaMappa > 10).OrderByDescending(p => p.ScartoDaMappa).ToList();
+            if (anom.Count > 0)
+                sb.AppendLine("• Differenze oltre 10 m (da verificare con la monografia): " +
+                              string.Join(", ", anom.Select(p => $"{p.Punto.Nome} {p.ScartoDaMappa!.Value.ToString("0", It)} m")) + ".");
+        }
+        sb.Append("\nLe coordinate della TAF sono quelle ufficiali delle monografie; la posizione disegnata in mappa può differire di qualche metro.");
+        return sb.ToString();
     }
 
     /// <summary>Nel modello DXF sostituisce le particelle dei fogli CXF in uso con la loro geometria originale e aggiunge testi e linee.</summary>
@@ -1040,25 +1191,50 @@ public sealed class MainWindow : Window
 
     private async Task MostraFiduciale(int i)
     {
-        var (pf, comune) = _fiduciali[i];
-        int zone = Crs.UtmZoneFor(pf.Lon);
-        var (e, n) = Crs.ToUtm(zone, pf.Lat, pf.Lon);
-        var gb = Crs.ToGaussBoaga(pf.Lat, pf.Lon);
+        if (i < 0 || i >= _pfVisibili.Count) return;
+        var v = _pfVisibili[i];
+        double lat = v.Cxf?.Lat ?? v.Taf!.Lat!.Value, lon = v.Cxf?.Lon ?? v.Taf!.Lon!.Value;
+        var pf = v.Cxf ?? new FiducialeTrovato { Nome = v.Nome, Lat = lat, Lon = lon };
+        string comune = v.Comune;
+        int zone = Crs.UtmZoneFor(lon);
+        var (e, n) = Crs.ToUtm(zone, lat, lon);
+        var gb = Crs.ToGaussBoaga(lat, lon);
         var sb = new System.Text.StringBuilder();
-        sb.AppendLine($"{pf.Nome} – {AppServices.Comuni.ByCode(comune)?.Nome ?? comune}");
+        sb.AppendLine($"{v.Nome} – {AppServices.Comuni.ByCode(comune)?.Nome ?? comune}");
         sb.AppendLine();
+        sb.AppendLine(v.Cxf != null ? "Posizione nella mappa (CXF del foglio):" : "Posizione dalla TAF (" + v.Taf!.Metodo + "):");
         if (pf.CsX is double x && pf.CsY is double y) sb.AppendLine($"Catastali (Cassini-Soldner):  X {x.ToString("N3", It)}   Y {y.ToString("N3", It)}");
         sb.AppendLine($"RDN2008 / UTM {zone}N (EPSG {PrjIgm.EpsgUtm(zone)}):  E {e.ToString("N2", It)}   N {n.ToString("N2", It)}");
         sb.AppendLine($"Gauss-Boaga {(gb.Fuso == Crs.Fuso.Est ? "Est" : "Ovest")} (EPSG {PrjIgm.EpsgGaussBoaga(gb.Fuso)}):  E {gb.E.ToString("N2", It)}   N {gb.N.ToString("N2", It)}" + (gb.Precise ? "" : "  (±1–3 m)"));
-        sb.AppendLine($"Geografiche ETRF2000:  {pf.Lat.ToString("0.0000000", It)}°   {pf.Lon.ToString("0.0000000", It)}°");
-        sb.Append("\nPosizione dal CXF del foglio: verifica sempre con la monografia.");
+        sb.AppendLine($"Geografiche ETRF2000:  {lat.ToString("0.0000000", It)}°   {lon.ToString("0.0000000", It)}°");
+        if (v.Taf != null)
+        {
+            var t = v.Taf.Punto;
+            var taf = TafService.Per(comune);
+            sb.AppendLine();
+            sb.AppendLine($"Tabella Attuale dei punti Fiduciali (TAF{(taf != null ? " del " + taf.Aggiornata.ToString("dd/MM/yyyy") : "")}):");
+            if (t.Sistema == SistemaTaf.CassiniSoldner)
+                sb.AppendLine($"Catastali (Cassini-Soldner):  X {t.Nord.ToString("N3", It)}   Y {t.Est.ToString("N3", It)}");
+            else if (t.Sistema != SistemaTaf.NonValide)
+                sb.AppendLine($"{t.DescrizioneSistema}:  E {t.Est.ToString("N3", It)}   N {t.Nord.ToString("N3", It)}");
+            else
+                sb.AppendLine($"Coordinate non valide nella TAF: {t.Nord.ToString("0.000", It)}  {t.Est.ToString("0.000", It)}");
+            sb.AppendLine($"Attendibilità planimetrica: {Taf.DescriviAttendibilita(t.Attendibilita)}");
+            if (t.Particella.Length > 0) sb.AppendLine($"Particella: {t.Particella}");
+            if (t.Monografia.Length > 0) sb.AppendLine($"Monografia: {t.Monografia}");
+            if (t.Quota != null) sb.AppendLine($"Quota s.l.m.: {t.Quota.Value.ToString("0.000", It)} m" + (t.MonografiaAltimetrica.Length > 0 ? $" ({t.MonografiaAltimetrica})" : ""));
+            if (t.Data != null) sb.AppendLine($"Ultima modifica: {t.Data:dd/MM/yyyy}" + (t.Causale.Length > 0 ? $" – {t.Causale}" : ""));
+            if (v.Taf.ScartoDaMappa is double d)
+                sb.AppendLine($"Distanza tra coordinate TAF e fiduciale disegnato in mappa: {d.ToString("0.00", It)} m" + (d > 10 ? "  ⚠ differenza anomala, verifica con la monografia" : ""));
+        }
+        sb.Append(v.Cxf != null ? "\nVerifica sempre con la monografia." : "\nPunto assente dai CXF caricati: verifica sempre con la monografia.");
         string testo = sb.ToString();
-        var r = await Dialogs.Ask(this, $"Punto fiduciale {pf.Nome}", testo, "Copia", "Apri monografia", "OK");
+        var r = await Dialogs.Ask(this, $"Punto fiduciale {v.Nome}", testo, "Copia", "Apri monografia", "OK");
         if (r == "Copia")
         {
             var cb = TopLevel.GetTopLevel(this)?.Clipboard;
             if (cb != null) await cb.SetTextAsync(testo);
-            _searchStatus.Text = $"Coordinate di {pf.Nome} copiate negli appunti.";
+            _searchStatus.Text = $"Coordinate di {v.Nome} copiate negli appunti.";
         }
         else if (r == "Apri monografia") await ApriMonografia(pf, comune);
     }

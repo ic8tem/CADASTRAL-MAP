@@ -8,7 +8,12 @@ namespace CadastralMap.App.Views;
 /// <summary>Finestre di messaggio e conferma.</summary>
 public static class Dialogs
 {
-    public static async Task<string?> Ask(Window owner, string title, string message, params string[] buttons)
+    public static Task<string?> Ask(Window owner, string title, string message, params string[] buttons) =>
+        AskOpzioni(owner, title, message, true, null, buttons);
+
+    /// <param name="attiva">false: la finestra si apre senza prendere la tastiera (messaggi non chiesti dall'utente).</param>
+    /// <param name="predefinito">pulsante premuto con Invio (nessuno se null).</param>
+    public static async Task<string?> AskOpzioni(Window owner, string title, string message, bool attiva, string? predefinito, params string[] buttons)
     {
         var w = new Window
         {
@@ -18,10 +23,16 @@ public static class Dialogs
             CanResize = false,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             ShowInTaskbar = false,
+            ShowActivated = attiva,
         };
         string? result = null;
         var panel = new StackPanel { Margin = new Thickness(18), Spacing = 14 };
-        panel.Children.Add(new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, FontSize = 14 });
+        // testi lunghi: scorrono, così la finestra sta anche in uno schermo 1366×768
+        panel.Children.Add(new ScrollViewer
+        {
+            MaxHeight = 520,
+            Content = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, FontSize = 14 },
+        });
         var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8 };
         if (buttons.Length == 0) buttons = new[] { "OK" };
         for (int i = 0; i < buttons.Length; i++)
@@ -29,6 +40,7 @@ public static class Dialogs
             var label = buttons[i];
             var b = new Button { Content = label, MinWidth = 90, HorizontalContentAlignment = HorizontalAlignment.Center };
             if (i == 0) b.Classes.Add("accent");
+            if (label == predefinito) b.IsDefault = true;
             b.Click += (_, _) => { result = label; w.Close(); };
             row.Children.Add(b);
         }

@@ -16,6 +16,8 @@ Programma per Windows 10/11, macOS e Linux per consultare la mappa catastale ita
 
 **Fogli CXF** facoltativi (servizio gratuito "Consultazione dei fogli di mappa catastale" dell'Agenzia): si carica direttamente lo zip scaricato, anche con tutti i fogli del comune; punti fiduciali sulla mappa, geometria originale del foglio e aggancio automatico alle coordinate catastali.
 
+**Punti fiduciali TAF**: la Tabella Attuale dei punti Fiduciali della provincia, scaricata gratis dal sito dell'Agenzia e aggiornata ogni mese, con coordinate ufficiali, attendibilità e quota di tutti i fiduciali, anche quelli assenti dai CXF.
+
 **Visure SISTER** opzionali, con accesso SPID o CIE dell'utente.
 
 ## Installazione
@@ -31,3 +33,5 @@ Su Windows 10/11 fare doppio clic su `build.bat`: installa da solo il .NET 10 SD
 Costantino Cerrotta (ccerrotta@gmail.com)
 
 I dati catastali sono dell'Agenzia delle Entrate (licenza CC BY 4.0); le foto aeree e le mappe appartengono ai rispettivi fornitori.
+
+Alcune scelte di base (impostazioni che non perdono le voci sconosciute, controllo degli aggiornamenti, rotella sui campi solo dopo un clic) riprendono idee di VU2CPL (Manoj Kumar R) dai suoi port [JTDX-VU](https://github.com/vu2cpl/jtdx-vu) e [MSHV per macOS](https://github.com/vu2cpl/mshv-macos-port) (GPLv3): sono solo idee, il codice è scritto da capo.

@@ -10,7 +10,7 @@ internal static class Aggiornamenti
     public const string Repo = "ic8tem/CADASTRAL-MAP";
     public const string PaginaRelease = "https://github.com/" + Repo + "/releases/latest";
 
-    public sealed record Release(Version Versione, string Tag, string Note, string? UrlPacchetto, string NomePacchetto);
+    public sealed record Release(string Versione, string Tag, string Note, string? UrlPacchetto, string NomePacchetto);
 
     private static readonly HttpClient Http = CreaClient();
 
@@ -22,7 +22,10 @@ internal static class Aggiornamenti
         return c;
     }
 
-    public static Version Attuale => Version.TryParse(AppServices.Version, out var v) ? v : new Version(1, 0, 0);
+    public static string Attuale => AppServices.Version;
+
+    /// <summary>Vero se la release è più nuova della versione in uso (1.0.3 &lt; 1.0.10, rc1 &lt; rc2 &lt; finale).</summary>
+    public static bool PiuNuova(Release r) => CadastralMap.Core.Config.Versione.Confronta(r.Versione, Attuale) > 0;
 
     /// <summary>Ultima release pubblicata, o null se non raggiungibile.</summary>
     public static async Task<Release?> UltimaAsync(CancellationToken ct = default)
@@ -34,7 +37,8 @@ internal static class Aggiornamenti
             using var doc = JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
             var root = doc.RootElement;
             string tag = root.GetProperty("tag_name").GetString() ?? "";
-            if (!Version.TryParse(tag.TrimStart('v', 'V'), out var ver)) return null;
+            if (!CadastralMap.Core.Config.Versione.Valida(tag)) return null;
+            string ver = tag.TrimStart('v', 'V');
             string note = root.TryGetProperty("body", out var b) ? b.GetString() ?? "" : "";
             string? url = null, nome = "";
             if (root.TryGetProperty("assets", out var assets))

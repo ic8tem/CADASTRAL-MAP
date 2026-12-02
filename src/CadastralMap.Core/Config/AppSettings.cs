@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
 namespace CadastralMap.Core.Config;
@@ -62,6 +63,18 @@ public sealed class AppSettings
         Converters = { new JsonStringEnumConverter() },
     };
 
+    /// <summary>
+    /// Voci del file che questa versione non conosce (scritte da una versione più nuova o più vecchia):
+    /// vengono rilette e riscritte così come sono, senza perderle.
+    /// </summary>
+    [JsonExtensionData] public Dictionary<string, JsonElement>? Altre { get; set; }
+
+    /// <summary>Contenuto del file com'era all'ultima lettura o scrittura: al salvataggio si scrivono solo le voci cambiate.</summary>
+    [JsonIgnore] private JsonObject? _letto;
+
+    /// <summary>Voci di serie (es. "stile:Bianco e nero") già proposte: non vengono rimesse se l'utente le ha cancellate.</summary>
+    public List<string>? VociDiSerieProposte { get; set; }
+
     public int CacheGiorni { get; set; } = 7;
     public bool CacheAttiva { get; set; } = true;
     /// <summary>Chiave API Esri cifrata con DPAPI (base64).</summary>
@@ -104,6 +117,12 @@ public sealed class AppSettings
     public bool DxfUsaCxf { get; set; } = true;
     /// <summary>Cartella con i PDF delle monografie dei punti fiduciali (es. B696-0040-12.pdf).</summary>
     public string? CartellaMonografie { get; set; }
+    /// <summary>Tabelle Attuali dei punti Fiduciali (TAF) provinciali scaricate dal sito dell'Agenzia o caricate da file.</summary>
+    public List<TafProvinciale> Taf { get; set; } = new();
+    /// <summary>Riscarica da sola la TAF quando ha più di 30 giorni (l'Agenzia la aggiorna ogni mese).</summary>
+    public bool AggiornaTaf { get; set; } = true;
+    /// <summary>Mostra sulla mappa i punti fiduciali della TAF che non sono nei CXF caricati.</summary>
+    public bool MostraTaf { get; set; } = true;
 
     [JsonIgnore]
     public StyleSet Stile => Stili.FirstOrDefault(s => s.Nome == StileAttivo) ?? Stili.FirstOrDefault() ?? StyleSet.Predefinito();
@@ -114,33 +133,91 @@ public sealed class AppSettings
 
     public static AppSettings Load()
     {
+        AppSettings? s = null;
         try
         {
             if (File.Exists(FilePath))
             {
-                var s = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath), JsonOptions);
+                string testo = File.ReadAllText(FilePath);
+                s = JsonSerializer.Deserialize<AppSettings>(testo, JsonOptions);
                 if (s != null)
                 {
+                    try { s._letto = JsonNode.Parse(testo) as JsonObject; } catch { }
                     if (s.Stili.Count == 0) s.Stili.Add(StyleSet.Predefinito());
-                    return s;
                 }
             }
         }
         catch { }
-        return new AppSettings();
+        bool nuovo = s == null;
+        s ??= new AppSettings();
+        s.AggiungiVociDiSerie(nuovo);
+        return s;
     }
 
+    /// <summary>Stili di serie: ognuno aggiunto una sola volta; se l'utente lo cancella non torna.</summary>
+    private void AggiungiVociDiSerie(bool nuovo)
+    {
+        var serie = new[] { StyleSet.Predefinito(), StyleSet.BiancoNero() };
+        if (VociDiSerieProposte == null)
+        {
+            // primo avvio di una versione che tiene l'elenco: le voci di serie di oggi si considerano già viste
+            VociDiSerieProposte = serie.Select(x => "stile:" + x.Nome).ToList();
+            return;
+        }
+        foreach (var st in serie)
+        {
+            string k = "stile:" + st.Nome;
+            if (VociDiSerieProposte.Contains(k)) continue;
+            if (!Stili.Any(x => x.Nome == st.Nome)) Stili.Add(st);
+            VociDiSerieProposte.Add(k);
+        }
+    }
+
+    /// <summary>
+    /// Salva le impostazioni. Se il file è stato cambiato da un'altra copia del programma dopo l'ultima lettura,
+    /// si scrivono solo le voci cambiate da questa copia e si tengono le altre come sono sul disco.
+    /// </summary>
     public void Save()
     {
         try
         {
             Directory.CreateDirectory(Folder);
+            var nostro = JsonSerializer.SerializeToNode(this, JsonOptions)!.AsObject();
+            JsonObject finale = nostro;
+            if (_letto != null && File.Exists(FilePath))
+            {
+                JsonObject? disco = null;
+                try { disco = JsonNode.Parse(File.ReadAllText(FilePath)) as JsonObject; } catch { }
+                if (disco != null && !JsonNode.DeepEquals(disco, _letto))
+                {
+                    finale = disco;
+                    foreach (var (k, v) in nostro.ToList())
+                    {
+                        bool cambiataQui = !JsonNode.DeepEquals(v, _letto[k]);
+                        if (cambiataQui || !finale.ContainsKey(k)) finale[k] = v?.DeepClone();
+                    }
+                }
+            }
             var tmp = FilePath + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(this, JsonOptions));
+            File.WriteAllText(tmp, finale.ToJsonString(JsonOptions));
             File.Move(tmp, FilePath, true);
+            _letto = finale.DeepClone().AsObject();
         }
         catch { }
     }
+}
+
+/// <summary>TAF di una provincia salvata sul computer.</summary>
+public sealed class TafProvinciale
+{
+    /// <summary>Sigla della provincia del comune per cui è stata presa (es. NA).</summary>
+    public string Sigla { get; set; } = "";
+    /// <summary>Ufficio da cui è stata scaricata (es. NA1), vuoto se caricata da file.</summary>
+    public string Ufficio { get; set; } = "";
+    public string File { get; set; } = "";
+    public DateTime Aggiornata { get; set; }
+    /// <summary>Codici dei comuni presenti nel file.</summary>
+    public List<string> Comuni { get; set; } = new();
 }
 
 /// <summary>Foglio CXF analizzato: fiduciali, aggancio e dati per il controllo dell'aggiornamento.</summary>

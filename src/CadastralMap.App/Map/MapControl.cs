@@ -47,8 +47,8 @@ public sealed class MapControl : Control
     public IReadOnlyList<CadFeature> Selezione { get; set; } = Array.Empty<CadFeature>();
     /// <summary>Particella identificata con un clic (contorno tratteggiato).</summary>
     public CadFeature? Identificata { get; set; }
-    /// <summary>Punti fiduciali dai CXF caricati (mostrati sotto 1:10.000).</summary>
-    public List<(string Nome, double Lat, double Lon)> Fiduciali { get; set; } = new();
+    /// <summary>Punti fiduciali dai CXF caricati (rossi) e dalla TAF (arancio, solo quelli assenti nei CXF), mostrati sotto 1:10.000.</summary>
+    public List<(string Nome, double Lat, double Lon, bool Taf)> Fiduciali { get; set; } = new();
     /// <summary>Geometria dei CXF in uso (mostrata sotto 1:5.000, testi sotto 1:2.000).</summary>
     public List<CxfGeo> Cxf { get; set; } = new();
     public bool MostraCxf { get; set; } = true;
@@ -211,12 +211,14 @@ public sealed class MapControl : Control
     private void DrawFiduciali(DrawingContext ctx)
     {
         if (Fiduciali.Count == 0 || ScalaVideo > 10000) return;
-        var red = new SolidColorBrush(Color.FromRgb(0xD0, 0x1C, 0x1C));
+        var rosso = new SolidColorBrush(Color.FromRgb(0xD0, 0x1C, 0x1C));
+        var arancio = new SolidColorBrush(Color.FromRgb(0xE0, 0x7A, 0x00));
         var pen = new Pen(Brushes.White, 1.2);
         var tf = new Typeface(FontFamily.Default, FontStyle.Normal, FontWeight.SemiBold);
         bool etichette = ScalaVideo <= 4000;
-        foreach (var (nome, lat, lon) in Fiduciali)
+        foreach (var (nome, lat, lon, taf) in Fiduciali)
         {
+            var red = taf ? arancio : rosso;
             var p = LonLatToScreen(lat, lon);
             if (p.X < -20 || p.Y < -20 || p.X > Bounds.Width + 20 || p.Y > Bounds.Height + 20) continue;
             var g = new StreamGeometry();

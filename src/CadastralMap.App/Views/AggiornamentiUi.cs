@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Threading;
 using CadastralMap.Core.Config;
 
 namespace CadastralMap.App.Views;
@@ -16,6 +17,8 @@ internal static class AggiornamentiUi
     {
         if (_inCorso) return;
         if (!manuale && (!S.ControllaAggiornamenti || (DateTime.Now - S.UltimoControlloAggiornamenti).TotalHours < 20)) return;
+        // le copie compilate a mano (senza numero della compilazione su GitHub) non controllano da sole
+        if (!manuale && AppServices.NumeroCompilazione == null) return;
         _inCorso = true;
         try
         {
@@ -23,11 +26,17 @@ internal static class AggiornamentiUi
             if (rel == null)
             {
                 if (manuale) await Dialogs.Info(owner, "Aggiornamenti", "Non riesco a contattare GitHub: controlla la connessione e riprova.");
+                else
+                {
+                    // controllo automatico: nessun messaggio, si riprova tra un'ora
+                    stato?.Invoke("GitHub non raggiungibile: riprovo a controllare gli aggiornamenti tra un'ora.");
+                    DispatcherTimer.RunOnce(() => _ = ControllaAsync(owner, false, stato, chiudi), TimeSpan.FromHours(1));
+                }
                 return;
             }
             S.UltimoControlloAggiornamenti = DateTime.Now;
             S.Save();
-            if (rel.Versione <= Aggiornamenti.Attuale)
+            if (!Aggiornamenti.PiuNuova(rel))
             {
                 if (manuale) await Dialogs.Info(owner, "Aggiornamenti", $"Hai già l'ultima versione ({Aggiornamenti.Attuale}).");
                 return;
@@ -40,7 +49,9 @@ internal static class AggiornamentiUi
             if (note.Length > 0) msg += "\n\nNovità:\n" + note;
             if (rel.UrlPacchetto == null) msg += "\n\nPer questo sistema il pacchetto si scarica dalla pagina delle versioni.";
             else if (OperatingSystem.IsWindows()) msg += "\n\nCon \"Aggiorna ora\" il programma scarica l'installatore, si chiude, si aggiorna e si riapre da solo.";
-            var r = await Dialogs.Ask(owner, "Aggiornamento disponibile", msg, "Aggiorna ora", "Più tardi", "Salta questa versione");
+            // dal controllo automatico la finestra non prende la tastiera e Invio vale "Più tardi"; dal pulsante viene davanti
+            var r = await Dialogs.AskOpzioni(owner, "Aggiornamento disponibile", msg, attiva: manuale, predefinito: "Più tardi",
+                "Aggiorna ora", "Più tardi", "Salta questa versione");
             if (r == "Salta questa versione") { S.VersioneSaltata = rel.Tag; S.Save(); return; }
             if (r != "Aggiorna ora") return;
             if (rel.UrlPacchetto == null) { Piattaforma.ApriUrl(Aggiornamenti.PaginaRelease); return; }

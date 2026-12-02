@@ -67,7 +67,10 @@ internal sealed class CassiniWindow : Window
         var add = new Button { Content = "Aggiungi punto" };
         var calc = new Button { Content = "Calcola" };
         calc.Classes.Add("accent");
-        bottom.Children.Add(add); bottom.Children.Add(calc);
+        var daTaf = new Button { Content = "Coordinate dalla TAF" };
+        ToolTip.SetTip(daTaf, "Scrive X e Y dei punti chiamati come nella monografia (es. PF12/0040) prendendoli dalla Tabella Attuale dei punti Fiduciali dell'Agenzia.");
+        daTaf.Click += async (_, _) => await CoordinateDaTaf();
+        bottom.Children.Add(add); bottom.Children.Add(daTaf); bottom.Children.Add(calc);
         p.Children.Add(bottom);
         p.Children.Add(_esito);
 
@@ -132,6 +135,38 @@ internal sealed class CassiniWindow : Window
             S.AggancioAttivo = ag.Nome;
         }
         RicaricaElenco();
+    }
+
+    /// <summary>Riempie X e Y dei punti dell'aggancio con le coordinate catastali della TAF (per nome PFnn/FFFA).</summary>
+    private async Task CoordinateDaTaf()
+    {
+        if (_ag == null) return;
+        string? com = _ag.CodiceComune ?? _main.ComuneCorrente;
+        if (com == null) { await Dialogs.Info(this, "Coordinate dalla TAF", "L'aggancio non è legato a un comune: scegli prima un comune nella ricerca."); return; }
+        var punti = TafService.Punti(com);
+        if (punti.Count == 0)
+        {
+            await Dialogs.Info(this, "Coordinate dalla TAF", "La TAF di questo comune non è ancora sul computer: scaricala con \"Punti fiduciali TAF (Agenzia)…\" nel riquadro dell'esportazione DXF.");
+            return;
+        }
+        int fatti = 0; var mancanti = new List<string>(); var nonCs = new List<string>();
+        foreach (var pt in _ag.Punti)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(pt.Nome, @"PF\s*0*(\d+)\s*/\s*0*(\d+?)([0-9A-Z])$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (!m.Success) { mancanti.Add(pt.Nome); continue; }
+            int num = int.Parse(m.Groups[1].Value), fg = int.Parse(m.Groups[2].Value);
+            string all = m.Groups[3].Value.ToUpperInvariant() == "0" ? "" : m.Groups[3].Value.ToUpperInvariant();
+            var t = punti.FirstOrDefault(p => p.Numero == num && p.Foglio == fg && string.Equals(p.Allegato, all, StringComparison.OrdinalIgnoreCase));
+            if (t == null) { mancanti.Add(pt.Nome); continue; }
+            if (t.Sistema != CadastralMap.Core.Catasto.SistemaTaf.CassiniSoldner) { nonCs.Add($"{pt.Nome} ({t.DescrizioneSistema})"); continue; }
+            pt.CsX = t.Nord; pt.CsY = t.Est; fatti++;
+        }
+        S.Save();
+        RicaricaRighe();
+        var msg = $"Coordinate scritte per {fatti} punti.";
+        if (nonCs.Count > 0) msg += "\n\nNella TAF non sono in coordinate catastali: " + string.Join(", ", nonCs) + ".";
+        if (mancanti.Count > 0) msg += "\n\nNon trovati nella TAF (il nome deve essere come PF12/0040): " + string.Join(", ", mancanti) + ".";
+        await Dialogs.Info(this, "Coordinate dalla TAF", msg);
     }
 
     private void RicaricaElenco()

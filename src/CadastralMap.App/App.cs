@@ -20,6 +20,7 @@ public sealed class App : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             AppServices.Init();
+            Rotella.SoloDopoClic();
             desktop.MainWindow = new MainWindow();
             desktop.ShutdownRequested += (_, _) => AppServices.Shutdown();
         }

@@ -310,5 +310,81 @@ Console.WriteLine("== Import QGIS e fonti");
     Check("Copertura Napoli: Capri sì, Roma no", cm.Copre(14.24, 40.55) && !cm.Copre(12.5, 41.9));
 }
 
+Console.WriteLine("== TAF (Tabella Attuale dei punti Fiduciali) di Capri");
+{
+    string tf = Path.Combine(AppContext.BaseDirectory, "fixtures", "B696_prova.taf");
+    if (!File.Exists(tf)) tf = Path.Combine("tests", "CadastralMap.Tests", "fixtures", "B696_prova.taf");
+    var tutti = Taf.LeggiFile(tf);
+    var cap = Taf.LeggiFile(tf, "B696");
+    Check("TAF: righe lette e filtro per comune", tutti.Count == 90 && cap.Count == 89, $"{tutti.Count}/{cap.Count}");
+    var t12 = cap.First(p => p.Nome == "PF12/0040");
+    Check("TAF: PF12/0040", Math.Abs(t12.Nord - 4829.817) < 1e-6 && Math.Abs(t12.Est - 4295.712) < 1e-6 && t12.Attendibilita == 50
+        && t12.Quota is double q && Math.Abs(q - 35.666) < 1e-6 && t12.Data == new DateTime(2009, 9, 16) && t12.Causale == "NA2009766751" && t12.Particella == "455",
+        $"{t12.Nord} {t12.Est} att {t12.Attendibilita} quota {t12.Quota} {t12.Data:dd/MM/yyyy} {t12.Causale}");
+    int gbn = cap.Count(p => p.Sistema == SistemaTaf.GaussBoagaEst), nv = cap.Count(p => p.Sistema == SistemaTaf.NonValide);
+    Check("TAF: sistemi (Cassini, Gauss-Boaga Est, non validi)", gbn == 11 && nv == 1 && cap.First(p => p.Sistema == SistemaTaf.NonValide).Nome == "PF26/0020", $"GB {gbn}, non validi {nv}");
+    Check("TAF: quota da determinare", cap.First(p => p.Nome == "PF24/0040").Quota == null);
+    var t16 = cap.First(p => p.Nome == "PF16/0010");
+    var (gla, glo) = Crs.FromGaussBoaga(t16.Est, t16.Nord, Crs.Fuso.Est);
+    var (ge, gn) = Crs.ToUtm(33, gla, glo);
+    double dgb = Math.Sqrt(Math.Pow(ge - 434706.621, 2) + Math.Pow(gn - 4490122.014, 2));
+    Check("TAF: PF16/0010 da Gauss-Boaga vicino al CXF (7 parametri)", dgb < 4, $"{dgb:0.00} m");
+    Check("TAF: uffici di scarico", Taf.UfficiPer("NA")[0] == "NA1" && Taf.UfficiPer("MB").Contains("MI1") && Taf.UrlScarico("NA1").EndsWith("tipofile=TAF&iduff=NA1"));
+
+    // aggancio stimato sui fiduciali del CXF del foglio 4 rispetto alle coordinate TAF (punti con attendibilità 12 e 50)
+    string fr4 = Path.Combine(AppContext.BaseDirectory, "fixtures", "B696_000400.cxf");
+    if (!File.Exists(fr4)) fr4 = Path.Combine("tests", "CadastralMap.Tests", "fixtures", "B696_000400.cxf");
+    if (File.Exists(fr4))
+    {
+        var c4 = CxfFoglio.LeggiFile(fr4)[0];
+        var g4 = GeorefCxf.Diretta(c4, 33);
+        var inMappa = new Dictionary<string, (double Lat, double Lon)>();
+        foreach (var f in c4.Fiduciali) inMappa[c4.NomeFiduciale(f)] = g4.ToLatLon(f.X, f.Y);
+        var coppie = cap.Where(p => p.Sistema == SistemaTaf.CassiniSoldner && inMappa.ContainsKey(p.Nome))
+            .Select(p => { var (e, n) = Crs.ToUtm(33, inMappa[p.Nome].Lat, inMappa[p.Nome].Lon); return (e, n, p.Est, p.Nord); }).ToList();
+        var h4 = Helmert2D.Stima(coppie)!;
+        var gbCxf = new Dictionary<string, (double Lat, double Lon)>(inMappa) { ["PF16/0010"] = Crs.FromUtm(33, 434706.621, 4490122.014) };
+        var pos = TafPosizioni.Calcola(cap, _ => (h4, 33), gbCxf);
+        var p12 = pos.First(p => p.Punto.Nome == "PF12/0040");
+        Check("TAF: PF12/0040 portato in mappa con l'aggancio", p12.Lat != null && p12.ScartoDaMappa < 5, $"{coppie.Count} punti, sqm {h4.ScartoQuadraticoMedio:0.00} m, scarto {p12.ScartoDaMappa:0.00} m");
+        var p16 = pos.First(p => p.Punto.Nome == "PF16/0010");
+        Check("TAF: Gauss-Boaga corretto sui fiduciali comuni", p16.ScartoDaMappa < 0.01 && p16.Metodo.Contains("corretto"), $"{p16.ScartoDaMappa:0.000} m");
+        Check("TAF: PF24/0040 (assente dal CXF) posizionato", pos.First(p => p.Punto.Nome == "PF24/0040").Lat != null);
+        Check("TAF: punto non valido senza posizione", pos.First(p => p.Punto.Nome == "PF26/0020").Lat == null);
+    }
+}
+
+Console.WriteLine("== Base comune: versioni e impostazioni");
+{
+    Check("versioni: 1.0.3 < 1.0.10", Versione.Confronta("1.0.3", "1.0.10") < 0);
+    Check("versioni: rc1 < rc2 < finale", Versione.Confronta("1.0.18-rc1", "1.0.18-rc2") < 0 && Versione.Confronta("v1.0.18-rc2", "1.0.18") < 0);
+    Check("versioni: beta < rc, uguali con la v", Versione.Confronta("1.1.0-beta3", "1.1.0-rc1") < 0 && Versione.Confronta("v1.0.18", "1.0.18") == 0 && Versione.Confronta("1.0.18", "1.0.17.9") > 0);
+    var js = "{\"CacheGiorni\": 9, \"VoceDiUnaVersioneFutura\": {\"a\": [1, 2]}, \"AltraVoce\": \"x\"}";
+    var st = System.Text.Json.JsonSerializer.Deserialize<AppSettings>(js, AppSettings.JsonOptions)!;
+    var di = System.Text.Json.JsonSerializer.Serialize(st, AppSettings.JsonOptions);
+    Check("impostazioni: voci sconosciute conservate", st.CacheGiorni == 9 && di.Contains("VoceDiUnaVersioneFutura") && di.Contains("\"AltraVoce\": \"x\""));
+    if (OperatingSystem.IsLinux())
+    {
+        string tmpCfg = Path.Combine(Path.GetTempPath(), "cm-test-cfg-" + Guid.NewGuid().ToString("N"));
+        string? vecchio = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME");
+        Environment.SetEnvironmentVariable("XDG_CONFIG_HOME", tmpCfg);
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(tmpCfg, "CADASTRAL-MAP"));
+            string fp = Path.Combine(tmpCfg, "CADASTRAL-MAP", "impostazioni.json");
+            File.WriteAllText(fp, js);
+            var a = AppSettings.Load();   // prima copia
+            var b = AppSettings.Load();   // seconda copia
+            a.CacheGiorni = 3; a.Save();
+            b.MostraTaf = false; b.Save(); // non deve riportare CacheGiorni a 9
+            var c = AppSettings.Load();
+            Check("impostazioni: due copie, si scrivono solo le voci cambiate", c.CacheGiorni == 3 && c.MostraTaf == false && File.ReadAllText(fp).Contains("VoceDiUnaVersioneFutura"),
+                $"CacheGiorni {c.CacheGiorni}, MostraTaf {c.MostraTaf}");
+            Check("impostazioni: stili di serie una volta sola", c.VociDiSerieProposte != null && c.VociDiSerieProposte.Contains("stile:Bianco e nero"));
+        }
+        finally { Environment.SetEnvironmentVariable("XDG_CONFIG_HOME", vecchio); try { Directory.Delete(tmpCfg, true); } catch { } }
+    }
+}
+
 Console.WriteLine($"\nEsito: {ok} OK, {fail} FALLITI");
 return fail == 0 ? 0 : 1;

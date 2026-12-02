@@ -14,7 +14,7 @@ public sealed class AboutWindow : Window
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         var p = new StackPanel { Margin = new Thickness(20), Spacing = 8 };
         p.Children.Add(new TextBlock { Text = "CADASTRAL-MAP", FontSize = 22, FontWeight = FontWeight.Bold });
-        p.Children.Add(new TextBlock { Text = $"Versione {AppServices.Version}" });
+        p.Children.Add(new TextBlock { Text = $"Versione {AppServices.VersioneCompleta}" });
         p.Children.Add(new TextBlock { Text = "Autore: Costantino Cerrotta – ccerrotta@gmail.com" });
         p.Children.Add(new TextBlock { Text = "Mappa catastale con ricerca per comune, foglio e particella ed esportazione in scala (PDF vettoriale e DXF) per AutoCAD.", TextWrapping = TextWrapping.Wrap });
         p.Children.Add(new TextBlock { Text = "Dati e crediti", FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 8, 0, 0) });
@@ -27,12 +27,14 @@ public sealed class AboutWindow : Window
             "Mappa: © OpenStreetMap contributors (ODbL).",
             "Elenco comuni: ISTAT (dataset matteocontrini/comuni-json, MIT). Confini: ISTAT tramite openpolis/geojson-italy (CC BY 4.0).",
             "Parametri Roma40: EPSG/PROJ. Librerie: Avalonia (MIT), SkiaSharp (MIT), Microsoft WebView2.",
+            "Punti fiduciali: Tabella Attuale dei punti Fiduciali (TAF), Agenzia delle Entrate.",
+            "Impostazioni che non perdono le voci sconosciute, controllo degli aggiornamenti e rotella sui campi: idee di VU2CPL (Manoj Kumar R) da JTDX-VU e MSHV per macOS (GPLv3); solo idee, codice scritto da capo.",
         };
         foreach (var c in crediti) p.Children.Add(new TextBlock { Text = "• " + c, TextWrapping = TextWrapping.Wrap, FontSize = 12 });
         p.Children.Add(new TextBlock { Text = "I dati mostrati non hanno valore legale: per usi ufficiali richiedere visura ed estratto di mappa all'Agenzia delle Entrate.", TextWrapping = TextWrapping.Wrap, FontSize = 12, FontStyle = FontStyle.Italic, Margin = new Thickness(0, 8, 0, 0) });
         var ok = new Button { Content = "Chiudi", HorizontalAlignment = HorizontalAlignment.Right, MinWidth = 90 };
         ok.Click += (_, _) => Close();
         p.Children.Add(ok);
-        Content = p;
+        Content = new ScrollViewer { Content = p, MaxHeight = 680 };
     }
 }
