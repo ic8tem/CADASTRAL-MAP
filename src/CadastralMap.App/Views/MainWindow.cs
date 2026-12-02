@@ -1076,7 +1076,7 @@ public sealed class MainWindow : Window
         var c = AppServices.Comuni.ByCode(com);
         string nome = c?.Nome ?? com;
         var t = TafService.Per(com);
-        string r;
+        string? r;
         if (t == null)
             r = await Dialogs.Ask(this, "Punti fiduciali TAF",
                 $"La Tabella Attuale dei punti Fiduciali (TAF) è l'archivio ufficiale dell'Agenzia delle Entrate con le coordinate di tutti i punti fiduciali, " +
