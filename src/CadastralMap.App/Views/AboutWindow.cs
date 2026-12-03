@@ -28,6 +28,8 @@ public sealed class AboutWindow : Window
             "Elenco comuni: ISTAT (dataset matteocontrini/comuni-json, MIT). Confini: ISTAT tramite openpolis/geojson-italy (CC BY 4.0).",
             "Parametri Roma40: EPSG/PROJ. Librerie: Avalonia (MIT), SkiaSharp (MIT), Microsoft WebView2.",
             "Punti fiduciali: Tabella Attuale dei punti Fiduciali (TAF), Agenzia delle Entrate.",
+            "Frazionamento: metodo del plugin QGIS \"Cadastral Divisions\" di Giulio Fattori (CC BY 4.0), codice scritto da capo. Libretti Pregeo: idee da topog4qgis e Convertitore-ProgPregeo.",
+            "Dati particella: API Zornade (zornade.com) con token dell'utente; fonti indicate sotto ogni risultato.",
             "Impostazioni che non perdono le voci sconosciute, controllo degli aggiornamenti e rotella sui campi: idee di Manoj Kumar R da JTDX-VU e MSHV per macOS (GPLv3); solo idee, codice scritto da capo.",
         };
         foreach (var c in crediti) p.Children.Add(new TextBlock { Text = "• " + c, TextWrapping = TextWrapping.Wrap, FontSize = 12 });

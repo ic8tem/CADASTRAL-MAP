@@ -408,9 +408,32 @@ Console.WriteLine("== Originali d'impianto di Capri, origini Cassini, copia offl
             foreach (var est7 in new[] { ".jpg", ".jgw", ".txt" }) System.IO.Compression.ZipFileExtensions.CreateEntryFromFile(z, Path.Combine(dirOi, "B696_000700" + est7), "B696_000700" + est7);
         var imp = OriginaleImpianto.Importa(zipOi, Path.Combine(tmpOi, "dest"));
         Check("OI: importazione da zip", imp.Count == 1 && imp[0].Foglio == 7 && File.Exists(imp[0].FileImmagine));
+        // zip "scomodo": nomi diversi, in una cartella, dentro un altro zip insieme a un CXF e a un estratto PDF
+        string interno = Path.Combine(tmpOi, "interno.zip"), esterno = Path.Combine(tmpOi, "download (3).zip");
+        using (var z = System.IO.Compression.ZipFile.Open(interno, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            System.IO.Compression.ZipFileExtensions.CreateEntryFromFile(z, Path.Combine(dirOi, "B696_000700.jpg"), "fogli/immagine.JPG");
+            System.IO.Compression.ZipFileExtensions.CreateEntryFromFile(z, Path.Combine(dirOi, "B696_000700.jgw"), "fogli/georef.jgw");
+            System.IO.Compression.ZipFileExtensions.CreateEntryFromFile(z, Path.Combine(dirOi, "B696_000700.txt"), "fogli/metadati.txt");
+            using (var sw = new StreamWriter(z.CreateEntry("fogli/estratto.pdf").Open())) sw.Write("%PDF-1.4");
+            using (var sw = new StreamWriter(z.CreateEntry("B696_000700.cxf").Open())) sw.Write("MAPPA");
+            using (var sw = new StreamWriter(z.CreateEntry("solo.jpg").Open())) sw.Write("x");
+        }
+        using (var z = System.IO.Compression.ZipFile.Open(esterno, System.IO.Compression.ZipArchiveMode.Create))
+            System.IO.Compression.ZipFileExtensions.CreateEntryFromFile(z, interno, "interno.zip");
+        var cont = OriginaleImpianto.Esamina(esterno);
+        Check("OI: contenuto dello zip esaminato", cont.Originali == 1 && cont.Cxf == 1 && cont.Pdf == 1 && cont.AltreImmagini == 1, cont.ToString());
+        var es2 = OriginaleImpianto.ImportaConAvvisi(esterno, Path.Combine(tmpOi, "dest2"));
+        var o7 = es2.Letti.FirstOrDefault();
+        Check("OI: zip annidato con nomi diversi", es2.Letti.Count == 1 && o7!.NomeMappa == "B696_000700" && Path.GetFileName(o7.FileImmagine) == "B696_000700.jpg"
+            && o7.Comune == "B696" && o7.Foglio == 7 && o7.Scala == 1000 && o7.Ufficio == "NA" && o7.ScartoMedio == 0.17,
+            o7 == null ? string.Join(" / ", es2.Avvisi) : $"{o7.NomeMappa} {o7.Comune} {o7.Foglio} 1:{o7.Scala} {o7.Ufficio}");
+        Check("OI: avvisi per PDF e immagine senza jgw", es2.Avvisi.Any(a => a.Contains("PDF")) && es2.Avvisi.Any(a => a.Contains("solo.jpg")), string.Join(" / ", es2.Avvisi));
         try { Directory.Delete(tmpOi, true); } catch { }
     }
     else Check("OI: cartella degli originali", false, dirOi);
+    var mdSez = OriginaleImpianto.LeggiMetadati(new[] { "Codice Ufficio: GE - Export", "Nome mappa|Comune|Foglio|", "XYZ|SAN PROVA|B|12|A|0|2000|01.01.2020|SI|10|1.2|0.5|0.3|" });
+    Check("OI: metadati con sezione e allegato", mdSez is { Sezione: "B", Foglio: 12, Allegato: "A", Scala: 2000, Ufficio: "GE", ScartoMedio: 0.5 }, mdSez?.ToString() ?? "null");
 
     // Cassini-Soldner: andata e ritorno, e aggancio dall'origine (origine di prova vicino a Capri)
     var orig = OrigineCassini.Leggi("+proj=cass +lat_0=40.55 +lon_0=14.24 +x_0=0 +y_0=0 +ellps=bessel +towgs84=-104.1,-49.1,-9.9,0.971,-2.917,0.714,-11.68 +units=m +no_defs");
@@ -561,6 +584,32 @@ Console.WriteLine("== Libretto Pregeo: lettura (dat, PDF), stazioni collegate, s
     var esR = Pregeo.Calcola(Pregeo.Righe(System.Text.Encoding.UTF8.GetBytes(dat))!);
     bool uguali = punti.All(p => esR.Punti.FirstOrDefault(q => q.Nome == p.Nome) is PuntoRilievo q && Math.Abs(q.X - p.X) < 0.002 && Math.Abs(q.Y - p.Y) < 0.002);
     Check("Pregeo: scritto e riletto", dat.StartsWith("0|03/12/2026||B696|4|100|Rossi Mario|") && uguali, dat.Split('\n')[2]);
+}
+
+Console.WriteLine("== Frazionamento");
+{
+    var ret = new List<PointD[]> { new[] { new PointD(0, 0), new PointD(100, 0), new PointD(100, 50), new PointD(0, 50) } };
+    var f4 = Frazionamento.Calcola(ret, new PointD(0, 0), new PointD(0, 50), Frazionamento.PartiUguali(ret, 4));
+    Check("Frazionamento: rettangolo in 4 parti uguali", f4.Tagli.Count == 3 && f4.Tagli.Select(t => t.Segmenti[0].A.X).Zip(new[] { 25.0, 50, 75 }).All(z => Math.Abs(z.First - z.Second) < 1e-4)
+        && f4.Parti.All(p => Math.Abs(p.Area - 1250) < 1e-3) && Math.Abs(f4.Tagli[0].Lunghezza - 50) < 1e-6,
+        string.Join(" ", f4.Tagli.Select(t => t.Segmenti[0].A.X.ToString("0.000"))));
+    // linea tracciata dall'altra parte: si parte da x = 100
+    var fd = Frazionamento.Calcola(ret, new PointD(100, 0), new PointD(100, 50), new[] { 1000.0 });
+    Check("Frazionamento: si parte dal lato della linea", Math.Abs(fd.Tagli[0].Segmenti[0].A.X - 80) < 1e-4 && Math.Abs(fd.Parti[0].Area - 1000) < 1e-3 && Math.Abs(fd.Parti[1].Area - 4000) < 1e-3);
+    // forma a L (concava) con un foro: aree assegnate rispettate, taglio in due tratti
+    var elle = new List<PointD[]>
+    {
+        new[] { new PointD(0, 0), new PointD(60, 0), new PointD(60, 20), new PointD(20, 20), new PointD(20, 60), new PointD(0, 60) },
+        new[] { new PointD(5, 5), new PointD(10, 5), new PointD(10, 10), new PointD(5, 10) },
+    };
+    double tot = Frazionamento.Area(elle);
+    var fl = Frazionamento.Calcola(elle, new PointD(0, 0), new PointD(60, 0), new[] { 500.0, 700 });
+    Check("Frazionamento: forma a L con foro", Math.Abs(tot - (60 * 20 + 20 * 40 - 25)) < 1e-9 && Math.Abs(fl.Parti[0].Area - 500) < 1e-3 && Math.Abs(fl.Parti[1].Area - 700) < 1e-3
+        && Math.Abs(fl.Parti.Sum(p => p.Area) - tot) < 1e-3 && fl.Tagli.All(t => t.Segmenti.Count >= 1),
+        string.Join(" ", fl.Parti.Select(p => p.Area.ToString("0.000"))));
+    // taglio orizzontale y≈ 25.6 nella L: un solo tratto da x=0 a 20
+    bool errore = false; try { Frazionamento.Calcola(ret, new PointD(0, 0), new PointD(0, 50), new[] { 6000.0 }); } catch (ArgumentException) { errore = true; }
+    Check("Frazionamento: superficie troppo grande rifiutata", errore);
 }
 
 Console.WriteLine($"\nEsito: {ok} OK, {fail} FALLITI");

@@ -136,4 +136,34 @@ public static class AppServices
     }
 
     private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("CADASTRAL-MAP/esri");
+    private static readonly byte[] EntropyZornade = Encoding.UTF8.GetBytes("CADASTRAL-MAP/zornade");
+
+    /// <summary>Token personale Zornade, cifrato come la chiave Esri; mai scritto nei log.</summary>
+    public static string? ZornadeToken
+    {
+        get
+        {
+            if (string.IsNullOrEmpty(Settings.ZornadeTokenProtetto)) return null;
+            try
+            {
+#if WINDOWS
+                var data = ProtectedData.Unprotect(Convert.FromBase64String(Settings.ZornadeTokenProtetto), EntropyZornade, DataProtectionScope.CurrentUser);
+#else
+                var data = Convert.FromBase64String(Settings.ZornadeTokenProtetto);
+#endif
+                return Encoding.UTF8.GetString(data);
+            }
+            catch { return null; }
+        }
+        set
+        {
+            if (string.IsNullOrWhiteSpace(value)) { Settings.ZornadeTokenProtetto = null; return; }
+#if WINDOWS
+            var data = ProtectedData.Protect(Encoding.UTF8.GetBytes(value.Trim()), EntropyZornade, DataProtectionScope.CurrentUser);
+#else
+            var data = Encoding.UTF8.GetBytes(value.Trim());
+#endif
+            Settings.ZornadeTokenProtetto = Convert.ToBase64String(data);
+        }
+    }
 }

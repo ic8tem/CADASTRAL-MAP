@@ -1,4 +1,4 @@
-# CADASTRAL-MAP 1.0.22
+# CADASTRAL-MAP 1.0.23
 
 Mappa catastale per Windows 10/11, macOS e Linux con ricerca per comune, foglio e particella ed esportazione in scala
 (PDF vettoriale e DXF da AutoCAD 2000 a 2018) per l'inserimento nei disegni.
@@ -9,13 +9,13 @@ Requisiti sul PC:
 - .NET 10 SDK (https://dotnet.microsoft.com/download)
 - Inno Setup 6 (https://jrsoftware.org/isdl.php), solo per creare l'installatore
 
-Doppio clic su **`build.bat`** (oppure, da PowerShell: `.\build.ps1 -Version 1.0.22`).
+Doppio clic su **`build.bat`** (oppure, da PowerShell: `.\build.ps1 -Version 1.0.23`).
 
 Lo script:
 1. collauda il nucleo di calcolo (proiezioni, lettura WFS, PDF e DXF): deve finire con `0 FALLITI`;
 2. compila il programma per win-x64 con .NET incluso (cartella `publish`);
 3. scarica il programma d'installazione ufficiale di Microsoft WebView2 (`installer\redist`);
-4. crea `installer\Output\CADASTRAL-MAP-Setup-1.0.22.exe`.
+4. crea `installer\Output\CADASTRAL-MAP-Setup-1.0.23.exe`.
 
 Per provare senza installatore: `dotnet run --project src\CadastralMap.App`.
 
@@ -49,6 +49,7 @@ errori in `%APPDATA%\CADASTRAL-MAP\errori.log`.
 
 ## Versioni
 
+- **1.0.23** – Frazionamento: scelta la particella nella lista, due clic sulla mappa danno la direzione e il programma traccia le linee di taglio parallele per dividerla in parti uguali o in parti di superficie assegnata (l'ultima prende il resto, la prima è dal lato della linea tracciata), anche per particelle concave o con fori. Calcolo in coordinate catastali se c'è l'aggancio del comune, altrimenti in UTM con il fattore di scala tolto dalle aree; linee e superfici sulla mappa, coordinate degli estremi e salvataggio in DXF. Metodo del plugin "Cadastral Divisions" di Giulio Fattori (CC BY 4.0), codice scritto da capo. "Dati particella…": rischio sismico, frane e alluvioni, subsidenza, quote e pendenze, uso del suolo, quotazioni OMI, vincoli culturali, erosione costiera e potenziale fotovoltaico dal servizio gratuito Zornade, con token personale conservato cifrato e con le fonti indicate. Originali d'impianto importati direttamente dagli zip dell'Agenzia così come scaricati, anche trascinandoli sulla finestra: zip annidati, file con nomi diversi o in sottocartelle, comune ricavato dai metadati, sezione e allegato; se lo zip contiene anche i CXF li propone per l'aggancio; avvisi per estratti PDF, TIFF e immagini senza .jgw.
 - **1.0.22** – Libretti di Pregeo nel "Rilievo sui punti fiduciali": oltre al CSV si apre il libretto delle misure (.dat) o direttamente il PDF prodotto da Pregeo (il libretto è nell'annotazione [TAG1000]). Stazioni celerimetriche con punti battuti, con o senza quote (angoli centesimali), stazioni collegate tra loro sui punti in comune, allineamenti e squadri; le righe GPS sono segnalate e saltate. I fiduciali chiamati come in Pregeo (PF12/0040/B696) sono riconosciuti. Il rilievo si può salvare anche come libretto Pregeo (.dat) con una stazione e i punti battuti ricavati dalle coordinate, da controllare in Pregeo prima dell'uso. Idee dal plugin topog4qgis e da Convertitore-ProgPregeo, codice scritto da capo.
 - **1.0.21** – Le funzioni dei plugin TAF per QGIS dentro il programma. Scheda del punto fiduciale (clic sul triangolo): scarica da sola la monografia dal servizio pubblico dell'Agenzia (senza accesso), ne mostra la foto e apre il PDF; i PDF restano sul computer. Mutue distanze (DIS): scarico dal sito o caricamento del file, e nella scheda ogni distanza misurata con il suo s.q.m. accanto a quella calcolata dalle coordinate TAF e alla differenza. Esportazione della TAF del comune in CSV con tutti i campi, coordinate geografiche e nome della monografia. "Rilievo sui punti fiduciali": un rilievo CSV (nome;x;y;z;note) rototraslato ai minimi quadrati, rigido o con scala, sui fiduciali della TAF (punti doppi chiamati PF12/0040 o PF12), con scarti, croci blu sulla mappa e salvataggio in CSV o DXF in coordinate catastali. I messaggi con molti pulsanti vanno a capo.
 - **1.0.20** – Originali d'impianto: il programma legge gli zip dell'Agenzia ("Fogli Originali di Impianto": JPG + JGW + TXT, anche più zip insieme o zip annidati) e i JPG con JGW; quelli in coordinate catastali si posizionano con l'aggancio Cassini-Soldner del foglio o del comune, quelli in Gauss-Boaga o UTM direttamente. Sulla mappa, sotto le linee del catasto, con trasparenza regolabile; nel DXF come immagini collegate sul layer ORIGINALE_IMPIANTO (in catastale con il file mondo originale dell'Agenzia). I 7 fogli dell'impianto di Capri sono inclusi nel programma e compaiono da soli (verificati sulla geometria dei CXF). Misura sulla mappa: lunghezza, ultimo tratto, area e perimetro, con il fattore di scala UTM tolto. "Visura online": copia i dati della particella e apre la visura gratuita dell'Agenzia (SPID, CIE o CNS). "Copia sul computer": particelle e fogli di un comune salvati sul computer, scaricati dal servizio a riquadri o presi dallo zip del download massivo dell'Agenzia (CC BY 4.0); quando il servizio online non risponde il programma usa la copia e lo segnala nella barra di stato. Origini Cassini-Soldner: aggancio calcolato con la proiezione rigorosa da una stringa PROJ o WKT del comune, anche da una tabella CSV importata (le origini non sono pubblicate dall'Agenzia in un elenco libero). Grigliato NTv2 (.gsb) usato da solo se è nella cartella "griglie" accanto al programma o in Documenti/CADASTRAL-MAP.

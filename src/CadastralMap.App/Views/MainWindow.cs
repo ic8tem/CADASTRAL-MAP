@@ -129,6 +129,14 @@ public sealed class MainWindow : Window
         Width = 1400; Height = 900; MinWidth = 900; MinHeight = 600;
         WindowState = WindowState.Maximized;
         try { Icon = new WindowIcon(Avalonia.Platform.AssetLoader.Open(new Uri("avares://CADASTRAL-MAP/Assets/cadastral-map.ico"))); } catch { }
+        // zip dell'Agenzia (originali d'impianto, CXF) trascinati sulla finestra
+        DragDrop.SetAllowDrop(this, true);
+        AddHandler(DragDrop.DragOverEvent, (_, e) => e.DragEffects = e.Data.Contains(DataFormats.Files) ? DragDropEffects.Copy : DragDropEffects.None);
+        AddHandler(DragDrop.DropEvent, (_, e) =>
+        {
+            var paths = e.Data.GetFiles()?.Select(f => f.TryGetLocalPath()).Where(p => p != null).Select(p => p!).ToList();
+            if (paths is { Count: > 0 }) _ = FileTrascinati(paths);
+        });
 
         // ---- mappa
         _map.EsriKeyProvider = () => AppServices.EsriKey;
@@ -311,8 +319,14 @@ public sealed class MainWindow : Window
         bRemove.Click += (_, _) => { if (_selList.SelectedItem is SelItem s) _sel.Remove(s); };
         var bClear = new Button { Content = "Svuota" };
         bClear.Click += (_, _) => _sel.Clear();
+        var bFraz = new Button { Content = "Frazionamento…" };
+        ToolTip.SetTip(bFraz, "Divide la particella scelta in parti uguali o di superficie assegnata, con linee parallele a una direzione tracciata sulla mappa");
+        bFraz.Click += (_, _) => _ = AvviaFrazionamento();
+        var bZrn = new Button { Content = "Dati particella…" };
+        ToolTip.SetTip(bZrn, "Rischi, terreno, uso del suolo, quotazioni OMI, vincoli della particella (servizio gratuito Zornade, serve un token personale)");
+        bZrn.Click += (_, _) => _ = DatiZornade();
         var selBtns = new WrapPanel { Orientation = Orientation.Horizontal };
-        foreach (var b in new[] { bZoom, bZoomAll, bRemove, bClear }) { b.Margin = new Thickness(0, 0, 6, 4); b.FontSize = 12; selBtns.Children.Add(b); }
+        foreach (var b in new[] { bZoom, bZoomAll, bRemove, bClear, bFraz, bZrn }) { b.Margin = new Thickness(0, 0, 6, 4); b.FontSize = 12; selBtns.Children.Add(b); }
 
         var p = new StackPanel { Spacing = 6 };
         p.Children.Add(Dialogs.Title("Ricerca catastale"));
@@ -728,7 +742,12 @@ public sealed class MainWindow : Window
     private async Task OnMapClick(double e, double n, bool ctrl)
     {
         if (_cattura != null) { await CatturaSuMappa(e, n); return; }
-        if (_map.MisuraAttiva) { _map.Misura.Add((e, n)); AggiornaTestoMisura(); _map.InvalidateVisual(); return; }
+        if (_map.MisuraAttiva)
+        {
+            _map.Misura.Add((e, n)); _map.InvalidateVisual();
+            if (_dopoMisura != null && _map.Misura.Count == 2) { var k = _dopoMisura; _dopoMisura = null; FineMisura(); await k(); return; }
+            AggiornaTestoMisura(); return;
+        }
         if (_map.FiducialeVicino(_map.SchermoDaUtm(e, n)) is int ipf and >= 0) { await MostraFiduciale(ipf); return; }
         var (lat, lon) = Crs.FromUtm(_map.View.Zone, e, n);
         if (_map.ScalaVideo > 20000) { _searchStatus.Text = "Avvicinati per identificare le particelle (sotto 1:20.000)."; return; }
@@ -1113,14 +1132,15 @@ public sealed class MainWindow : Window
     {
         var tutti = OriginaliService.Tutti;
         string elenco = tutti.Count == 0 ? "nessuno" : string.Join("\n", tutti.Select(o =>
-            $"• {AppServices.Comuni.ByCode(o.Comune)?.Nome ?? o.Comune} foglio {o.Etichetta} – 1:{o.Scala}, {o.DescrizioneSistema}" +
+            $"• {AppServices.Comuni.ByCode(o.Comune)?.Nome ?? (o.Comune.Length > 0 ? o.Comune : o.NomeComune)} foglio {o.Etichetta} – 1:{o.Scala}, {o.DescrizioneSistema}" +
             (o.ScartoMedio is double sm ? $", scarto medio della georeferenziazione {sm.ToString("0.00", It)} m" : "") +
             (OriginaliService.Incorporato(o) ? " (incluso nel programma)" : "") +
             (S.OriginaliNascosti.Contains(o.NomeMappa, StringComparer.OrdinalIgnoreCase) ? " – nascosto" : "") +
             (_oiSenzaAggancio.Contains(o) ? " – manca l'aggancio Cassini-Soldner del comune" : "")));
         var r = await Dialogs.Ask(this, "Originali d'impianto",
             "Gli originali d'impianto sono le mappe disegnate a mano all'impianto del catasto. Si scaricano gratis con SPID o CIE dall'Area riservata " +
-            "dell'Agenzia (\"Consultazione dei fogli di mappa catastale\" → \"Fogli Originali di Impianto\"): zip con immagine JPG, file JGW e metadati TXT.\n\n" +
+            "dell'Agenzia (\"Consultazione dei fogli di mappa catastale\" → \"Fogli Originali di Impianto\"): zip con immagine JPG, file JGW e metadati TXT. " +
+            "Gli zip si caricano così come sono stati scaricati (anche più insieme, anche zip di zip o con dentro i CXF), oppure trascinandoli sulla finestra del programma.\n\n" +
             "Quelli in coordinate catastali si posizionano con l'aggancio Cassini-Soldner del comune (dai CXF, dai punti fiduciali o dall'origine catastale).\n\n" +
             "Originali disponibili:\n" + elenco,
             "Carica zip o JPG…", "Mostra/nascondi…", "OK");
@@ -1133,18 +1153,7 @@ public sealed class MainWindow : Window
             });
             var paths = files.Select(f => f.TryGetLocalPath()).Where(p => p != null).Select(p => p!).ToList();
             if (paths.Count == 0) return;
-            var (letti, err) = await Task.Run(() => OriginaliService.Importa(paths));
-            foreach (var o in letti) S.OriginaliNascosti.RemoveAll(n => string.Equals(n, o.NomeMappa, StringComparison.OrdinalIgnoreCase));
-            S.MostraOriginali = true; S.Save();
-            AggiornaOriginali();
-            var msg = $"Caricati {letti.Count} originali: " + string.Join(", ", letti.Select(o => $"foglio {o.Etichetta}")) + ".";
-            var senza = letti.Where(o => _oiSenzaAggancio.Any(x => x.NomeMappa == o.NomeMappa)).ToList();
-            if (senza.Count > 0) msg += "\n\nNon ancora sulla mappa (manca l'aggancio Cassini-Soldner del comune): " + string.Join(", ", senza.Select(o => o.NomeMappa)) +
-                                        ".\nCarica i CXF dei fogli o crea l'aggancio nella finestra \"Cassini-Soldner: punti fiduciali…\".";
-            if (err.Count > 0) msg += "\n\nNon letti:\n" + string.Join("\n", err);
-            await Dialogs.Info(this, "Originali d'impianto", msg);
-            if (letti.FirstOrDefault(o => _oiPosizionati.Any(x => x.Oi.NomeMappa == o.NomeMappa)) is { } primo)
-                CentraSuOriginale(primo);
+            await ImportaOriginali(paths);
         }
         else if (r == "Mostra/nascondi…")
         {
@@ -1156,6 +1165,64 @@ public sealed class MainWindow : Window
             S.Save();
             AggiornaOriginali();
         }
+    }
+
+    /// <summary>
+    /// Importa gli originali d'impianto dai file (zip dell'Agenzia così come scaricati, anche annidati o insieme ai CXF, oppure JPG con JGW).
+    /// Se negli stessi zip ci sono anche fogli CXF propone di caricarli: danno l'aggancio che serve per posizionare gli originali.
+    /// </summary>
+    public async Task ImportaOriginali(IReadOnlyList<string> paths)
+    {
+        Stato("Importo gli originali d'impianto…");
+        var (letti, err) = await Task.Run(() => OriginaliService.Importa(paths));
+        Stato("");
+        foreach (var o in letti) S.OriginaliNascosti.RemoveAll(n => string.Equals(n, o.NomeMappa, StringComparison.OrdinalIgnoreCase));
+        if (letti.Count > 0) { S.MostraOriginali = true; S.Save(); }
+        AggiornaOriginali();
+        string NomeOi(OriginaleImpianto o) => $"{(o.Comune.Length > 0 ? AppServices.Comuni.ByCode(o.Comune)?.Nome ?? o.Comune : o.NomeComune)} foglio {o.Etichetta}";
+        var msg = letti.Count == 0 ? "Nessun originale d'impianto importato." : $"Caricati {letti.Count} originali: " + string.Join(", ", letti.Select(NomeOi)) + ".";
+        var senzaComune = letti.Where(o => o.Comune.Length == 0).ToList();
+        if (senzaComune.Count > 0) msg += "\n\nComune non riconosciuto per: " + string.Join(", ", senzaComune.Select(o => o.NomeMappa)) +
+                                          ". Rinomina i file come li fornisce l'Agenzia (es. B696_000100.jpg) e ricaricali.";
+        var senza = letti.Where(o => o.Comune.Length > 0 && _oiSenzaAggancio.Any(x => x.NomeMappa == o.NomeMappa)).ToList();
+        if (senza.Count > 0) msg += "\n\nNon ancora sulla mappa (manca l'aggancio Cassini-Soldner del comune): " + string.Join(", ", senza.Select(o => o.NomeMappa)) +
+                                    ".\nCarica i CXF dei fogli (stesso servizio dell'Agenzia) o crea l'aggancio nella finestra \"Cassini-Soldner: punti fiduciali…\".";
+        if (err.Count > 0) msg += "\n\nAvvisi:\n" + string.Join("\n", err.Take(15)) + (err.Count > 15 ? $"\n… e altri {err.Count - 15}" : "");
+        var conCxf = paths.Where(p => p.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                          .Where(p => { try { return OriginaleImpianto.Esamina(p).Cxf > 0; } catch { return false; } }).ToList();
+        if (conCxf.Count > 0)
+        {
+            var r = await Dialogs.Ask(this, "Originali d'impianto", msg + "\n\nNegli stessi zip ci sono anche fogli CXF: caricarli ora? Servono per l'aggancio e quindi per posizionare gli originali.",
+                "Carica anche i CXF", "No");
+            if (r == "Carica anche i CXF") { await CxfImport.ImportaAsync(this, this, conCxf); AggiornaOriginali(); }
+        }
+        else await Dialogs.Info(this, "Originali d'impianto", msg);
+        if (letti.FirstOrDefault(o => _oiPosizionati.Any(x => x.Oi.NomeMappa == o.NomeMappa)) is { } primo)
+            CentraSuOriginale(primo);
+    }
+
+    /// <summary>
+    /// File trascinati sulla finestra: gli zip e i JPG con gli originali d'impianto vanno agli originali, gli zip e i file con soli CXF
+    /// all'importazione dei CXF (gli zip con entrambi passano da tutti e due).
+    /// </summary>
+    private async Task FileTrascinati(List<string> paths)
+    {
+        var oi = new List<string>(); var cxf = new List<string>(); var altri = new List<string>();
+        foreach (var p in paths)
+        {
+            string e = Path.GetExtension(p).ToLowerInvariant();
+            if (e == ".cxf") { cxf.Add(p); continue; }
+            if (e is not (".zip" or ".jpg" or ".jpeg")) { altri.Add(Path.GetFileName(p)); continue; }
+            OriginaleImpianto.Contenuto c;
+            try { c = await Task.Run(() => OriginaleImpianto.Esamina(p)); } catch { altri.Add(Path.GetFileName(p)); continue; }
+            if (c.Originali > 0) oi.Add(p);
+            else if (c.Cxf > 0) cxf.Add(p);
+            else altri.Add(Path.GetFileName(p));
+        }
+        if (oi.Count > 0) await ImportaOriginali(oi); // propone da sé i CXF degli stessi zip
+        if (cxf.Count > 0) await CxfImport.ImportaAsync(this, this, cxf);
+        if (altri.Count > 0)
+            await Dialogs.Info(this, "File trascinati", "Non riconosciuti (servono zip dell'Agenzia con originali d'impianto o CXF, JPG con .jgw, file .cxf):\n" + string.Join("\n", altri));
     }
 
     private void CentraSuOriginale(OriginaleImpianto o)
@@ -1200,6 +1267,197 @@ public sealed class MainWindow : Window
 
     // ------------------------------------------------------------------ misura, visura, copia sul computer
 
+    /// <summary>Azione da eseguire quando la misura ha 2 punti (direzione del frazionamento).</summary>
+    private Func<Task>? _dopoMisura;
+
+    private SelItem? ParticellaScelta() => _selList.SelectedItem as SelItem ?? (_sel.Count == 1 ? _sel[0] : null);
+
+    /// <summary>Frazionamento: la particella scelta nella lista, la direzione da 2 clic sulla mappa, poi parti uguali o superfici.</summary>
+    private async Task AvviaFrazionamento()
+    {
+        var s = ParticellaScelta();
+        if (s == null) { await Dialogs.Info(this, "Frazionamento", "Scegli nella lista la particella da frazionare (cercala, oppure Ctrl+clic sulla mappa)."); return; }
+        _map.Frazionamento = new(); _map.FrazionamentoEtichette = new();
+        _map.Misura.Clear();
+        _map.MisuraAttiva = true;
+        _btnMisura.Content = "Annulla";
+        _dopoMisura = () => CalcolaFrazionamento(s);
+        _searchStatus.Text = $"Frazionamento della particella {s.F.Label}: fai 2 clic sulla mappa per la direzione delle linee di taglio. " +
+                             "La prima parte è quella dal lato della linea tracciata. Esc per annullare.";
+        _map.InvalidateVisual();
+    }
+
+    private async Task CalcolaFrazionamento(SelItem s)
+    {
+        var f = s.F;
+        var it = CultureInfo.GetCultureInfo("it-IT");
+        int zv = _map.View.Zone;
+        var (la0, lo0) = Crs.FromUtm(zv, _map.Misura[0].E, _map.Misura[0].N);
+        var (la1, lo1) = Crs.FromUtm(zv, _map.Misura[1].E, _map.Misura[1].N);
+        _map.Misura.Clear();
+        // coordinate di calcolo: catastali se c'è l'aggancio del comune, altrimenti UTM con il fattore di scala tolto dalle aree
+        var ag = f.Ref is { } rf ? AggancioPer(rf.CodiceComune, rf.Foglio, new()) : null;
+        int zona = ag?.Zona ?? zv;
+        Func<double, double, PointD> daGradi = ag is { } a
+            ? (lat, lon) => { var (e, n) = Crs.ToUtm(zona, lat, lon); var (x, y) = a.H.Applica(e, n); return new PointD(x, y); }
+            : (lat, lon) => { var (e, n) = Crs.ToUtm(zona, lat, lon); return new PointD(e, n); };
+        Func<PointD, (double Lat, double Lon)> inGradi = ag is { } a2
+            ? p => { var (e, n) = a2.H.Inversa(p.X, p.Y); return Crs.FromUtm(zona, e, n); }
+            : p => Crs.FromUtm(zona, p.X, p.Y);
+        var poligono = f.Polygons.OrderByDescending(p => p.Area()).FirstOrDefault();
+        if (poligono == null) return;
+        var anelli = poligono.Rings.Select(r => r.Select(q => daGradi(q.Y, q.X)).ToArray()).ToList();
+        double k2 = 1;
+        if (ag == null) { double kk = MapControl.ScalaUtm(anelli[0].Average(q => q.X)); k2 = kk * kk; }
+        double totale = Frazionamento.Area(anelli) / k2;
+
+        var modo = await Dialogs.Ask(this, "Frazionamento",
+            $"Particella {f.Label} (foglio {f.Ref?.FoglioLabel}): superficie dalla mappa {totale.ToString("N2", it)} m².\n\nCome la divido?",
+            "Parti uguali", "Superfici assegnate", "Annulla");
+        List<double> aree;
+        try
+        {
+            if (modo == "Parti uguali")
+            {
+                var t = await Dialogs.Input(this, "Frazionamento", "Numero di parti uguali:", "2");
+                if (!int.TryParse(t?.Trim(), out var np) || np < 2 || np > 100) return;
+                aree = Frazionamento.PartiUguali(anelli, np);
+            }
+            else if (modo == "Superfici assegnate")
+            {
+                var t = await Dialogs.Input(this, "Frazionamento",
+                    "Superfici delle parti in m², separate da punto e virgola, a partire dal lato della linea tracciata (es. 500; 320,5). L'ultima parte prende il resto:", "");
+                if (string.IsNullOrWhiteSpace(t)) return;
+                aree = t.Split(new[] { ';', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+                        .Select(x => { var v = x.Trim().Replace(" ", "").Replace("m²", "").Replace("mq", ""); if (v.Contains(',')) v = v.Replace(".", "").Replace(',', '.');
+                                     return double.Parse(v, NumberStyles.Float, CultureInfo.InvariantCulture) * k2; }).ToList();
+            }
+            else return;
+        }
+        catch (FormatException) { await Dialogs.Info(this, "Frazionamento", "Superfici non valide: scrivi numeri separati da punto e virgola (es. 500; 320,5)."); return; }
+
+        Frazionamento.Esito es;
+        try { es = Frazionamento.Calcola(anelli, daGradi(la0, lo0), daGradi(la1, lo1), aree); }
+        catch (ArgumentException ex) { await Dialogs.Info(this, "Frazionamento", ex.Message.Replace("m²", "m² (coordinate di calcolo)")); return; }
+
+        _map.Frazionamento = es.Tagli.SelectMany(t => t.Segmenti).Select(g => (inGradi(g.A), inGradi(g.B))).ToList();
+        _map.FrazionamentoEtichette = es.Parti.Select(p => { var g = inGradi(p.Baricentro); return ($"{p.Numero}: {(p.Area / k2).ToString("N2", it)} m²", g.Lat, g.Lon); }).ToList();
+        _map.InvalidateVisual();
+
+        string sist = ag != null ? "coordinate catastali (Cassini-Soldner del comune): Y = Est, X = Nord" : $"UTM fuso {zona} (ETRF2000)";
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine($"Particella {f.Label} (foglio {f.Ref?.FoglioLabel}), superficie dalla mappa {totale.ToString("N2", it)} m².");
+        foreach (var p in es.Parti) sb.AppendLine($"  Parte {p.Numero}: {(p.Area / k2).ToString("N2", it)} m²");
+        sb.AppendLine($"\nLinee di taglio ({sist}):");
+        int nt = 0;
+        foreach (var t in es.Tagli)
+        {
+            nt++;
+            foreach (var (a1, b1) in t.Segmenti)
+                sb.AppendLine(ag != null
+                    ? $"  Taglio {nt}: da Y {a1.X.ToString("0.000", It)} X {a1.Y.ToString("0.000", It)} a Y {b1.X.ToString("0.000", It)} X {b1.Y.ToString("0.000", It)}"
+                    : $"  Taglio {nt}: da E {a1.X.ToString("0.000", It)} N {a1.Y.ToString("0.000", It)} a E {b1.X.ToString("0.000", It)} N {b1.Y.ToString("0.000", It)}");
+            sb.AppendLine($"    lunghezza {(t.Lunghezza / Math.Sqrt(k2)).ToString("N2", it)} m");
+        }
+        sb.AppendLine("\nLa forma della particella è quella della mappa dell'Agenzia, non il rilievo: per l'atto di aggiornamento il frazionamento va " +
+                      "rifatto in Pregeo sulle misure. Calcolo ispirato al plugin \"Cadastral Divisions\" di Giulio Fattori (CC BY 4.0).");
+        var r = await Dialogs.Ask(this, "Frazionamento", sb.ToString(), "Salva DXF…", "Copia il testo", "Togli le linee", "Chiudi");
+        if (r == "Copia il testo") { var cb = TopLevel.GetTopLevel(this)?.Clipboard; if (cb != null) await cb.SetTextAsync(sb.ToString()); }
+        else if (r == "Togli le linee") { _map.Frazionamento = new(); _map.FrazionamentoEtichette = new(); _map.InvalidateVisual(); }
+        else if (r == "Salva DXF…")
+        {
+            var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = "Frazionamento in DXF", SuggestedFileName = $"frazionamento_{f.Ref?.CodiceComune}_{f.Ref?.Foglio}_{f.Label}.dxf", DefaultExtension = "dxf",
+                FileTypeChoices = new[] { new FilePickerFileType("DXF") { Patterns = new[] { "*.dxf" } } },
+            });
+            var path = file?.TryGetLocalPath();
+            if (path == null) return;
+            // in DXF X = Est (Y catastale), Y = Nord (X catastale), come le altre esportazioni
+            var w = new DxfWriter(S.DxfVersione);
+            w.AddLayer("PARTICELLA", "#000000", 0.35, false);
+            w.AddLayer("FRAZIONAMENTO", "#D01030", 0.35, false);
+            w.AddLayer("FRAZIONAMENTO_TESTI", "#D01030", 0.18, false);
+            foreach (var ring in anelli) w.AddPolyline("PARTICELLA", ring.Select(q => (q.X, q.Y)).ToList(), true);
+            nt = 0;
+            foreach (var t in es.Tagli)
+            {
+                nt++;
+                foreach (var (a1, b1) in t.Segmenti)
+                {
+                    w.AddLine("FRAZIONAMENTO", a1.X, a1.Y, b1.X, b1.Y);
+                    w.AddText("FRAZIONAMENTO_TESTI", a1.X + 0.3, a1.Y + 0.3, 0.8, $"T{nt}a");
+                    w.AddText("FRAZIONAMENTO_TESTI", b1.X + 0.3, b1.Y + 0.3, 0.8, $"T{nt}b");
+                }
+            }
+            foreach (var p in es.Parti)
+                w.AddText("FRAZIONAMENTO_TESTI", p.Baricentro.X, p.Baricentro.Y, 1.2, $"{p.Numero}: {(p.Area / k2).ToString("0.00", It)} m²", 1, 2);
+            using (var fs = File.Create(path)) w.Save(fs);
+            _searchStatus.Text = $"Frazionamento salvato in {Path.GetFileName(path)} ({sist}).";
+        }
+    }
+
+    /// <summary>Dati arricchiti della particella scelta (o identificata) dal servizio gratuito Zornade, con token personale.</summary>
+    private async Task DatiZornade()
+    {
+        var f = ParticellaScelta()?.F ?? _map.Identificata;
+        if (f == null) { await Dialogs.Info(this, "Dati particella", "Scegli una particella nella lista o fai clic su una particella della mappa."); return; }
+        var token = AppServices.ZornadeToken;
+        if (!ZornadeClient.TokenValido(token))
+        {
+            token = await ChiediTokenZornade();
+            if (token == null) return;
+        }
+        var lp = f.Polygons.OrderByDescending(p => p.Area()).First().LabelPoint();
+        _searchStatus.Text = $"Chiedo a Zornade i dati della particella {f.Label}…";
+        string testo;
+        try
+        {
+            using var doc = await new ZornadeClient(token!).DettaglioAsync(f.RefText, f.Label, lp.Y, lp.X);
+            testo = ZornadeClient.Testo(doc);
+            _searchStatus.Text = "";
+        }
+        catch (ZornadeClient.ZornadeException ex)
+        {
+            _searchStatus.Text = "";
+            var r0 = await Dialogs.Ask(this, "Dati particella", ex.Message, "Cambia token…", "Chiudi");
+            if (r0 == "Cambia token…" && await ChiediTokenZornade() != null) await DatiZornade();
+            return;
+        }
+        catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+        {
+            _searchStatus.Text = "";
+            await Dialogs.Info(this, "Dati particella", "Il servizio Zornade non risponde: riprova più tardi.");
+            return;
+        }
+        var r = await Dialogs.Ask(this, "Dati particella (Zornade)", testo, "Copia", "Apri zornade.com", "Cambia token…", "Chiudi");
+        if (r == "Copia") { var cb = TopLevel.GetTopLevel(this)?.Clipboard; if (cb != null) await cb.SetTextAsync(testo); }
+        else if (r == "Apri zornade.com") Piattaforma.ApriUrl("https://zornade.com");
+        else if (r == "Cambia token…") await ChiediTokenZornade();
+    }
+
+    private async Task<string?> ChiediTokenZornade()
+    {
+        while (true)
+        {
+            var r = await Dialogs.Ask(this, "Token Zornade",
+                "I dati arricchiti delle particelle (rischio sismico, frane e alluvioni, subsidenza, quote e pendenze, uso del suolo, quotazioni OMI, " +
+                "vincoli culturali, erosione costiera, potenziale fotovoltaico) vengono dal servizio Zornade, gratuito fino a 10.000 richieste all'ora.\n\n" +
+                "Serve un token personale: registrati su app.zornade.com, crea un token con lo scope \"parcels:read\" e incollalo qui. " +
+                "Il programma lo conserva cifrato nelle impostazioni e non lo scrive nei log.\n\n" +
+                "I dati non vanno ridistribuiti; le fonti e la dicitura \"Dati elaborati da Zornade\" compaiono sotto ogni risultato.",
+                "Incolla il token…", "Apri la pagina dei token", "Annulla");
+            if (r == "Apri la pagina dei token") { Piattaforma.ApriUrl(ZornadeClient.PaginaToken); continue; }
+            if (r != "Incolla il token…") return null;
+            var t = await Dialogs.Input(this, "Token Zornade", "Token (inizia con zrn_):", "");
+            if (t == null) return null;
+            if (!ZornadeClient.TokenValido(t)) { await Dialogs.Info(this, "Token Zornade", "Il token deve essere \"zrn_\" seguito da 64 caratteri esadecimali."); continue; }
+            AppServices.ZornadeToken = t.Trim();
+            S.Save();
+            return t.Trim();
+        }
+    }
+
     private void AvviaMisura()
     {
         if (_map.MisuraAttiva) { FineMisura(); return; }
@@ -1212,7 +1470,10 @@ public sealed class MainWindow : Window
 
     private void FineMisura(bool cancella = false)
     {
+        bool frazionamento = _dopoMisura != null;
+        _dopoMisura = null;
         _map.MisuraAttiva = false;
+        if (frazionamento) { _map.Misura.Clear(); _btnMisura.Content = "Misura"; _searchStatus.Text = "Frazionamento annullato."; _map.InvalidateVisual(); return; }
         if (cancella) _map.Misura.Clear();
         _btnMisura.Content = "Misura";
         if (!cancella) AggiornaTestoMisura();

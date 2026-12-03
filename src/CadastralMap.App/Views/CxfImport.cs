@@ -28,6 +28,12 @@ internal static class CxfImport
         });
         var paths = files.Select(f => f.TryGetLocalPath()).Where(p => p != null).Cast<string>().ToList();
         if (paths.Count == 0) return;
+        await ImportaAsync(owner, main, paths);
+    }
+
+    /// <summary>Importa i CXF dai file indicati (anche zip, anche trascinati sulla finestra).</summary>
+    public static async Task ImportaAsync(Window owner, MainWindow main, IReadOnlyList<string> paths)
+    {
 
         var fogli = new List<CxfFoglio>();
         foreach (var p in paths)
