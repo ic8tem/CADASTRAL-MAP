@@ -512,5 +512,56 @@ Console.WriteLine("== Strumenti TAF: monografie online, DIS, CSV, rototraslazion
     Check("TAF: CSV", csvTaf.Split('\n')[1].StartsWith("PF12/0040;B696;;4;;12;") && csvTaf.Contains("4829.817") && csvTaf.Contains("B696-0040-12.pdf"));
 }
 
+Console.WriteLine("== Libretto Pregeo: lettura (dat, PDF), stazioni collegate, scrittura");
+{
+    var inv = System.Globalization.CultureInfo.InvariantCulture;
+    Check("Pregeo: nome PF con il comune", Rototraslazione.NomeFiduciale("PF12/0040/B696") == (12, 4, ""));
+    // punti veri nel sistema della prima stazione
+    var veri = new Dictionary<string, (double X, double Y, double Z)>
+    {
+        ["S1"] = (0, 0, 0), ["S2"] = (50, 10, 2), ["A"] = (30, 40, 1), ["B"] = (60, -20, -1), ["C"] = (80, 30, 3), ["PF12/0040/B696"] = (20, -30, 0.5),
+    };
+    string Oss(string da, string a, double orient, bool alt, double hs)
+    {
+        var s = veri[da]; var p = veri[a];
+        double dx = p.X - s.X, dy = p.Y - s.Y, dr = Math.Sqrt(dx * dx + dy * dy);
+        double az = (((-Math.Atan2(dy, dx) * 200 / Math.PI - orient) % 400) + 400) % 400;
+        if (!alt) return $"2|{a}|{az.ToString("0.00000", inv)}|{dr.ToString("0.0000", inv)}|nota|";
+        double dz = p.Z - (s.Z + hs) + 1.3, di = Math.Sqrt(dr * dr + dz * dz), zen = Math.Atan2(dr, dz) * 200 / Math.PI;
+        return $"2|{a}|{az.ToString("0.00000", inv)}|{zen.ToString("0.00000", inv)}|{di.ToString("0.0000", inv)}|1.300|nota|";
+    }
+    var lib = new List<string>
+    {
+        "0|03/12/2026||B696|4|100|prova|||",
+        "1|S1|1.500||", Oss("S1", "S2", 0, true, 1.5), Oss("S1", "A", 0, true, 1.5), Oss("S1", "B", 0, true, 1.5), Oss("S1", "PF12/0040/B696", 0, true, 1.5),
+        "1|S2|1.450||", Oss("S2", "S1", 137.25, false, 0), Oss("S2", "A", 137.25, false, 0), Oss("S2", "C", 137.25, false, 0),
+        "4|S1|S2|", "5|D|25.000|3.000|squadro|",
+        "6|RELAZIONE TECNICA|", "2|X|1|2|3|",
+    };
+    var esP = Pregeo.Calcola(Pregeo.Righe(System.Text.Encoding.UTF8.GetBytes(string.Join("\r\n", lib)))!);
+    var pC = esP.Punti.FirstOrDefault(p => p.Nome == "C"); var pB = esP.Punti.FirstOrDefault(p => p.Nome == "B"); var pD = esP.Punti.FirstOrDefault(p => p.Nome == "D");
+    Check("Pregeo: due stazioni collegate", esP.Stazioni == 2 && pC != null && Math.Abs(pC.X - 80) < 0.002 && Math.Abs(pC.Y - 30) < 0.002 && !esP.Punti.Any(p => p.Nome == "X"),
+        pC == null ? string.Join(";", esP.Avvisi) : $"C {pC.X:0.000} {pC.Y:0.000}");
+    Check("Pregeo: quota dalla zenitale", pB?.Z != null && Math.Abs(pB.Z.Value - (-1)) < 0.002, pB?.Z?.ToString() ?? "null");
+    // D: ascissa 25 lungo S1→S2, ordinata 3 a destra
+    double l = Math.Sqrt(50 * 50 + 10 * 10), ux = 50 / l, uy = 10 / l;
+    Check("Pregeo: allineamento e squadro", pD != null && Math.Abs(pD.X - (ux * 25 + uy * 3)) < 0.002 && Math.Abs(pD.Y - (uy * 25 - ux * 3)) < 0.002);
+    // PDF con il libretto in un'annotazione, in chiaro e compresso
+    string corpo = "[TAG1000]" + string.Join("<nr>", lib).Replace("(", "\\(") + "[/TAG1000]";
+    var pdf1 = System.Text.Encoding.Latin1.GetBytes("%PDF-1.4\n1 0 obj << /Type /Annot /Subtype /Text /Contents (" + corpo + ") >>\nendobj\n");
+    var zms = new MemoryStream();
+    using (var z = new System.IO.Compression.ZLibStream(zms, System.IO.Compression.CompressionLevel.Optimal, true)) z.Write(System.Text.Encoding.Latin1.GetBytes("<< /Contents (" + corpo + ") >>"));
+    var pdf2 = System.Text.Encoding.Latin1.GetBytes("%PDF-1.5\n2 0 obj << /Type /ObjStm /Filter /FlateDecode >>\nstream\n").Concat(zms.ToArray()).Concat(System.Text.Encoding.Latin1.GetBytes("\nendstream\nendobj\n")).ToArray();
+    var r1 = Pregeo.Righe(pdf1); var r2 = Pregeo.Righe(pdf2);
+    Check("Pregeo: libretto dal PDF", r1 != null && r2 != null && r1.Count == lib.Count - 2 && r2.SequenceEqual(r1) && r1[1] == "1|S1|1.500||", r1 == null ? "null" : r1.Count.ToString());
+    Check("Pregeo: PDF senza libretto", Pregeo.Righe(System.Text.Encoding.Latin1.GetBytes("%PDF-1.4\nniente\n")) == null);
+    // scrittura e rilettura
+    var punti = esP.Punti.Where(p => p.Nome is "S1" or "A" or "B" or "C").ToList();
+    var dat = Pregeo.Scrivi(punti, "S1", "B696", "4", "100", "Rossi Mario", new DateTime(2026, 12, 3));
+    var esR = Pregeo.Calcola(Pregeo.Righe(System.Text.Encoding.UTF8.GetBytes(dat))!);
+    bool uguali = punti.All(p => esR.Punti.FirstOrDefault(q => q.Nome == p.Nome) is PuntoRilievo q && Math.Abs(q.X - p.X) < 0.002 && Math.Abs(q.Y - p.Y) < 0.002);
+    Check("Pregeo: scritto e riletto", dat.StartsWith("0|03/12/2026||B696|4|100|Rossi Mario|") && uguali, dat.Split('\n')[2]);
+}
+
 Console.WriteLine($"\nEsito: {ok} OK, {fail} FALLITI");
 return fail == 0 ? 0 : 1;

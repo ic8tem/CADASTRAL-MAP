@@ -183,10 +183,10 @@ public static class Rototraslazione
         return res;
     }
 
-    /// <summary>Numero e foglio da un nome di punto: "PF12/0040" → (12, 4, "0"); "PF12" → (12, null, null).</summary>
+    /// <summary>Numero e foglio da un nome di punto: "PF12/0040" o "PF12/0040/B696" (Pregeo) → (12, 4, ""); "PF12" → (12, null, null).</summary>
     public static (int Numero, int? Foglio, string? Allegato)? NomeFiduciale(string nome)
     {
-        var m = Regex.Match(nome.Trim(), @"^PF\s*0*(\d+)(?:\s*/\s*0*(\d+?)([0-9A-Z]))?$", RegexOptions.IgnoreCase);
+        var m = Regex.Match(nome.Trim(), @"^PF\s*0*(\d+)(?:\s*/\s*0*(\d+?)([0-9A-Z])(?:\s*/\s*[A-Z]\d{3})?)?$", RegexOptions.IgnoreCase);
         if (!m.Success) return null;
         int n = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
         if (!m.Groups[2].Success) return (n, null, null);

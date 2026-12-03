@@ -407,8 +407,8 @@ public sealed class MainWindow : Window
         ToolTip.SetTip(bOi, "Mappe storiche dell'impianto (JPG + JGW dell'Agenzia): caricarle, vederle, nasconderle");
         bOi.Click += (_, _) => _ = GestisciOriginali();
         expPanel.Children.Add(bOi);
-        var bRil = new Button { Content = "Rilievo sui punti fiduciali (CSV)…", FontSize = 12, HorizontalAlignment = HorizontalAlignment.Stretch };
-        ToolTip.SetTip(bRil, "Rototraslazione ai minimi quadrati di un rilievo (nome;x;y;z;note) sui fiduciali della TAF");
+        var bRil = new Button { Content = "Rilievo sui punti fiduciali (CSV, Pregeo)…", FontSize = 12, HorizontalAlignment = HorizontalAlignment.Stretch };
+        ToolTip.SetTip(bRil, "Rototraslazione ai minimi quadrati di un rilievo sui fiduciali della TAF: CSV (nome;x;y;z;note) o libretto Pregeo (.dat, PDF di Pregeo)");
         bRil.Click += (_, _) => _ = RilievoSuFiduciali();
         var bTaf = new Button { Content = "Punti fiduciali TAF (Agenzia)…", FontSize = 12, HorizontalAlignment = HorizontalAlignment.Stretch };
         ToolTip.SetTip(bTaf, "Tabella Attuale dei punti Fiduciali: le coordinate ufficiali di tutti i fiduciali della provincia, gratuita e aggiornata ogni mese dall'Agenzia delle Entrate.");
@@ -1460,13 +1460,33 @@ public sealed class MainWindow : Window
         if (taf.Count == 0) { await Dialogs.Info(this, "Rilievo", "Serve la TAF del comune: scaricala con \"Punti fiduciali TAF (Agenzia)…\"."); return; }
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            Title = "Rilievo (CSV: nome;x;y;z;note)",
-            FileTypeFilter = new[] { new FilePickerFileType("CSV") { Patterns = new[] { "*.csv", "*.txt" } } },
+            Title = "Rilievo (CSV nome;x;y;z;note, o libretto Pregeo .dat / PDF)",
+            FileTypeFilter = new[]
+            {
+                new FilePickerFileType("Rilievo (CSV, libretto Pregeo)") { Patterns = new[] { "*.csv", "*.txt", "*.dat", "*.pdf" } },
+                new FilePickerFileType("Tutti i file") { Patterns = new[] { "*" } },
+            },
         });
         var path = files.FirstOrDefault()?.TryGetLocalPath();
         if (path == null) return;
-        var punti = Rototraslazione.LeggiCsv(await File.ReadAllTextAsync(path));
-        if (punti.Count == 0) { await Dialogs.Info(this, "Rilievo", "Nessun punto letto: il file deve avere righe nome;x;y[;z;note]."); return; }
+        var dati = await File.ReadAllBytesAsync(path);
+        List<PuntoRilievo> punti;
+        string avvisiLibretto = "";
+        var righe = Pregeo.Righe(dati);
+        bool libretto = righe != null && righe.Any(r => r.StartsWith("1|") || r.StartsWith("0|"));
+        if (libretto)
+        {
+            var lp = Pregeo.Calcola(righe!);
+            punti = lp.Punti;
+            avvisiLibretto = $"Libretto Pregeo: {lp.Stazioni} stazioni collegate." + (lp.Avvisi.Count > 0 ? "\n" + string.Join("\n", lp.Avvisi.Take(8)) : "") + "\n\n";
+        }
+        else if (dati.Length > 4 && System.Text.Encoding.ASCII.GetString(dati, 0, 4) == "%PDF")
+        {
+            await Dialogs.Info(this, "Rilievo", "Nel PDF non c'è il libretto delle misure di Pregeo (annotazione [TAG1000]).");
+            return;
+        }
+        else punti = Rototraslazione.LeggiCsv(System.Text.Encoding.UTF8.GetString(dati));
+        if (punti.Count == 0) { await Dialogs.Info(this, "Rilievo", "Nessun punto letto: il file deve avere righe nome;x;y[;z;note] oppure essere un libretto Pregeo."); return; }
         int? foglioDefault = null;
         if (punti.Any(p => Rototraslazione.NomeFiduciale(p.Nome) is { Foglio: null }))
         {
@@ -1482,7 +1502,7 @@ public sealed class MainWindow : Window
             if (t != null) doppi[p.Nome] = (t.Est, t.Nord);
         }
         if (doppi.Count < 2) { await Dialogs.Info(this, "Rilievo", $"Servono almeno 2 punti fiduciali riconosciuti nella TAF; trovati {doppi.Count}."); return; }
-        var scelta = await Dialogs.Ask(this, "Rilievo", $"Punti letti: {punti.Count}; fiduciali in comune con la TAF: {doppi.Count} ({string.Join(", ", doppi.Keys)}).\n\nTipo di trasformazione:",
+        var scelta = await Dialogs.Ask(this, "Rilievo", avvisiLibretto + $"Punti letti: {punti.Count}; fiduciali in comune con la TAF: {doppi.Count} ({string.Join(", ", doppi.Keys)}).\n\nTipo di trasformazione:",
             "Rototraslazione rigida", "Con fattore di scala", "Annulla");
         if (scelta is not ("Rototraslazione rigida" or "Con fattore di scala")) return;
         var es = Rototraslazione.Calcola(punti, doppi, scelta == "Con fattore di scala");
@@ -1500,7 +1520,8 @@ public sealed class MainWindow : Window
         sb.AppendLine($"Scarto quadratico medio sui {es.PuntiDoppi} fiduciali: {es.Sqm.ToString("0.000", It)} m");
         foreach (var p in es.Punti.Where(p => p.Scarto != null)) sb.AppendLine($"  {p.Nome}: scarto {p.Scarto!.Value.ToString("0.000", It)} m");
         if (ag == null) sb.AppendLine("\nPer vedere il rilievo sulla mappa serve l'aggancio Cassini-Soldner del comune.");
-        var r = await Dialogs.Ask(this, "Rilievo rototraslato", sb.ToString(), "Salva CSV…", "Salva DXF…", "Chiudi");
+        var r = await Dialogs.Ask(this, "Rilievo rototraslato", sb.ToString(), "Salva CSV…", "Salva DXF…", "Salva libretto Pregeo (.dat)…", "Chiudi");
+        if (r == "Salva libretto Pregeo (.dat)…") { await SalvaLibrettoPregeo(punti, path, com); return; }
         if (r is "Salva CSV…" or "Salva DXF…")
         {
             bool dxf = r == "Salva DXF…";
@@ -1535,6 +1556,32 @@ public sealed class MainWindow : Window
             }
             _searchStatus.Text = $"Rilievo salvato in {Path.GetFileName(op)}.";
         }
+    }
+
+    /// <summary>
+    /// Salva il rilievo come libretto delle misure di Pregeo: una stazione (il primo punto, o quello scelto) e i punti battuti
+    /// ricavati dalle coordinate locali. I nomi dei fiduciali diventano PFnn/FFFA/comune come vuole Pregeo.
+    /// </summary>
+    private async Task SalvaLibrettoPregeo(List<PuntoRilievo> punti, string origine, string com)
+    {
+        var st = await Dialogs.Input(this, "Libretto Pregeo", "Punto di stazione (le misure si calcolano da qui):", punti[0].Nome);
+        if (st == null) return;
+        var part = await Dialogs.Input(this, "Libretto Pregeo", "Foglio e particella (es. 4 100), facoltativi:", _foglioBox.Text ?? "");
+        var fp = (part ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var conNomi = punti.Select(p => Rototraslazione.NomeFiduciale(p.Nome) is { Foglio: int f } nf
+            ? new PuntoRilievo { Nome = $"PF{nf.Numero:00}/{f:000}{(string.IsNullOrEmpty(nf.Allegato) ? "0" : nf.Allegato)}/{com}", X = p.X, Y = p.Y, Z = p.Z, Note = p.Note }
+            : p).ToList();
+        string stNome = conNomi[Math.Max(0, punti.FindIndex(p => string.Equals(p.Nome, st.Trim(), StringComparison.OrdinalIgnoreCase)))].Nome;
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Libretto delle misure Pregeo", SuggestedFileName = Path.GetFileNameWithoutExtension(origine) + "_pregeo.dat", DefaultExtension = "dat",
+            FileTypeChoices = new[] { new FilePickerFileType("Libretto Pregeo") { Patterns = new[] { "*.dat" } } },
+        });
+        var path = file?.TryGetLocalPath();
+        if (path == null) return;
+        var testo = Pregeo.Scrivi(conNomi, stNome, com, fp.ElementAtOrDefault(0) ?? "", fp.ElementAtOrDefault(1) ?? "", "", DateTime.Today);
+        await File.WriteAllTextAsync(path, testo, System.Text.Encoding.Latin1);
+        _searchStatus.Text = $"Libretto Pregeo salvato in {Path.GetFileName(path)}: controllalo in Pregeo prima dell'uso.";
     }
 
     /// <summary>Esporta i punti TAF del comune in CSV (tutti i campi, coordinate geografiche, nome della monografia).</summary>
