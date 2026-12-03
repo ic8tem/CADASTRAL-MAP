@@ -79,6 +79,8 @@ public sealed class AppSettings
     public bool CacheAttiva { get; set; } = true;
     /// <summary>Chiave API Esri cifrata con DPAPI (base64).</summary>
     public string? EsriKeyProtetta { get; set; }
+    /// <summary>Token Zornade (dati arricchiti delle particelle) cifrato con DPAPI su Windows (base64).</summary>
+    public string? ZornadeTokenProtetto { get; set; }
     public string FondoPreferito { get; set; } = "auto";
     /// <summary>Fondi aggiunti dall'utente (XYZ o WMS), anche importati da un progetto QGIS.</summary>
     public List<CadastralMap.Core.Imagery.FonteUtente> FontiPersonalizzate { get; set; } = new();

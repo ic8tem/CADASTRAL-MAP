@@ -22,6 +22,10 @@ Programma per Windows 10/11, macOS e Linux per consultare la mappa catastale ita
 
 **Punti fiduciali TAF**: la Tabella Attuale dei punti Fiduciali della provincia, scaricata gratis dal sito dell'Agenzia e aggiornata ogni mese, con coordinate ufficiali, attendibilità e quota di tutti i fiduciali, anche quelli assenti dai CXF, con monografia e foto scaricate dal servizio pubblico, mutue distanze (DIS), esportazione CSV e rototraslazione di un rilievo sui fiduciali (CSV o libretto Pregeo .dat/PDF, salvabile anche come libretto Pregeo).
 
+**Frazionamento**: divide una particella in parti uguali o di superficie assegnata con linee parallele a una direzione tracciata sulla mappa, con esportazione DXF (metodo del plugin QGIS "Cadastral Divisions" di Giulio Fattori, CC BY 4.0).
+
+**Dati della particella** (facoltativo, servizio gratuito Zornade con token personale): rischi naturali, subsidenza, terreno, uso del suolo, quotazioni OMI, vincoli culturali, erosione costiera, potenziale fotovoltaico.
+
 **Visure SISTER** opzionali, con accesso SPID o CIE dell'utente.
 
 ## Installazione

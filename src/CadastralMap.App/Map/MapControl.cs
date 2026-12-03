@@ -63,6 +63,9 @@ public sealed class MapControl : Control
 
     /// <summary>Punti di un rilievo rototraslato sui fiduciali (croci blu).</summary>
     public List<(string Nome, double Lat, double Lon)> Rilievo { get; set; } = new();
+    /// <summary>Linee di frazionamento (estremi in gradi) e numeri delle parti con la superficie.</summary>
+    public List<((double Lat, double Lon) A, (double Lat, double Lon) B)> Frazionamento { get; set; } = new();
+    public List<(string Testo, double Lat, double Lon)> FrazionamentoEtichette { get; set; } = new();
 
     /// <summary>Misura in corso: vertici in UTM del fuso della vista.</summary>
     public bool MisuraAttiva { get; set; }
@@ -169,6 +172,7 @@ public sealed class MapControl : Control
             DrawSelezione(ctx);
             DrawFiduciali(ctx);
             DrawRilievo(ctx);
+            DrawFrazionamento(ctx);
             DrawMisura(ctx);
         }
     }
@@ -262,6 +266,23 @@ public sealed class MapControl : Control
         double k2 = ScalaUtm(em);
         double chiusura = Math.Sqrt(Math.Pow(p[0].E - p[^1].E, 2) + Math.Pow(p[0].N - p[^1].N, 2)) / k2;
         return (lung, ultimo, Math.Abs(a) / 2 / (k2 * k2), lung + chiusura);
+    }
+
+    private void DrawFrazionamento(DrawingContext ctx)
+    {
+        if (Frazionamento.Count == 0 && FrazionamentoEtichette.Count == 0) return;
+        var pen = new Pen(new SolidColorBrush(Color.FromRgb(0xD0, 0x10, 0x30)), 2.2);
+        foreach (var (a, b) in Frazionamento) ctx.DrawLine(pen, LonLatToScreen(a.Lat, a.Lon), LonLatToScreen(b.Lat, b.Lon));
+        if (ScalaVideo > 5000) return;
+        var tf = new Typeface(FontFamily.Default, FontStyle.Normal, FontWeight.SemiBold);
+        foreach (var (t, lat, lon) in FrazionamentoEtichette)
+        {
+            var p = LonLatToScreen(lat, lon);
+            var ft = new FormattedText(t, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, tf, 12, Brushes.Black);
+            var pos = new Point(p.X - ft.Width / 2, p.Y - ft.Height / 2);
+            ctx.FillRectangle(new SolidColorBrush(Color.FromArgb(0xD8, 0xFF, 0xFF, 0xFF)), new Rect(pos.X - 3, pos.Y - 1, ft.Width + 6, ft.Height + 2), 3);
+            ctx.DrawText(ft, pos);
+        }
     }
 
     private void DrawRilievo(DrawingContext ctx)
