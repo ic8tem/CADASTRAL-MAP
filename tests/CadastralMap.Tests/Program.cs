@@ -115,9 +115,23 @@ model.Attribuzioni.Add(AdeClient.Attribution);
 int iw = 64, ih = 48; var rgba = new byte[iw * ih * 4];
 for (int y = 0; y < ih; y++) for (int x = 0; x < iw; x++) { int i = (y * iw + x) * 4; rgba[i] = (byte)(x * 4); rgba[i + 1] = (byte)(y * 5); rgba[i + 2] = 128; rgba[i + 3] = 90; }
 model.Vestizioni.Add(new PlacedImage { Data = rgba, PixelWidth = iw, PixelHeight = ih, TopLeft = new PointD(ext.MinX, ext.MaxY), TopRight = new PointD(ext.MaxX, ext.MaxY), BottomLeft = new PointD(ext.MinX, ext.MinY) });
+// originale d'impianto (JPEG in grigio) ruotato, frazionamento, barra di scala e Nord
+var oiJpg = Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "CadastralMap.App", "Assets", "oi"), "*.jpg").OrderBy(f => new FileInfo(f).Length).FirstOrDefault();
+if (oiJpg != null)
+{
+    using var fsj = File.OpenRead(oiJpg); var (jw, jh) = OriginaleImpianto.DimensioniJpeg(fsj);
+    model.Originali.Add(new PlacedImage { Data = File.ReadAllBytes(oiJpg), IsJpeg = true, PixelWidth = jw, PixelHeight = jh,
+        TopLeft = new PointD(ext.MinX, ext.MaxY - 10), TopRight = new PointD(ext.MaxX, ext.MaxY), BottomLeft = new PointD(ext.MinX + 10, ext.MinY) });
+}
+model.Frazionamento.Add((new PointD(ext.MinX + 20, ext.MinY + 10), new PointD(ext.MinX + 20, ext.MaxY - 10)));
+model.FrazionamentoTesti.Add((new PointD(ext.MinX + 30, ext.MinY + 40), "1: 523,40 m²"));
 string pdfPath = Path.Combine(outDir, "prova.pdf");
 using (var fs = File.Create(pdfPath)) PdfExporter.Export(model, fs);
 Check("PDF scritto", new FileInfo(pdfPath).Length > 1000, $"{new FileInfo(pdfPath).Length} byte, {model.PaperWidthMm:0.0}×{model.PaperHeightMm:0.0} mm");
+{
+    var testoPdf = System.Text.Encoding.Latin1.GetString(File.ReadAllBytes(pdfPath));
+    Check("PDF: originale, frazionamento, scala e Nord", (oiJpg == null || testoPdf.Contains("/DCTDecode")) && testoPdf.Contains("Frazionamento") && testoPdf.Contains("Scala e Nord"), oiJpg == null ? "senza originale" : Path.GetFileName(oiJpg));
+}
 
 var bar = Polygon.Centroid(model.Particelle.Where(p => p.Selezionata).SelectMany(p => p.Polygons));
 foreach (var v in DxfWriter.Versioni)
@@ -610,6 +624,50 @@ Console.WriteLine("== Frazionamento");
     // taglio orizzontale y≈ 25.6 nella L: un solo tratto da x=0 a 20
     bool errore = false; try { Frazionamento.Calcola(ret, new PointD(0, 0), new PointD(0, 50), new[] { 6000.0 }); } catch (ArgumentException) { errore = true; }
     Check("Frazionamento: superficie troppo grande rifiutata", errore);
+}
+
+Console.WriteLine("== Aggancio automatico degli originali");
+{
+    var rnd = new Random(7);
+    var vero = new RegistrazioneOi.Similitudine(1.0003, 0.8 * Math.PI / 180, 431250.0, 4489700.0);
+    // particelle: griglia irregolare 12x10 di lotti in un foglio di circa 1200 x 1000 m (coordinate catastali)
+    var xs = new List<double> { 0 }; while (xs[^1] < 1200) xs.Add(xs[^1] + 60 + rnd.NextDouble() * 80);
+    var ys = new List<double> { 0 }; while (ys[^1] < 1000) ys.Add(ys[^1] + 50 + rnd.NextDouble() * 90);
+    var latiCs = new List<(PointD A, PointD B)>();
+    for (int i = 0; i < xs.Count; i++) latiCs.Add((new PointD(xs[i], 0), new PointD(xs[i] + (rnd.NextDouble() - 0.5) * 40, ys[^1])));
+    for (int j = 0; j < ys.Count; j++) latiCs.Add((new PointD(0, ys[j]), new PointD(xs[^1], ys[j] + (rnd.NextDouble() - 0.5) * 40)));
+    for (int k = 0; k < 40; k++) { double x = rnd.NextDouble() * 1100, y = rnd.NextDouble() * 900; latiCs.Add((new PointD(x, y), new PointD(x + 30 + rnd.NextDouble() * 40, y + 25))); }
+    var latiUtm = latiCs.Select(l => { var a = vero.Applica(l.A.X, l.A.Y); var b = vero.Applica(l.B.X, l.B.Y); return (new PointD(a.E, a.N), new PointD(b.E, b.N)); }).ToList();
+    // originale: 75% dei lati (gli altri sono cambiati), rumore di disegno 0,3 m, scritte e retini sparsi
+    double G() => Math.Sqrt(-2 * Math.Log(1 - rnd.NextDouble())) * Math.Cos(2 * Math.PI * rnd.NextDouble());
+    var tratti = new List<PointD>();
+    foreach (var (a, b) in latiCs.Where(_ => rnd.NextDouble() < 0.75))
+    {
+        double len = Math.Sqrt(Math.Pow(b.X - a.X, 2) + Math.Pow(b.Y - a.Y, 2));
+        for (double t = 0; t < len; t += 1.0) tratti.Add(new PointD(a.X + (b.X - a.X) * t / len + G() * 0.3, a.Y + (b.Y - a.Y) * t / len + G() * 0.3));
+    }
+    int disturbo = tratti.Count / 3;
+    for (int k = 0; k < disturbo; k++) tratti.Add(new PointD(-150 + rnd.NextDouble() * 1500, -120 + rnd.NextDouble() * 1250));
+    var sw = System.Diagnostics.Stopwatch.StartNew();
+    var esA = RegistrazioneOi.Allinea(tratti, latiUtm);
+    sw.Stop();
+    double errMax = 0;
+    if (esA != null)
+        foreach (var (x, y) in new[] { (0.0, 0.0), (1200.0, 0.0), (0.0, 1000.0), (1200.0, 1000.0) })
+        {
+            var a = vero.Applica(x, y); var b = esA.T.Applica(x, y);
+            errMax = Math.Max(errMax, Math.Sqrt(Math.Pow(a.E - b.E, 2) + Math.Pow(a.N - b.N, 2)));
+        }
+    Check("Aggancio OI: posizione ritrovata", esA != null && esA.Affidabile && errMax < 0.5,
+        esA == null ? "null" : $"errore max {errMax:0.000} m, coincidenti {esA.Coincidenti:P0}, contrasto {esA.Contrasto:0.00}, {sw.ElapsedMilliseconds} ms");
+    var fissi = esA!.Fissi(33, new PointD(600, 500));
+    var ag = new AggancioCassini { Fissi = fissi };
+    var hOi = ag.Calcola(33)!; var u = vero.Applica(300, 400); var (cy, cx) = hOi.Applica(u.E, u.N);
+    Check("Aggancio OI: parametri per l'aggancio del comune", Math.Abs(cy - 300) < 0.5 && Math.Abs(cx - 400) < 0.5, $"{cy:0.000} {cx:0.000}");
+    // tratti che non c'entrano: non deve dichiararlo affidabile
+    var acaso = Enumerable.Range(0, 20000).Select(_ => new PointD(rnd.NextDouble() * 1200, rnd.NextDouble() * 1000)).ToList();
+    var esN = RegistrazioneOi.Allinea(acaso, latiUtm);
+    Check("Aggancio OI: nessun falso positivo", esN == null || !esN.Affidabile, esN == null ? "null" : $"coincidenti {esN.Coincidenti:P0}, contrasto {esN.Contrasto:0.00}");
 }
 
 Console.WriteLine($"\nEsito: {ok} OK, {fail} FALLITI");

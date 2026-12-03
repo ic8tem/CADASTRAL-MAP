@@ -33,6 +33,16 @@ public static class PdfExporter
             if (st.Fondo.TrasparenzaPercento > 0) pdf.Restore();
             pdf.EndLayer();
         }
+        // ---- Originali d'impianto
+        if (m.Originali.Count > 0)
+        {
+            var l = pdf.Layer("Originali d'impianto");
+            pdf.BeginLayer(l);
+            pdf.Save(); pdf.SetGState(pdf.Opacity(Math.Clamp(m.OpacitaOriginali, 0.05, 1), 1));
+            foreach (var img in m.Originali) DrawPlaced(pdf, img, P);
+            pdf.Restore();
+            pdf.EndLayer();
+        }
         // ---- Vestizioni
         if (m.Vestizioni.Count > 0)
         {
@@ -151,11 +161,102 @@ public static class PdfExporter
             pdf.EndLayer();
         }
 
+        // ---- Frazionamento
+        if (m.Frazionamento.Count > 0 || m.FrazionamentoTesti.Count > 0)
+        {
+            var l = pdf.Layer("Frazionamento");
+            pdf.BeginLayer(l);
+            pdf.Save();
+            pdf.StrokeColor("#D01030"); pdf.LineWidth(0.35 * PtPerMm); pdf.NoDash();
+            foreach (var (a, b) in m.Frazionamento) { var pa = P(a); var pb = P(b); pdf.MoveTo(pa.X, pa.Y); pdf.LineTo(pb.X, pb.Y); pdf.Stroke(); }
+            string fr = pdf.Font("Helvetica-Bold");
+            double sz = 2.5 * PtPerMm / 0.72;
+            foreach (var (pos, t) in m.FrazionamentoTesti)
+            {
+                var pp = P(pos); double tw = PdfWriter.TextWidth("Helvetica-Bold", t, sz);
+                pdf.Save(); pdf.SetGState(pdf.Opacity(0.8, 1)); pdf.FillColor("#FFFFFF");
+                pdf.Rect(pp.X - tw / 2 - 2, pp.Y - sz * 0.45, tw + 4, sz * 1.25); pdf.Fill(); pdf.Restore();
+                pdf.FillColor("#D01030");
+                pdf.Text(fr, "Helvetica-Bold", sz, pp.X - tw / 2, pp.Y - sz * 0.3, t);
+            }
+            pdf.Restore();
+            pdf.EndLayer();
+        }
+
+        // ---- Barra di scala e Nord
+        DrawScalaENord(pdf, m, wPt, hPt);
+
         // ---- Cartiglio e attribuzioni
         DrawCartiglio(pdf, m, wPt, hPt);
 
         pdf.Restore();
         pdf.WriteTo(output);
+    }
+
+    /// <summary>Barra di scala grafica (4 tratti alternati) e freccia del Nord, negli angoli lasciati liberi dal cartiglio.</summary>
+    private static void DrawScalaENord(PdfWriter pdf, ExportModel m, double wPt, double hPt)
+    {
+        if (!m.BarraScala && !m.FrecciaNord) return;
+        double margin = 4 * PtPerMm, attrSize = Math.Max(4, 1.6 * PtPerMm / 0.72);
+        bool cartBassoDx = m.CartiglioAttivo && m.AngoloCartiglio == AngoloCartiglio.BassoDestra;
+        bool cartBassoSx = m.CartiglioAttivo && m.AngoloCartiglio == AngoloCartiglio.BassoSinistra;
+        bool cartAltoDx = m.CartiglioAttivo && m.AngoloCartiglio == AngoloCartiglio.AltoDestra;
+        var l = pdf.Layer("Scala e Nord");
+        pdf.BeginLayer(l);
+        string fr = pdf.Font("Helvetica");
+        double sz = 2.2 * PtPerMm / 0.72;
+        if (m.BarraScala)
+        {
+            // lunghezza tonda tra 30 e 60 mm sulla carta
+            double mPerMm = m.Scala / 1000.0;
+            double[] tondi = { 1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 5000 };
+            double lunM = tondi.FirstOrDefault(t => t / mPerMm >= 30, tondi[^1]);
+            double lunPt = lunM / mPerMm * PtPerMm;
+            if (lunPt < wPt - 2 * margin - 20)
+            {
+                double x0 = cartBassoSx ? wPt - margin - lunPt - 10 : margin + 4, y0 = margin + attrSize * 2.2, h = 1.6 * PtPerMm;
+                pdf.Save();
+                pdf.SetGState(pdf.Opacity(0.8, 1)); pdf.FillColor("#FFFFFF");
+                pdf.Rect(x0 - 3, y0 - 3, lunPt + 16, h + sz * 2.6 + 4); pdf.Fill();
+                pdf.Restore();
+                pdf.Save();
+                pdf.StrokeColor("#000000"); pdf.LineWidth(0.2 * PtPerMm); pdf.NoDash();
+                for (int i = 0; i < 4; i++)
+                {
+                    double xi = x0 + lunPt * i / 4;
+                    pdf.FillColor(i % 2 == 0 ? "#000000" : "#FFFFFF");
+                    pdf.Rect(xi, y0, lunPt / 4, h); pdf.FillStroke();
+                }
+                pdf.FillColor("#000000");
+                double ty = y0 + h + sz * 0.4;
+                pdf.Text(fr, "Helvetica", sz, x0 - 1, ty, "0");
+                string fine = lunM.ToString("0", CultureInfo.InvariantCulture) + " m";
+                pdf.Text(fr, "Helvetica", sz, x0 + lunPt - PdfWriter.TextWidth("Helvetica", fine, sz) / 2, ty, fine);
+                pdf.Text(fr, "Helvetica", sz, x0, ty + sz * 1.2, "Scala 1:" + m.Scala.ToString("N0", CultureInfo.GetCultureInfo("it-IT")));
+                pdf.Restore();
+            }
+        }
+        if (m.FrecciaNord)
+        {
+            double hA = 9 * PtPerMm, wA = 4 * PtPerMm;
+            double cx = cartAltoDx ? margin + wA : wPt - margin - wA, top = hPt - margin - sz * 1.5;
+            pdf.Save();
+            pdf.SetGState(pdf.Opacity(0.8, 1)); pdf.FillColor("#FFFFFF");
+            pdf.Rect(cx - wA - 2, top - hA - 2, 2 * wA + 4, hA + sz * 1.6 + 4); pdf.Fill();
+            pdf.Restore();
+            pdf.Save();
+            pdf.StrokeColor("#000000"); pdf.LineWidth(0.25 * PtPerMm); pdf.NoDash();
+            // metà sinistra piena, metà destra vuota
+            pdf.FillColor("#000000");
+            pdf.MoveTo(cx, top); pdf.LineTo(cx - wA / 2, top - hA); pdf.LineTo(cx, top - hA * 0.72); pdf.ClosePath(); pdf.FillStroke();
+            pdf.FillColor("#FFFFFF");
+            pdf.MoveTo(cx, top); pdf.LineTo(cx + wA / 2, top - hA); pdf.LineTo(cx, top - hA * 0.72); pdf.ClosePath(); pdf.FillStroke();
+            pdf.FillColor("#000000");
+            double sN = sz * 1.3;
+            pdf.Text(fr, "Helvetica", sN, cx - PdfWriter.TextWidth("Helvetica", "N", sN) / 2, top + sz * 0.3, "N");
+            pdf.Restore();
+        }
+        pdf.EndLayer();
     }
 
     private static void DrawPlaced(PdfWriter pdf, PlacedImage img, Func<PointD, (double X, double Y)> P)
