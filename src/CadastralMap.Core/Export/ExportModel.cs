@@ -55,6 +55,15 @@ public sealed class ExportModel
     public List<string> FogliDaCxf { get; } = new();
     /// <summary>Attribuzioni obbligatorie, sempre stampate.</summary>
     public List<string> Attribuzioni { get; } = new();
+    /// <summary>Originali d'impianto sotto la mappa (JPEG originali, angoli in UTM) e loro opacità (0-1).</summary>
+    public List<PlacedImage> Originali { get; } = new();
+    public double OpacitaOriginali { get; set; } = 0.6;
+    /// <summary>Linee di frazionamento (UTM) e superfici delle parti.</summary>
+    public List<(PointD A, PointD B)> Frazionamento { get; } = new();
+    public List<(PointD Pos, string Testo)> FrazionamentoTesti { get; } = new();
+    /// <summary>Barra di scala grafica e freccia del Nord (reticolo UTM) sulla tavola.</summary>
+    public bool BarraScala { get; set; } = true;
+    public bool FrecciaNord { get; set; } = true;
 
     public double WidthM => Extent.Width;
     public double HeightM => Extent.Height;

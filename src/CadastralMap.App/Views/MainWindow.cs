@@ -937,6 +937,7 @@ public sealed class MainWindow : Window
         {
             var model = await Task.Run(() => ExportService.BuildModelAsync(req, true, progress, ct), ct);
             if (!await CheckCartiglioOverlap(model)) { SetBusy(false, "Esportazione annullata."); return; }
+            AggiungiAlModelloPdf(model);
             ExportMsg("Scrivo il PDF…");
             await Task.Run(() => { using var fs = File.Create(path); PdfExporter.Export(model, fs); }, ct);
             SetBusy(false, $"PDF salvato: {Path.GetFileName(path)}");
@@ -953,6 +954,31 @@ public sealed class MainWindow : Window
             SetBusy(false, "Errore: " + ex.Message);
             await Dialogs.Info(this, "Esportazione non riuscita", ex.Message + $"\n\nDettaglio delle richieste: {NetLog.PathFile}");
         }
+    }
+
+    /// <summary>Estratto di mappa: originali d'impianto visibili sotto la mappa e linee di frazionamento sopra.</summary>
+    private void AggiungiAlModelloPdf(ExportModel model)
+    {
+        PointD U((double Lat, double Lon) g) { var (e, n) = Crs.ToUtm(model.Zone, g.Lat, g.Lon); return new PointD(e, n); }
+        if (S.MostraOriginali)
+        {
+            model.OpacitaOriginali = S.OpacitaOriginaliPercento / 100.0;
+            foreach (var (o, m) in _oiPosizionati)
+            {
+                var tl = U(m.TL); var tr = U(m.TR); var bl = U(m.BL);
+                var br = new PointD(tr.X + bl.X - tl.X, tr.Y + bl.Y - tl.Y);
+                var b = new BBox(new[] { tl.X, tr.X, bl.X, br.X }.Min(), new[] { tl.Y, tr.Y, bl.Y, br.Y }.Min(), new[] { tl.X, tr.X, bl.X, br.X }.Max(), new[] { tl.Y, tr.Y, bl.Y, br.Y }.Max());
+                if (!b.Intersects(model.Extent)) continue;
+                try
+                {
+                    model.Originali.Add(new PlacedImage { Data = File.ReadAllBytes(o.FileImmagine), IsJpeg = true, PixelWidth = o.Larghezza, PixelHeight = o.Altezza, TopLeft = tl, TopRight = tr, BottomLeft = bl });
+                    model.Attribuzioni.Add($"Originale d'impianto {o.NomeMappa}: Agenzia delle Entrate");
+                }
+                catch (IOException ex) { CrashLog.Write(ex); }
+            }
+        }
+        foreach (var (a, b) in _map.Frazionamento) model.Frazionamento.Add((U(a), U(b)));
+        foreach (var (t, lat, lon) in _map.FrazionamentoEtichette) model.FrazionamentoTesti.Add((U((lat, lon)), t));
     }
 
     private async Task ExportDxf()
@@ -1143,8 +1169,9 @@ public sealed class MainWindow : Window
             "Gli zip si caricano così come sono stati scaricati (anche più insieme, anche zip di zip o con dentro i CXF), oppure trascinandoli sulla finestra del programma.\n\n" +
             "Quelli in coordinate catastali si posizionano con l'aggancio Cassini-Soldner del comune (dai CXF, dai punti fiduciali o dall'origine catastale).\n\n" +
             "Originali disponibili:\n" + elenco,
-            "Carica zip o JPG…", "Mostra/nascondi…", "OK");
-        if (r == "Carica zip o JPG…")
+            _oiSenzaAggancio.Count > 0 ? new[] { "Carica zip o JPG…", "Aggancio automatico…", "Mostra/nascondi…", "OK" } : new[] { "Carica zip o JPG…", "Mostra/nascondi…", "OK" });
+        if (r == "Aggancio automatico…") await AgganciaOriginaliAutomatico(_oiSenzaAggancio.ToList());
+        else if (r == "Carica zip o JPG…")
         {
             var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
             {
@@ -1186,10 +1213,16 @@ public sealed class MainWindow : Window
                                           ". Rinomina i file come li fornisce l'Agenzia (es. B696_000100.jpg) e ricaricali.";
         var senza = letti.Where(o => o.Comune.Length > 0 && _oiSenzaAggancio.Any(x => x.NomeMappa == o.NomeMappa)).ToList();
         if (senza.Count > 0) msg += "\n\nNon ancora sulla mappa (manca l'aggancio Cassini-Soldner del comune): " + string.Join(", ", senza.Select(o => o.NomeMappa)) +
-                                    ".\nCarica i CXF dei fogli (stesso servizio dell'Agenzia) o crea l'aggancio nella finestra \"Cassini-Soldner: punti fiduciali…\".";
+                                    ".\nIl programma può agganciarli da solo sovrapponendoli alla mappa attuale (\"Aggancio automatico\"), oppure carica i CXF dei fogli o crea l'aggancio nella finestra \"Cassini-Soldner: punti fiduciali…\".";
         if (err.Count > 0) msg += "\n\nAvvisi:\n" + string.Join("\n", err.Take(15)) + (err.Count > 15 ? $"\n… e altri {err.Count - 15}" : "");
         var conCxf = paths.Where(p => p.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
                           .Where(p => { try { return OriginaleImpianto.Esamina(p).Cxf > 0; } catch { return false; } }).ToList();
+        if (conCxf.Count == 0 && senza.Count > 0)
+        {
+            var ra = await Dialogs.Ask(this, "Originali d'impianto", msg, "Aggancio automatico", "Più tardi");
+            if (ra == "Aggancio automatico") await AgganciaOriginaliAutomatico(senza);
+            return;
+        }
         if (conCxf.Count > 0)
         {
             var r = await Dialogs.Ask(this, "Originali d'impianto", msg + "\n\nNegli stessi zip ci sono anche fogli CXF: caricarli ora? Servono per l'aggancio e quindi per posizionare gli originali.",
@@ -1199,6 +1232,113 @@ public sealed class MainWindow : Window
         else await Dialogs.Info(this, "Originali d'impianto", msg);
         if (letti.FirstOrDefault(o => _oiPosizionati.Any(x => x.Oi.NomeMappa == o.NomeMappa)) is { } primo)
             CentraSuOriginale(primo);
+    }
+
+    /// <summary>
+    /// Aggancio automatico degli originali senza aggancio: i tratti scuri dell'immagine vengono sovrapposti ai lati delle particelle
+    /// e al contorno del foglio scaricati dal servizio dell'Agenzia; se la sovrapposizione è netta, l'aggancio si salva per il comune.
+    /// </summary>
+    private async Task AgganciaOriginaliAutomatico(List<OriginaleImpianto> lista)
+    {
+        var fatti = new List<string>(); var falliti = new List<string>();
+        foreach (var o in lista.Where(o => o.Comune.Length > 0 && o.Sistema == SistemaOi.CassiniSoldner))
+        {
+            if (AggancioPer(o.Comune, o.Foglio, new()) != null) { fatti.Add($"{o.NomeMappa}: aggancio del comune già presente"); continue; }
+            var comune = AppServices.Comuni.ByCode(o.Comune);
+            if (comune == null) { falliti.Add($"{o.NomeMappa}: comune {o.Comune} sconosciuto"); continue; }
+            using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+            var progress = new Progress<string>(m => _searchStatus.Text = $"{o.NomeMappa}: {m}");
+            try
+            {
+                _searchStatus.Text = $"{o.NomeMappa}: scarico il foglio {o.Etichetta} di {comune.Nome} dalla mappa attuale…";
+                var fogli = await AppServices.Catasto.FogliAsync(comune, cts.Token);
+                string mappa = o.NomeMappa.Length >= 11 ? o.NomeMappa[..11] : o.NomeMappa;
+                var fg = fogli.FirstOrDefault(f => string.Equals(f.RefText, mappa, StringComparison.OrdinalIgnoreCase))
+                         ?? fogli.FirstOrDefault(f => f.Ref is { } rf && rf.Foglio == o.Foglio && (rf.Sezione == o.Sezione || o.Sezione == "") && string.Equals(rf.Allegato, o.Allegato == "0" ? "" : o.Allegato, StringComparison.OrdinalIgnoreCase))
+                         ?? fogli.FirstOrDefault(f => f.Ref is { } rf && rf.Foglio == o.Foglio);
+                if (fg == null) { falliti.Add($"{o.NomeMappa}: foglio non trovato nella mappa attuale"); continue; }
+                var bb = fg.Polygons.Select(p => p.Bounds).Aggregate((a, b) => a.Union(b));
+                var particelle = await AppServices.Ade.GetFeaturesAsync("CP:CadastralParcel", bb, cts.Token);
+                particelle = particelle.Where(p => p.Ref is { } rp && rp.CodiceComune == o.Comune && rp.Foglio == fg.Ref!.Foglio && rp.Allegato == fg.Ref.Allegato).ToList();
+                int zona = Crs.UtmZoneFor((bb.MinX + bb.MaxX) / 2);
+                var lati = new List<(PointD, PointD)>();
+                foreach (var f in particelle.Append(fg))
+                    foreach (var poly in f.Polygons)
+                        foreach (var ring in poly.Rings)
+                            for (int i = 0, j = ring.Length - 1; i < ring.Length; j = i++)
+                            {
+                                var (e1, n1) = Crs.ToUtm(zona, ring[j].Y, ring[j].X); var (e2, n2) = Crs.ToUtm(zona, ring[i].Y, ring[i].X);
+                                lati.Add((new PointD(e1, n1), new PointD(e2, n2)));
+                            }
+                _searchStatus.Text = $"{o.NomeMappa}: leggo i tratti dell'originale…";
+                var tratti = await Task.Run(() => TrattiOriginale(o), cts.Token);
+                var es = await Task.Run(() => RegistrazioneOi.Allinea(tratti, lati, 350, progress, cts.Token), cts.Token);
+                _searchStatus.Text = "";
+                if (es == null) { falliti.Add($"{o.NomeMappa}: troppo pochi tratti o particelle per il confronto"); continue; }
+                string qualita = $"{es.Coincidenti:P0} dei tratti dell'originale coincide con la mappa attuale entro 1 m (scarto medio {es.ScartoMedio.ToString("0.00", It)} m), " +
+                                 $"rotazione {(es.T.Rotazione * 180 / Math.PI).ToString("0.000", It)}°, scala {es.T.Scala.ToString("0.00000", It)}";
+                if (!es.Affidabile) { falliti.Add($"{o.NomeMappa}: sovrapposizione non netta ({qualita})"); continue; }
+                var centro = new PointD((o.AltoSinistra.X + o.BassoDestra.X) / 2, (o.AltoSinistra.Y + o.BassoDestra.Y) / 2);
+                var r = await Dialogs.Ask(this, "Aggancio automatico",
+                    $"{comune.Nome}, foglio {o.Etichetta}: trovato l'aggancio sovrapponendo l'originale alla mappa attuale.\n\n{qualita}.\n\n" +
+                    "La precisione è quella del disegno (in genere 1-2 m): va bene per vedere l'originale sulla mappa; per i lavori precisi " +
+                    "conviene l'aggancio dai CXF o dai punti fiduciali, che quando c'è viene usato al posto di questo. Salvarlo per il comune?",
+                    "Salva l'aggancio", "Non salvare");
+                if (r != "Salva l'aggancio") continue;
+                S.AgganciCassini.Add(new AggancioCassini
+                {
+                    Nome = $"{comune.Nome} foglio {o.Foglio} – automatico dall'originale d'impianto",
+                    CodiceComune = o.Comune,
+                    Fissi = es.Fissi(zona, centro),
+                    Fonte = $"Originale d'impianto {o.NomeMappa} sovrapposto alla mappa attuale: {qualita}",
+                });
+                S.Save();
+                fatti.Add($"{o.NomeMappa}: agganciato ({es.Coincidenti:P0} dei tratti coincidenti)");
+                AggiornaOriginali();
+                CentraSuOriginale(o);
+            }
+            catch (OperationCanceledException) { falliti.Add($"{o.NomeMappa}: tempo scaduto"); }
+            catch (Exception ex) when (ex is IOException or System.Net.Http.HttpRequestException or GmlParser.WfsException or InvalidOperationException or InvalidDataException)
+            {
+                CrashLog.Write(ex);
+                falliti.Add($"{o.NomeMappa}: {ex.Message}");
+            }
+            finally { _searchStatus.Text = ""; }
+        }
+        if (fatti.Count + falliti.Count == 0) { await Dialogs.Info(this, "Aggancio automatico", "Nessun originale in coordinate catastali da agganciare."); return; }
+        if (falliti.Count > 0 || fatti.Count > 1)
+            await Dialogs.Info(this, "Aggancio automatico", string.Join("\n", fatti.Concat(falliti)) +
+                (falliti.Count > 0 ? "\n\nPer quelli non agganciati: carica il CXF di un foglio del comune o crea l'aggancio dai punti fiduciali (finestra Cassini-Soldner)." : ""));
+    }
+
+    /// <summary>Punti scuri dell'originale (inchiostro), in coordinate catastali, letti dall'immagine ridotta a circa 1 m per pixel.</summary>
+    private static List<PointD> TrattiOriginale(OriginaleImpianto o)
+    {
+        using var codec = SkiaSharp.SKCodec.Create(o.FileImmagine) ?? throw new InvalidDataException("Immagine non leggibile: " + Path.GetFileName(o.FileImmagine));
+        double mpp = Math.Sqrt(o.A * o.A + o.D * o.D);
+        float fattore = (float)Math.Clamp(mpp / 1.0, 1.0 / 8, 1.0);
+        var dim = codec.GetScaledDimensions(fattore);
+        var info = new SkiaSharp.SKImageInfo(dim.Width, dim.Height, SkiaSharp.SKColorType.Gray8, SkiaSharp.SKAlphaType.Opaque);
+        using var bmp = new SkiaSharp.SKBitmap(info);
+        var res = codec.GetPixels(info, bmp.GetPixels());
+        if (res is not (SkiaSharp.SKCodecResult.Success or SkiaSharp.SKCodecResult.IncompleteInput)) throw new InvalidDataException("Immagine non leggibile: " + res);
+        var px = bmp.GetPixelSpan();
+        // soglia: ben più scuro della carta (mediana)
+        var ist = new int[256];
+        foreach (var v in px) ist[v]++;
+        int meta = px.Length / 2, acc = 0, mediana = 255;
+        for (int i = 0; i < 256; i++) { acc += ist[i]; if (acc >= meta) { mediana = i; break; } }
+        int soglia = Math.Max(20, mediana - 70);
+        double sx = (double)o.Larghezza / dim.Width, sy = (double)o.Altezza / dim.Height;
+        var pts = new List<PointD>();
+        for (int j = 0; j < dim.Height; j++)
+            for (int i = 0; i < dim.Width; i++)
+                if (px[j * dim.Width + i] < soglia)
+                {
+                    var (x, y) = o.Punto((i + 0.5) * sx, (j + 0.5) * sy);
+                    pts.Add(new PointD(x, y));
+                }
+        return pts;
     }
 
     /// <summary>
@@ -1309,10 +1449,19 @@ public sealed class MainWindow : Window
         var anelli = poligono.Rings.Select(r => r.Select(q => daGradi(q.Y, q.X)).ToArray()).ToList();
         double k2 = 1;
         if (ag == null) { double kk = MapControl.ScalaUtm(anelli[0].Average(q => q.X)); k2 = kk * kk; }
+        string sist = ag != null ? "coordinate catastali (Cassini-Soldner del comune): Y = Est, X = Nord" : $"UTM fuso {zona} (ETRF2000)";
+        string fonte = "dalla mappa";
+        bool catastali = ag != null;
+        // forma precisa: il contorno della particella nel CXF caricato, nelle sue coordinate
+        if (FrazionamentoDaCxf(f) is { } cx)
+        {
+            anelli = cx.Anelli; daGradi = cx.DaGradi; inGradi = cx.InGradi; k2 = cx.K2; sist = cx.Sistema; catastali = cx.Catastali;
+            fonte = "dal CXF " + cx.Nome;
+        }
         double totale = Frazionamento.Area(anelli) / k2;
 
         var modo = await Dialogs.Ask(this, "Frazionamento",
-            $"Particella {f.Label} (foglio {f.Ref?.FoglioLabel}): superficie dalla mappa {totale.ToString("N2", it)} m².\n\nCome la divido?",
+            $"Particella {f.Label} (foglio {f.Ref?.FoglioLabel}): superficie {fonte} {totale.ToString("N2", it)} m².\n\nCome la divido?",
             "Parti uguali", "Superfici assegnate", "Annulla");
         List<double> aree;
         try
@@ -1344,9 +1493,8 @@ public sealed class MainWindow : Window
         _map.FrazionamentoEtichette = es.Parti.Select(p => { var g = inGradi(p.Baricentro); return ($"{p.Numero}: {(p.Area / k2).ToString("N2", it)} m²", g.Lat, g.Lon); }).ToList();
         _map.InvalidateVisual();
 
-        string sist = ag != null ? "coordinate catastali (Cassini-Soldner del comune): Y = Est, X = Nord" : $"UTM fuso {zona} (ETRF2000)";
         var sb = new System.Text.StringBuilder();
-        sb.AppendLine($"Particella {f.Label} (foglio {f.Ref?.FoglioLabel}), superficie dalla mappa {totale.ToString("N2", it)} m².");
+        sb.AppendLine($"Particella {f.Label} (foglio {f.Ref?.FoglioLabel}), superficie {fonte} {totale.ToString("N2", it)} m².");
         foreach (var p in es.Parti) sb.AppendLine($"  Parte {p.Numero}: {(p.Area / k2).ToString("N2", it)} m²");
         sb.AppendLine($"\nLinee di taglio ({sist}):");
         int nt = 0;
@@ -1354,13 +1502,14 @@ public sealed class MainWindow : Window
         {
             nt++;
             foreach (var (a1, b1) in t.Segmenti)
-                sb.AppendLine(ag != null
+                sb.AppendLine(catastali
                     ? $"  Taglio {nt}: da Y {a1.X.ToString("0.000", It)} X {a1.Y.ToString("0.000", It)} a Y {b1.X.ToString("0.000", It)} X {b1.Y.ToString("0.000", It)}"
                     : $"  Taglio {nt}: da E {a1.X.ToString("0.000", It)} N {a1.Y.ToString("0.000", It)} a E {b1.X.ToString("0.000", It)} N {b1.Y.ToString("0.000", It)}");
             sb.AppendLine($"    lunghezza {(t.Lunghezza / Math.Sqrt(k2)).ToString("N2", it)} m");
         }
-        sb.AppendLine("\nLa forma della particella è quella della mappa dell'Agenzia, non il rilievo: per l'atto di aggiornamento il frazionamento va " +
-                      "rifatto in Pregeo sulle misure. Calcolo ispirato al plugin \"Cadastral Divisions\" di Giulio Fattori (CC BY 4.0).");
+        sb.AppendLine((fonte.StartsWith("dal CXF") ? "\nForma della particella dal CXF caricato (vertici della mappa catastale vettoriale)." :
+                       "\nForma della particella dalla mappa dell'Agenzia: carica il CXF del foglio per usare i vertici della mappa vettoriale.") +
+                      " Non è il rilievo: per l'atto di aggiornamento il frazionamento va rifatto in Pregeo sulle misure. Calcolo ispirato al plugin \"Cadastral Divisions\" di Giulio Fattori (CC BY 4.0).");
         var r = await Dialogs.Ask(this, "Frazionamento", sb.ToString(), "Salva DXF…", "Copia il testo", "Togli le linee", "Chiudi");
         if (r == "Copia il testo") { var cb = TopLevel.GetTopLevel(this)?.Clipboard; if (cb != null) await cb.SetTextAsync(sb.ToString()); }
         else if (r == "Togli le linee") { _map.Frazionamento = new(); _map.FrazionamentoEtichette = new(); _map.InvalidateVisual(); }
@@ -1395,6 +1544,52 @@ public sealed class MainWindow : Window
             using (var fs = File.Create(path)) w.Save(fs);
             _searchStatus.Text = $"Frazionamento salvato in {Path.GetFileName(path)} ({sist}).";
         }
+    }
+
+    private sealed record FormaCxf(string Nome, List<PointD[]> Anelli, Func<double, double, PointD> DaGradi, Func<PointD, (double Lat, double Lon)> InGradi,
+                                   double K2, string Sistema, bool Catastali);
+
+    /// <summary>Contorno della particella nel CXF caricato del suo foglio, nelle coordinate del file (catastali, UTM o Gauss-Boaga).</summary>
+    private FormaCxf? FrazionamentoDaCxf(CadFeature f)
+    {
+        if (f.Ref is not { } rc) return null;
+        string mappa = f.RefText.Split('.')[0];
+        foreach (var c in S.FogliCxf.Where(c => c.Usa && c.Georef != null && c.FileSalvato != null && File.Exists(c.FileSalvato)
+                     && (string.Equals(c.NomeMappa, mappa, StringComparison.OrdinalIgnoreCase) || (c.Comune == rc.CodiceComune && c.Foglio == rc.Foglio))))
+        {
+            var g = c.Georef!;
+            if (g.Sistema == SistemaCxf.Geografico || (g.Sistema == SistemaCxf.CatastaleLocale && g.Helmert == null)) continue;
+            CxfBordo? b;
+            try { b = CxfFoglio.LeggiFile(c.FileSalvato!)[0].Particelle.FirstOrDefault(x => string.Equals(x.Codice.Trim(), f.Label.Trim(), StringComparison.OrdinalIgnoreCase)); }
+            catch (Exception ex) { CrashLog.Write(ex); continue; }
+            if (b == null || b.Anelli.Count == 0) continue;
+            var anelli = b.Anelli.Select(r => r.Select(p => { var (e, n) = g.Assi(p.X, p.Y); return new PointD(e, n); }).ToArray()).ToList();
+            Func<PointD, (double, double)> inGradi = p => g.Scambio ? g.ToLatLon(p.Y, p.X) : g.ToLatLon(p.X, p.Y);
+            double estMedia = anelli[0].Average(q => q.X);
+            switch (g.Sistema)
+            {
+                case SistemaCxf.CatastaleLocale:
+                {
+                    var h = new Helmert2D { A = g.Helmert![0], B = g.Helmert[1], C = g.Helmert[2], D = g.Helmert[3] };
+                    return new FormaCxf(c.NomeMappa, anelli, (lat, lon) => { var (e, n) = Crs.ToUtm(g.Zona, lat, lon); var (x, y) = h.Applica(e, n); return new PointD(x, y); },
+                        inGradi, 1, "coordinate catastali del CXF (Cassini-Soldner): Y = Est, X = Nord", true);
+                }
+                case SistemaCxf.Utm:
+                {
+                    double k = MapControl.ScalaUtm(estMedia);
+                    return new FormaCxf(c.NomeMappa, anelli, (lat, lon) => { var (e, n) = Crs.ToUtm(g.Zona, lat, lon); return new PointD(e, n); },
+                        inGradi, k * k, $"UTM fuso {g.Zona} del CXF", false);
+                }
+                case SistemaCxf.GaussBoaga:
+                {
+                    var fuso = estMedia < 2.0e6 ? Crs.Fuso.Ovest : Crs.Fuso.Est;
+                    double x0 = estMedia - (fuso == Crs.Fuso.Ovest ? 1500000 : 2520000), k = 0.9996 * (1 + x0 * x0 / (2 * 6381000.0 * 6381000.0));
+                    return new FormaCxf(c.NomeMappa, anelli, (lat, lon) => { var r = Crs.ToGaussBoaga(lat, lon, fuso); return new PointD(r.E, r.N); },
+                        inGradi, k * k, $"Gauss-Boaga fuso {(fuso == Crs.Fuso.Ovest ? "Ovest" : "Est")} del CXF", false);
+                }
+            }
+        }
+        return null;
     }
 
     /// <summary>Dati arricchiti della particella scelta (o identificata) dal servizio gratuito Zornade, con token personale.</summary>

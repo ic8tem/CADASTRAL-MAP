@@ -1,4 +1,4 @@
-# CADASTRAL-MAP 1.0.23
+# CADASTRAL-MAP 1.0.24
 
 Mappa catastale per Windows 10/11, macOS e Linux con ricerca per comune, foglio e particella ed esportazione in scala
 (PDF vettoriale e DXF da AutoCAD 2000 a 2018) per l'inserimento nei disegni.
@@ -9,13 +9,13 @@ Requisiti sul PC:
 - .NET 10 SDK (https://dotnet.microsoft.com/download)
 - Inno Setup 6 (https://jrsoftware.org/isdl.php), solo per creare l'installatore
 
-Doppio clic su **`build.bat`** (oppure, da PowerShell: `.\build.ps1 -Version 1.0.23`).
+Doppio clic su **`build.bat`** (oppure, da PowerShell: `.\build.ps1 -Version 1.0.24`).
 
 Lo script:
 1. collauda il nucleo di calcolo (proiezioni, lettura WFS, PDF e DXF): deve finire con `0 FALLITI`;
 2. compila il programma per win-x64 con .NET incluso (cartella `publish`);
 3. scarica il programma d'installazione ufficiale di Microsoft WebView2 (`installer\redist`);
-4. crea `installer\Output\CADASTRAL-MAP-Setup-1.0.23.exe`.
+4. crea `installer\Output\CADASTRAL-MAP-Setup-1.0.24.exe`.
 
 Per provare senza installatore: `dotnet run --project src\CadastralMap.App`.
 
@@ -49,6 +49,7 @@ errori in `%APPDATA%\CADASTRAL-MAP\errori.log`.
 
 ## Versioni
 
+- **1.0.24** – Frazionamento sulla forma del CXF: se il CXF del foglio è caricato, il contorno della particella e i calcoli sono quelli del file (coordinate catastali, UTM o Gauss-Boaga), non quelli della mappa web. Aggancio automatico degli originali d'impianto per i comuni senza CXF né origine: i tratti dell'immagine vengono sovrapposti ai lati delle particelle e al contorno del foglio scaricati dall'Agenzia, cercando traslazione, rotazione e scala; se la sovrapposizione è netta l'aggancio si salva per il comune (precisione del disegno, 1-2 m; gli agganci da CXF o fiduciali restano preferiti). Estratto di mappa in PDF: barra di scala grafica, freccia del Nord, originali d'impianto visibili sotto la mappa (con la loro trasparenza) e linee e superfici del frazionamento.
 - **1.0.23** – Frazionamento: scelta la particella nella lista, due clic sulla mappa danno la direzione e il programma traccia le linee di taglio parallele per dividerla in parti uguali o in parti di superficie assegnata (l'ultima prende il resto, la prima è dal lato della linea tracciata), anche per particelle concave o con fori. Calcolo in coordinate catastali se c'è l'aggancio del comune, altrimenti in UTM con il fattore di scala tolto dalle aree; linee e superfici sulla mappa, coordinate degli estremi e salvataggio in DXF. Metodo del plugin "Cadastral Divisions" di Giulio Fattori (CC BY 4.0), codice scritto da capo. "Dati particella…": rischio sismico, frane e alluvioni, subsidenza, quote e pendenze, uso del suolo, quotazioni OMI, vincoli culturali, erosione costiera e potenziale fotovoltaico dal servizio gratuito Zornade, con token personale conservato cifrato e con le fonti indicate. Originali d'impianto importati direttamente dagli zip dell'Agenzia così come scaricati, anche trascinandoli sulla finestra: zip annidati, file con nomi diversi o in sottocartelle, comune ricavato dai metadati, sezione e allegato; se lo zip contiene anche i CXF li propone per l'aggancio; avvisi per estratti PDF, TIFF e immagini senza .jgw.
 - **1.0.22** – Libretti di Pregeo nel "Rilievo sui punti fiduciali": oltre al CSV si apre il libretto delle misure (.dat) o direttamente il PDF prodotto da Pregeo (il libretto è nell'annotazione [TAG1000]). Stazioni celerimetriche con punti battuti, con o senza quote (angoli centesimali), stazioni collegate tra loro sui punti in comune, allineamenti e squadri; le righe GPS sono segnalate e saltate. I fiduciali chiamati come in Pregeo (PF12/0040/B696) sono riconosciuti. Il rilievo si può salvare anche come libretto Pregeo (.dat) con una stazione e i punti battuti ricavati dalle coordinate, da controllare in Pregeo prima dell'uso. Idee dal plugin topog4qgis e da Convertitore-ProgPregeo, codice scritto da capo.
 - **1.0.21** – Le funzioni dei plugin TAF per QGIS dentro il programma. Scheda del punto fiduciale (clic sul triangolo): scarica da sola la monografia dal servizio pubblico dell'Agenzia (senza accesso), ne mostra la foto e apre il PDF; i PDF restano sul computer. Mutue distanze (DIS): scarico dal sito o caricamento del file, e nella scheda ogni distanza misurata con il suo s.q.m. accanto a quella calcolata dalle coordinate TAF e alla differenza. Esportazione della TAF del comune in CSV con tutti i campi, coordinate geografiche e nome della monografia. "Rilievo sui punti fiduciali": un rilievo CSV (nome;x;y;z;note) rototraslato ai minimi quadrati, rigido o con scala, sui fiduciali della TAF (punti doppi chiamati PF12/0040 o PF12), con scarti, croci blu sulla mappa e salvataggio in CSV o DXF in coordinate catastali. I messaggi con molti pulsanti vanno a capo.
