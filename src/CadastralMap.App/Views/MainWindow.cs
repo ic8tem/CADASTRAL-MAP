@@ -407,10 +407,14 @@ public sealed class MainWindow : Window
         ToolTip.SetTip(bOi, "Mappe storiche dell'impianto (JPG + JGW dell'Agenzia): caricarle, vederle, nasconderle");
         bOi.Click += (_, _) => _ = GestisciOriginali();
         expPanel.Children.Add(bOi);
+        var bRil = new Button { Content = "Rilievo sui punti fiduciali (CSV)…", FontSize = 12, HorizontalAlignment = HorizontalAlignment.Stretch };
+        ToolTip.SetTip(bRil, "Rototraslazione ai minimi quadrati di un rilievo (nome;x;y;z;note) sui fiduciali della TAF");
+        bRil.Click += (_, _) => _ = RilievoSuFiduciali();
         var bTaf = new Button { Content = "Punti fiduciali TAF (Agenzia)…", FontSize = 12, HorizontalAlignment = HorizontalAlignment.Stretch };
         ToolTip.SetTip(bTaf, "Tabella Attuale dei punti Fiduciali: le coordinate ufficiali di tutti i fiduciali della provincia, gratuita e aggiornata ogni mese dall'Agenzia delle Entrate.");
         bTaf.Click += (_, _) => _ = GestisciTaf();
         expPanel.Children.Add(bTaf);
+        expPanel.Children.Add(bRil);
         exp.Content = expPanel;
 
         var btns = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), ColumnSpacing = 6 };
@@ -1415,7 +1419,7 @@ public sealed class MainWindow : Window
             r = await Dialogs.Ask(this, "Punti fiduciali TAF",
                 $"TAF {(t.Ufficio.Length > 0 ? "dell'ufficio " + t.Ufficio : "caricata da file")}, aggiornata il {t.Aggiornata:dd/MM/yyyy}: " +
                 $"{TafService.Punti(com).Count} punti fiduciali per {nome}.\n\n" + RiepilogoTaf(com),
-                "Riscarica ora", "Carica file TAF…", "Apri pagina dell'Agenzia", "OK");
+                "Riscarica ora", "Carica file TAF…", "Esporta CSV…", "Mutue distanze (DIS)…", "Apri pagina dell'Agenzia", "OK");
         if (r is "Scarica" or "Riscarica ora")
         {
             _searchStatus.Text = "Scarico la TAF dal sito dell'Agenzia delle Entrate…";
@@ -1440,6 +1444,152 @@ public sealed class MainWindow : Window
             await Dialogs.Info(this, "Punti fiduciali TAF", $"TAF caricata ({nt.Comuni.Count} comuni nel file).\n\n" + RiepilogoTaf(com));
         }
         else if (r == "Apri pagina dell'Agenzia") Piattaforma.ApriUrl(Taf.PaginaInfo);
+        else if (r == "Esporta CSV…") await EsportaTafCsv(com);
+        else if (r == "Mutue distanze (DIS)…") await GestisciDis(com);
+    }
+
+    /// <summary>
+    /// Rilievo locale (CSV nome;x;y;z;note) rototraslato ai minimi quadrati sui punti fiduciali della TAF del comune:
+    /// i punti chiamati come i fiduciali (PF12/0040, oppure PF12 col foglio indicato) sono i punti doppi.
+    /// </summary>
+    private async Task RilievoSuFiduciali()
+    {
+        string? com = _comune?.Codice;
+        if (com == null) { await Dialogs.Info(this, "Rilievo", "Scegli prima il comune nella ricerca."); return; }
+        var taf = TafService.Punti(com).Where(p => p.Sistema == SistemaTaf.CassiniSoldner).ToList();
+        if (taf.Count == 0) { await Dialogs.Info(this, "Rilievo", "Serve la TAF del comune: scaricala con \"Punti fiduciali TAF (Agenzia)…\"."); return; }
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Rilievo (CSV: nome;x;y;z;note)",
+            FileTypeFilter = new[] { new FilePickerFileType("CSV") { Patterns = new[] { "*.csv", "*.txt" } } },
+        });
+        var path = files.FirstOrDefault()?.TryGetLocalPath();
+        if (path == null) return;
+        var punti = Rototraslazione.LeggiCsv(await File.ReadAllTextAsync(path));
+        if (punti.Count == 0) { await Dialogs.Info(this, "Rilievo", "Nessun punto letto: il file deve avere righe nome;x;y[;z;note]."); return; }
+        int? foglioDefault = null;
+        if (punti.Any(p => Rototraslazione.NomeFiduciale(p.Nome) is { Foglio: null }))
+        {
+            var f = await Dialogs.Input(this, "Rilievo", "Alcuni fiduciali non hanno il foglio nel nome (es. PF12). Di quale foglio sono?", _foglioBox.Text ?? "");
+            if (int.TryParse(f?.Trim(), out var fv)) foglioDefault = fv;
+        }
+        var doppi = new Dictionary<string, (double Est, double Nord)>();
+        foreach (var p in punti)
+        {
+            if (Rototraslazione.NomeFiduciale(p.Nome) is not { } nf) continue;
+            int? fg = nf.Foglio ?? foglioDefault;
+            var t = taf.FirstOrDefault(x => x.Numero == nf.Numero && x.Foglio == fg && (nf.Foglio == null || x.Allegato == (nf.Allegato ?? "")));
+            if (t != null) doppi[p.Nome] = (t.Est, t.Nord);
+        }
+        if (doppi.Count < 2) { await Dialogs.Info(this, "Rilievo", $"Servono almeno 2 punti fiduciali riconosciuti nella TAF; trovati {doppi.Count}."); return; }
+        var scelta = await Dialogs.Ask(this, "Rilievo", $"Punti letti: {punti.Count}; fiduciali in comune con la TAF: {doppi.Count} ({string.Join(", ", doppi.Keys)}).\n\nTipo di trasformazione:",
+            "Rototraslazione rigida", "Con fattore di scala", "Annulla");
+        if (scelta is not ("Rototraslazione rigida" or "Con fattore di scala")) return;
+        var es = Rototraslazione.Calcola(punti, doppi, scelta == "Con fattore di scala");
+        if (es == null) return;
+        // sulla mappa con l'aggancio Cassini-Soldner del comune
+        var cache = new Dictionary<string, (Helmert2D, int)?>();
+        int foglioAg = doppi.Keys.Select(k => Rototraslazione.NomeFiduciale(k)?.Foglio ?? foglioDefault).FirstOrDefault(x => x != null) ?? 0;
+        var ag = AggancioPer(com, foglioAg, cache);
+        _map.Rilievo = ag is { } a
+            ? es.Punti.Where(p => p.Est != null).Select(p => { var (e, n) = a.H.Inversa(p.Est!.Value, p.Nord!.Value); var (la, lo) = Crs.FromUtm(a.Zona, e, n); return (p.Nome, la, lo); }).ToList()
+            : new();
+        _map.InvalidateVisual();
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine($"Rotazione {es.Rotazione.ToString("0.00000", It)}°, scala {es.Scala.ToString("0.000000", It)}, traslazione Est {es.Tx.ToString("0.000", It)} Nord {es.Ty.ToString("0.000", It)}");
+        sb.AppendLine($"Scarto quadratico medio sui {es.PuntiDoppi} fiduciali: {es.Sqm.ToString("0.000", It)} m");
+        foreach (var p in es.Punti.Where(p => p.Scarto != null)) sb.AppendLine($"  {p.Nome}: scarto {p.Scarto!.Value.ToString("0.000", It)} m");
+        if (ag == null) sb.AppendLine("\nPer vedere il rilievo sulla mappa serve l'aggancio Cassini-Soldner del comune.");
+        var r = await Dialogs.Ask(this, "Rilievo rototraslato", sb.ToString(), "Salva CSV…", "Salva DXF…", "Chiudi");
+        if (r is "Salva CSV…" or "Salva DXF…")
+        {
+            bool dxf = r == "Salva DXF…";
+            var out1 = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = "Rilievo in coordinate catastali", SuggestedFileName = Path.GetFileNameWithoutExtension(path) + "_catastale" + (dxf ? ".dxf" : ".csv"),
+                DefaultExtension = dxf ? "dxf" : "csv",
+            });
+            var op = out1?.TryGetLocalPath();
+            if (op == null) return;
+            if (!dxf)
+            {
+                var c = new System.Text.StringBuilder("Nome;Est_Y;Nord_X;Z;Note;Scarto\n");
+                foreach (var p in es.Punti)
+                    c.AppendLine($"{p.Nome};{p.Est?.ToString("0.000", It)};{p.Nord?.ToString("0.000", It)};{p.Z?.ToString("0.000", It)};{p.Note};{p.Scarto?.ToString("0.000", It)}");
+                await File.WriteAllTextAsync(op, c.ToString());
+            }
+            else
+            {
+                // in DXF X = Est (Y catastale), Y = Nord (X catastale), come le altre esportazioni catastali
+                var w = new DxfWriter(S.DxfVersione);
+                w.AddLayer("RILIEVO", "#105ED0", 0.18, false);
+                w.AddLayer("RILIEVO_NOMI", "#105ED0", 0.13, false);
+                foreach (var p in es.Punti.Where(p => p.Est != null))
+                {
+                    double x = p.Est!.Value, y = p.Nord!.Value;
+                    w.AddLine("RILIEVO", x - 0.3, y, x + 0.3, y); w.AddLine("RILIEVO", x, y - 0.3, x, y + 0.3);
+                    w.AddText("RILIEVO_NOMI", x + 0.4, y + 0.2, 0.5, p.Nome);
+                }
+                using var fs = File.Create(op);
+                w.Save(fs);
+            }
+            _searchStatus.Text = $"Rilievo salvato in {Path.GetFileName(op)}.";
+        }
+    }
+
+    /// <summary>Esporta i punti TAF del comune in CSV (tutti i campi, coordinate geografiche, nome della monografia).</summary>
+    private async Task EsportaTafCsv(string com)
+    {
+        var punti = TafService.Punti(com);
+        if (punti.Count == 0) return;
+        var inMappa = new Dictionary<string, (double, double)>();
+        foreach (var f in _fiduciali.Where(f => string.Equals(f.Comune, com, StringComparison.OrdinalIgnoreCase))) inMappa.TryAdd(f.Pf.Nome, (f.Pf.Lat, f.Pf.Lon));
+        var ag = new Dictionary<string, (Helmert2D, int)?>();
+        var pos = TafPosizioni.Calcola(punti, p => AggancioPer(p, ag), inMappa);
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Esporta i punti fiduciali (CSV)", SuggestedFileName = $"TAF_{com}.csv", DefaultExtension = "csv",
+            FileTypeChoices = new[] { new FilePickerFileType("CSV") { Patterns = new[] { "*.csv" } } },
+        });
+        var path = file?.TryGetLocalPath();
+        if (path == null) return;
+        await File.WriteAllTextAsync(path, TafCsv.Scrivi(pos), new System.Text.UTF8Encoding(true));
+        _searchStatus.Text = $"Esportati {pos.Count} punti fiduciali in {Path.GetFileName(path)}.";
+    }
+
+    /// <summary>Mutue distanze dei fiduciali (DIS): scarico dal sito dell'Agenzia o caricamento di un file.</summary>
+    private async Task GestisciDis(string com)
+    {
+        var c = AppServices.Comuni.ByCode(com);
+        int n = MonografieService.Distanze(com).Count;
+        var r = await Dialogs.Ask(this, "Mutue distanze (DIS)",
+            "Il file DIS dell'Agenzia contiene le distanze misurate tra i punti fiduciali, con il loro scarto quadratico medio. " +
+            "Nella scheda di ogni fiduciale il programma le mette a confronto con le distanze ricavate dalle coordinate della TAF.\n\n" +
+            (MonografieService.DisPresente ? $"Distanze di {c?.Nome ?? com} già sul computer: {n}." : "Nessun DIS sul computer.") +
+            "\n\nIl file della provincia può essere grande (decine di MB).",
+            "Scarica dal sito", "Carica file DIS…", "Chiudi");
+        if (r == "Scarica dal sito" && c != null)
+        {
+            _searchStatus.Text = "Scarico le mutue distanze (DIS) dal sito dell'Agenzia…";
+            var err = await MonografieService.ScaricaDisAsync(c.Sigla);
+            int m = MonografieService.Distanze(com).Count;
+            _searchStatus.Text = err == null ? $"DIS scaricato: {m} distanze per {c.Nome}." : "";
+            if (err != null) await Dialogs.Info(this, "Mutue distanze (DIS)", "Non sono riuscito a scaricare il DIS: " + err +
+                "\nPuoi scaricarlo a mano dalla pagina dell'ufficio provinciale - Territorio (\"Download DIS\") e caricarlo con \"Carica file DIS…\".");
+        }
+        else if (r == "Carica file DIS…")
+        {
+            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "File DIS dell'Agenzia (.dis o .zip)",
+                FileTypeFilter = new[] { new FilePickerFileType("DIS") { Patterns = new[] { "*.dis", "*.DIS", "*.zip" } }, FilePickerFileTypes.All },
+            });
+            var path = files.FirstOrDefault()?.TryGetLocalPath();
+            if (path == null) return;
+            var err = await Task.Run(() => MonografieService.CaricaDis(path));
+            if (err != null) await Dialogs.Info(this, "Mutue distanze (DIS)", err);
+            else _searchStatus.Text = $"DIS caricato: {MonografieService.Distanze(com).Count} distanze per {c?.Nome ?? com}.";
+        }
     }
 
     /// <summary>Riepilogo dei punti TAF del comune: sistemi, posizione in mappa, differenze con i CXF.</summary>
@@ -1557,14 +1707,39 @@ public sealed class MainWindow : Window
         }
         sb.Append(v.Cxf != null ? "\nVerifica sempre con la monografia." : "\nPunto assente dai CXF caricati: verifica sempre con la monografia.");
         string testo = sb.ToString();
-        var r = await Dialogs.Ask(this, $"Punto fiduciale {v.Nome}", testo, "Copia", "Apri monografia", "OK");
-        if (r == "Copia")
+
+        // mutue distanze misurate (DIS), confrontate con le coordinate della TAF
+        string? distanze = null;
+        try
         {
-            var cb = TopLevel.GetTopLevel(this)?.Clipboard;
-            if (cb != null) await cb.SetTextAsync(testo);
-            _searchStatus.Text = $"Coordinate di {v.Nome} copiate negli appunti.";
+            var dis = MonografieService.Distanze(comune).Where(d => d.Nome1 == v.Nome || d.Nome2 == v.Nome).ToList();
+            if (dis.Count > 0)
+            {
+                var taf = TafService.Punti(comune).Where(p => p.Sistema == SistemaTaf.CassiniSoldner).GroupBy(p => p.Nome).ToDictionary(g => g.Key, g => g.First());
+                var righe = new System.Text.StringBuilder();
+                foreach (var d in dis.OrderBy(d => d.Nome1 == v.Nome ? d.Nome2 : d.Nome1))
+                {
+                    string altro = d.Nome1 == v.Nome ? d.Nome2 : d.Nome1;
+                    righe.Append($"{altro,-11} {d.Distanza.ToString("0.000", It),10} m" + (d.Sqm is double q ? $" ±{q.ToString("0.000", It)}" : ""));
+                    if (taf.TryGetValue(v.Nome, out var a1) && taf.TryGetValue(altro, out var a2))
+                    {
+                        double dc = Math.Sqrt(Math.Pow(a1.Nord - a2.Nord, 2) + Math.Pow(a1.Est - a2.Est, 2));
+                        righe.Append($"   da TAF {dc.ToString("0.000", It)} m, differenza {((dc - d.Distanza) * 100).ToString("+0.0;-0.0", It)} cm");
+                    }
+                    righe.AppendLine();
+                }
+                distanze = righe.ToString().TrimEnd();
+            }
         }
-        else if (r == "Apri monografia") await ApriMonografia(pf, comune);
+        catch (Exception ex) { CrashLog.Write(ex); }
+
+        // monografia dal servizio pubblico dell'Agenzia
+        Func<CancellationToken, Task<(string?, string?)>>? mono = null;
+        if (v.Taf?.Punto is { } tp)
+            mono = ct => MonografieService.OttieniAsync(tp.Comune, tp.Sezione, tp.Foglio, tp.Allegato, tp.Numero, ct);
+        else if (Rototraslazione.NomeFiduciale(v.Nome) is { Foglio: int fg } nf)
+            mono = ct => MonografieService.OttieniAsync(comune, "", fg, nf.Allegato ?? "", nf.Numero, ct);
+        await new FiducialeWindow($"Punto fiduciale {v.Nome}", testo, distanze, mono).ShowDialog(this);
     }
 
     private async Task ApriMonografia(FiducialeTrovato pf, string comune)

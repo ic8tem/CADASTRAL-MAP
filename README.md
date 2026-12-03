@@ -20,7 +20,7 @@ Programma per Windows 10/11, macOS e Linux per consultare la mappa catastale ita
 
 **Misura, visura online, copia sul computer**: distanze e aree sulla mappa, collegamento alla visura gratuita, particelle del comune salvate per quando il servizio dell'Agenzia non risponde.
 
-**Punti fiduciali TAF**: la Tabella Attuale dei punti Fiduciali della provincia, scaricata gratis dal sito dell'Agenzia e aggiornata ogni mese, con coordinate ufficiali, attendibilità e quota di tutti i fiduciali, anche quelli assenti dai CXF.
+**Punti fiduciali TAF**: la Tabella Attuale dei punti Fiduciali della provincia, scaricata gratis dal sito dell'Agenzia e aggiornata ogni mese, con coordinate ufficiali, attendibilità e quota di tutti i fiduciali, anche quelli assenti dai CXF, con monografia e foto scaricate dal servizio pubblico, mutue distanze (DIS), esportazione CSV e rototraslazione di un rilievo sui fiduciali.
 
 **Visure SISTER** opzionali, con accesso SPID o CIE dell'utente.
 

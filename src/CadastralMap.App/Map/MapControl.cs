@@ -61,6 +61,9 @@ public sealed class MapControl : Control
     private readonly Dictionary<string, Bitmap?> _oiAlto = new();
     private readonly List<string> _oiAltoOrdine = new();
 
+    /// <summary>Punti di un rilievo rototraslato sui fiduciali (croci blu).</summary>
+    public List<(string Nome, double Lat, double Lon)> Rilievo { get; set; } = new();
+
     /// <summary>Misura in corso: vertici in UTM del fuso della vista.</summary>
     public bool MisuraAttiva { get; set; }
     public List<(double E, double N)> Misura { get; } = new();
@@ -165,6 +168,7 @@ public sealed class MapControl : Control
             DrawCxf(ctx);
             DrawSelezione(ctx);
             DrawFiduciali(ctx);
+            DrawRilievo(ctx);
             DrawMisura(ctx);
         }
     }
@@ -258,6 +262,23 @@ public sealed class MapControl : Control
         double k2 = ScalaUtm(em);
         double chiusura = Math.Sqrt(Math.Pow(p[0].E - p[^1].E, 2) + Math.Pow(p[0].N - p[^1].N, 2)) / k2;
         return (lung, ultimo, Math.Abs(a) / 2 / (k2 * k2), lung + chiusura);
+    }
+
+    private void DrawRilievo(DrawingContext ctx)
+    {
+        if (Rilievo.Count == 0 || ScalaVideo > 10000) return;
+        var pen = new Pen(new SolidColorBrush(Color.FromRgb(0x10, 0x5E, 0xD0)), 1.6);
+        bool etichette = ScalaVideo <= 2000;
+        var tf = new Typeface(FontFamily.Default);
+        foreach (var (nome, lat, lon) in Rilievo)
+        {
+            var p = LonLatToScreen(lat, lon);
+            if (p.X < -20 || p.Y < -20 || p.X > Bounds.Width + 20 || p.Y > Bounds.Height + 20) continue;
+            ctx.DrawLine(pen, new Point(p.X - 5, p.Y), new Point(p.X + 5, p.Y));
+            ctx.DrawLine(pen, new Point(p.X, p.Y - 5), new Point(p.X, p.Y + 5));
+            if (etichette)
+                ctx.DrawText(new FormattedText(nome, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, tf, 11, pen.Brush), new Point(p.X + 6, p.Y - 14));
+        }
     }
 
     private void DrawMisura(DrawingContext ctx)

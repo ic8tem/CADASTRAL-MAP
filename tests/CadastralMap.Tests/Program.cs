@@ -470,5 +470,47 @@ Console.WriteLine("== Originali d'impianto di Capri, origini Cassini, copia offl
     try { Directory.Delete(tmpOff, true); } catch { }
 }
 
+Console.WriteLine("== Strumenti TAF: monografie online, DIS, CSV, rototraslazione");
+{
+    Check("Monografie: nome del file", MonografieOnline.NomeFile("B696", "", 4, "", 12) == "B696-0040-12" && MonografieOnline.NomeFile("B696", "", 10, "A", 3) == "B696-010A-03");
+    var link = MonografieOnline.Collegamenti("<a href=\"download.php?key=1&amp;fs=2&amp;dir=x&amp;namefile=B696-0040-12\">pdf</a><a href='altro.php'>x</a>");
+    Check("Monografie: collegamenti dalla pagina", link.Count == 1 && link["B696-0040-12"].StartsWith("https://www1.agenziaentrate.gov.it/servizi/Monografie/download.php?key=1&fs=2"));
+    var jpeg = new byte[] { 0xFF, 0xD8, 1, 2, 3, 0xFF, 0xD9 };
+    var pdfFinto = System.Text.Encoding.Latin1.GetBytes("%PDF-1.4\n1 0 obj << /Type /XObject /Subtype /Image /Width 640 /Height 480 /Filter /DCTDecode /Length 7 >>\nstream\n")
+        .Concat(jpeg).Concat(System.Text.Encoding.Latin1.GetBytes("\nendstream\nendobj\n2 0 obj << /Width 20 /Height 20 /Filter /DCTDecode /Length 7 >>\nstream\n")).Concat(jpeg)
+        .Concat(System.Text.Encoding.Latin1.GetBytes("\nendstream\n")).ToArray();
+    var foto = MonografieOnline.FotoDaPdf(pdfFinto);
+    Check("Monografie: foto estratta dal PDF (logo piccolo escluso)", foto.Count == 1 && foto[0].SequenceEqual(jpeg));
+    var vera = Directory.Exists("/mnt/user-data/uploads") ? Directory.GetFiles("/mnt/user-data/uploads", "*B696-0040-12*.pdf").FirstOrDefault() : null;
+    if (vera != null)
+    {
+        var fv = MonografieOnline.FotoDaPdf(File.ReadAllBytes(vera));
+        Check("Monografie: foto della monografia vera di PF12/0040", fv.Count == 2 && fv.Max(x => x.Length) > 190000, string.Join(",", fv.Select(x => x.Length)));
+    }
+    string rigaDis = "B696  0004 000012 B696  0004 000019 2009766751" + "        123.456" + "        0.012";
+    var dd = Dis.LeggiRiga(rigaDis);
+    Check("DIS: riga letta", dd != null && dd.Nome1 == "PF12/0040" && dd.Nome2 == "PF19/0040" && Math.Abs(dd.Distanza - 123.456) < 1e-9 && dd.Sqm == 0.012 && dd.Protocollo == "2009766751",
+        dd == null ? "null" : $"{dd.Nome1} {dd.Nome2} {dd.Distanza} {dd.Sqm} {dd.Protocollo}");
+    // rototraslazione: rilievo ruotato di 30° e spostato, ritrovato esattamente
+    double rad = 30 * Math.PI / 180;
+    var veri = new Dictionary<string, (double Est, double Nord)> { ["PF01"] = (1000, 2000), ["PF02"] = (1100, 2050), ["PF03"] = (1040, 2150) };
+    var ril = new List<PuntoRilievo>();
+    foreach (var (n, (e, no)) in veri.Select(k => (k.Key, k.Value)))
+    {
+        double x = (e - 1000) * Math.Cos(-rad) - (no - 2000) * Math.Sin(-rad) + 50, y = (e - 1000) * Math.Sin(-rad) + (no - 2000) * Math.Cos(-rad) + 70;
+        ril.Add(new PuntoRilievo { Nome = n, X = x, Y = y });
+    }
+    ril.Add(new PuntoRilievo { Nome = "100", X = 50, Y = 70 });
+    var csv = Rototraslazione.LeggiCsv("nome;x;y;z;note\nP1;1,5;2,5;3;prova\nP2;4;5\n");
+    Check("Rilievo: CSV letto", csv.Count == 2 && csv[0].X == 1.5 && csv[0].Note == "prova");
+    var esito = Rototraslazione.Calcola(ril, veri, false)!;
+    var pr100 = esito.Punti.First(p => p.Nome == "100");
+    Check("Rilievo: rototraslazione rigida", Math.Abs(esito.Rotazione - 30) < 1e-6 && esito.Sqm < 1e-6 && Math.Abs(pr100.Est!.Value - 1000) < 1e-6 && Math.Abs(pr100.Nord!.Value - 2000) < 1e-6,
+        $"rot {esito.Rotazione:0.000000}° sqm {esito.Sqm:0.000000}");
+    Check("Rilievo: nome del fiduciale", Rototraslazione.NomeFiduciale("PF12/0040") == (12, 4, "") && Rototraslazione.NomeFiduciale("pf 07") == (7, null, null));
+    var csvTaf = TafCsv.Scrivi(new[] { new PosizioneTaf { Punto = new PuntoTaf { Comune = "B696", Foglio = 4, Numero = 12, Nord = 4829.817, Est = 4295.712, Attendibilita = 50 }, Lat = 40.55, Lon = 14.24 } });
+    Check("TAF: CSV", csvTaf.Split('\n')[1].StartsWith("PF12/0040;B696;;4;;12;") && csvTaf.Contains("4829.817") && csvTaf.Contains("B696-0040-12.pdf"));
+}
+
 Console.WriteLine($"\nEsito: {ok} OK, {fail} FALLITI");
 return fail == 0 ? 0 : 1;

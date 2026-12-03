@@ -33,12 +33,13 @@ public static class Dialogs
             MaxHeight = 520,
             Content = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, FontSize = 14 },
         });
-        var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8 };
+        // i pulsanti vanno a capo se sono tanti
+        var row = new WrapPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         if (buttons.Length == 0) buttons = new[] { "OK" };
         for (int i = 0; i < buttons.Length; i++)
         {
             var label = buttons[i];
-            var b = new Button { Content = label, MinWidth = 90, HorizontalContentAlignment = HorizontalAlignment.Center };
+            var b = new Button { Content = label, MinWidth = 90, HorizontalContentAlignment = HorizontalAlignment.Center, Margin = new Thickness(4, 4, 0, 0) };
             if (i == 0) b.Classes.Add("accent");
             if (label == predefinito) b.IsDefault = true;
             b.Click += (_, _) => { result = label; w.Close(); };
