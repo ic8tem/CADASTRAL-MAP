@@ -408,9 +408,32 @@ Console.WriteLine("== Originali d'impianto di Capri, origini Cassini, copia offl
             foreach (var est7 in new[] { ".jpg", ".jgw", ".txt" }) System.IO.Compression.ZipFileExtensions.CreateEntryFromFile(z, Path.Combine(dirOi, "B696_000700" + est7), "B696_000700" + est7);
         var imp = OriginaleImpianto.Importa(zipOi, Path.Combine(tmpOi, "dest"));
         Check("OI: importazione da zip", imp.Count == 1 && imp[0].Foglio == 7 && File.Exists(imp[0].FileImmagine));
+        // zip "scomodo": nomi diversi, in una cartella, dentro un altro zip insieme a un CXF e a un estratto PDF
+        string interno = Path.Combine(tmpOi, "interno.zip"), esterno = Path.Combine(tmpOi, "download (3).zip");
+        using (var z = System.IO.Compression.ZipFile.Open(interno, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            System.IO.Compression.ZipFileExtensions.CreateEntryFromFile(z, Path.Combine(dirOi, "B696_000700.jpg"), "fogli/immagine.JPG");
+            System.IO.Compression.ZipFileExtensions.CreateEntryFromFile(z, Path.Combine(dirOi, "B696_000700.jgw"), "fogli/georef.jgw");
+            System.IO.Compression.ZipFileExtensions.CreateEntryFromFile(z, Path.Combine(dirOi, "B696_000700.txt"), "fogli/metadati.txt");
+            using (var sw = new StreamWriter(z.CreateEntry("fogli/estratto.pdf").Open())) sw.Write("%PDF-1.4");
+            using (var sw = new StreamWriter(z.CreateEntry("B696_000700.cxf").Open())) sw.Write("MAPPA");
+            using (var sw = new StreamWriter(z.CreateEntry("solo.jpg").Open())) sw.Write("x");
+        }
+        using (var z = System.IO.Compression.ZipFile.Open(esterno, System.IO.Compression.ZipArchiveMode.Create))
+            System.IO.Compression.ZipFileExtensions.CreateEntryFromFile(z, interno, "interno.zip");
+        var cont = OriginaleImpianto.Esamina(esterno);
+        Check("OI: contenuto dello zip esaminato", cont.Originali == 1 && cont.Cxf == 1 && cont.Pdf == 1 && cont.AltreImmagini == 1, cont.ToString());
+        var es2 = OriginaleImpianto.ImportaConAvvisi(esterno, Path.Combine(tmpOi, "dest2"));
+        var o7 = es2.Letti.FirstOrDefault();
+        Check("OI: zip annidato con nomi diversi", es2.Letti.Count == 1 && o7!.NomeMappa == "B696_000700" && Path.GetFileName(o7.FileImmagine) == "B696_000700.jpg"
+            && o7.Comune == "B696" && o7.Foglio == 7 && o7.Scala == 1000 && o7.Ufficio == "NA" && o7.ScartoMedio == 0.17,
+            o7 == null ? string.Join(" / ", es2.Avvisi) : $"{o7.NomeMappa} {o7.Comune} {o7.Foglio} 1:{o7.Scala} {o7.Ufficio}");
+        Check("OI: avvisi per PDF e immagine senza jgw", es2.Avvisi.Any(a => a.Contains("PDF")) && es2.Avvisi.Any(a => a.Contains("solo.jpg")), string.Join(" / ", es2.Avvisi));
         try { Directory.Delete(tmpOi, true); } catch { }
     }
     else Check("OI: cartella degli originali", false, dirOi);
+    var mdSez = OriginaleImpianto.LeggiMetadati(new[] { "Codice Ufficio: GE - Export", "Nome mappa|Comune|Foglio|", "XYZ|SAN PROVA|B|12|A|0|2000|01.01.2020|SI|10|1.2|0.5|0.3|" });
+    Check("OI: metadati con sezione e allegato", mdSez is { Sezione: "B", Foglio: 12, Allegato: "A", Scala: 2000, Ufficio: "GE", ScartoMedio: 0.5 }, mdSez?.ToString() ?? "null");
 
     // Cassini-Soldner: andata e ritorno, e aggancio dall'origine (origine di prova vicino a Capri)
     var orig = OrigineCassini.Leggi("+proj=cass +lat_0=40.55 +lon_0=14.24 +x_0=0 +y_0=0 +ellps=bessel +towgs84=-104.1,-49.1,-9.9,0.971,-2.917,0.714,-11.68 +units=m +no_defs");

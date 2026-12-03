@@ -129,6 +129,14 @@ public sealed class MainWindow : Window
         Width = 1400; Height = 900; MinWidth = 900; MinHeight = 600;
         WindowState = WindowState.Maximized;
         try { Icon = new WindowIcon(Avalonia.Platform.AssetLoader.Open(new Uri("avares://CADASTRAL-MAP/Assets/cadastral-map.ico"))); } catch { }
+        // zip dell'Agenzia (originali d'impianto, CXF) trascinati sulla finestra
+        DragDrop.SetAllowDrop(this, true);
+        AddHandler(DragDrop.DragOverEvent, (_, e) => e.DragEffects = e.Data.Contains(DataFormats.Files) ? DragDropEffects.Copy : DragDropEffects.None);
+        AddHandler(DragDrop.DropEvent, (_, e) =>
+        {
+            var paths = e.Data.GetFiles()?.Select(f => f.TryGetLocalPath()).Where(p => p != null).Select(p => p!).ToList();
+            if (paths is { Count: > 0 }) _ = FileTrascinati(paths);
+        });
 
         // ---- mappa
         _map.EsriKeyProvider = () => AppServices.EsriKey;
@@ -1113,14 +1121,15 @@ public sealed class MainWindow : Window
     {
         var tutti = OriginaliService.Tutti;
         string elenco = tutti.Count == 0 ? "nessuno" : string.Join("\n", tutti.Select(o =>
-            $"• {AppServices.Comuni.ByCode(o.Comune)?.Nome ?? o.Comune} foglio {o.Etichetta} – 1:{o.Scala}, {o.DescrizioneSistema}" +
+            $"• {AppServices.Comuni.ByCode(o.Comune)?.Nome ?? (o.Comune.Length > 0 ? o.Comune : o.NomeComune)} foglio {o.Etichetta} – 1:{o.Scala}, {o.DescrizioneSistema}" +
             (o.ScartoMedio is double sm ? $", scarto medio della georeferenziazione {sm.ToString("0.00", It)} m" : "") +
             (OriginaliService.Incorporato(o) ? " (incluso nel programma)" : "") +
             (S.OriginaliNascosti.Contains(o.NomeMappa, StringComparer.OrdinalIgnoreCase) ? " – nascosto" : "") +
             (_oiSenzaAggancio.Contains(o) ? " – manca l'aggancio Cassini-Soldner del comune" : "")));
         var r = await Dialogs.Ask(this, "Originali d'impianto",
             "Gli originali d'impianto sono le mappe disegnate a mano all'impianto del catasto. Si scaricano gratis con SPID o CIE dall'Area riservata " +
-            "dell'Agenzia (\"Consultazione dei fogli di mappa catastale\" → \"Fogli Originali di Impianto\"): zip con immagine JPG, file JGW e metadati TXT.\n\n" +
+            "dell'Agenzia (\"Consultazione dei fogli di mappa catastale\" → \"Fogli Originali di Impianto\"): zip con immagine JPG, file JGW e metadati TXT. " +
+            "Gli zip si caricano così come sono stati scaricati (anche più insieme, anche zip di zip o con dentro i CXF), oppure trascinandoli sulla finestra del programma.\n\n" +
             "Quelli in coordinate catastali si posizionano con l'aggancio Cassini-Soldner del comune (dai CXF, dai punti fiduciali o dall'origine catastale).\n\n" +
             "Originali disponibili:\n" + elenco,
             "Carica zip o JPG…", "Mostra/nascondi…", "OK");
@@ -1133,18 +1142,7 @@ public sealed class MainWindow : Window
             });
             var paths = files.Select(f => f.TryGetLocalPath()).Where(p => p != null).Select(p => p!).ToList();
             if (paths.Count == 0) return;
-            var (letti, err) = await Task.Run(() => OriginaliService.Importa(paths));
-            foreach (var o in letti) S.OriginaliNascosti.RemoveAll(n => string.Equals(n, o.NomeMappa, StringComparison.OrdinalIgnoreCase));
-            S.MostraOriginali = true; S.Save();
-            AggiornaOriginali();
-            var msg = $"Caricati {letti.Count} originali: " + string.Join(", ", letti.Select(o => $"foglio {o.Etichetta}")) + ".";
-            var senza = letti.Where(o => _oiSenzaAggancio.Any(x => x.NomeMappa == o.NomeMappa)).ToList();
-            if (senza.Count > 0) msg += "\n\nNon ancora sulla mappa (manca l'aggancio Cassini-Soldner del comune): " + string.Join(", ", senza.Select(o => o.NomeMappa)) +
-                                        ".\nCarica i CXF dei fogli o crea l'aggancio nella finestra \"Cassini-Soldner: punti fiduciali…\".";
-            if (err.Count > 0) msg += "\n\nNon letti:\n" + string.Join("\n", err);
-            await Dialogs.Info(this, "Originali d'impianto", msg);
-            if (letti.FirstOrDefault(o => _oiPosizionati.Any(x => x.Oi.NomeMappa == o.NomeMappa)) is { } primo)
-                CentraSuOriginale(primo);
+            await ImportaOriginali(paths);
         }
         else if (r == "Mostra/nascondi…")
         {
@@ -1156,6 +1154,64 @@ public sealed class MainWindow : Window
             S.Save();
             AggiornaOriginali();
         }
+    }
+
+    /// <summary>
+    /// Importa gli originali d'impianto dai file (zip dell'Agenzia così come scaricati, anche annidati o insieme ai CXF, oppure JPG con JGW).
+    /// Se negli stessi zip ci sono anche fogli CXF propone di caricarli: danno l'aggancio che serve per posizionare gli originali.
+    /// </summary>
+    public async Task ImportaOriginali(IReadOnlyList<string> paths)
+    {
+        Stato("Importo gli originali d'impianto…");
+        var (letti, err) = await Task.Run(() => OriginaliService.Importa(paths));
+        Stato("");
+        foreach (var o in letti) S.OriginaliNascosti.RemoveAll(n => string.Equals(n, o.NomeMappa, StringComparison.OrdinalIgnoreCase));
+        if (letti.Count > 0) { S.MostraOriginali = true; S.Save(); }
+        AggiornaOriginali();
+        string NomeOi(OriginaleImpianto o) => $"{(o.Comune.Length > 0 ? AppServices.Comuni.ByCode(o.Comune)?.Nome ?? o.Comune : o.NomeComune)} foglio {o.Etichetta}";
+        var msg = letti.Count == 0 ? "Nessun originale d'impianto importato." : $"Caricati {letti.Count} originali: " + string.Join(", ", letti.Select(NomeOi)) + ".";
+        var senzaComune = letti.Where(o => o.Comune.Length == 0).ToList();
+        if (senzaComune.Count > 0) msg += "\n\nComune non riconosciuto per: " + string.Join(", ", senzaComune.Select(o => o.NomeMappa)) +
+                                          ". Rinomina i file come li fornisce l'Agenzia (es. B696_000100.jpg) e ricaricali.";
+        var senza = letti.Where(o => o.Comune.Length > 0 && _oiSenzaAggancio.Any(x => x.NomeMappa == o.NomeMappa)).ToList();
+        if (senza.Count > 0) msg += "\n\nNon ancora sulla mappa (manca l'aggancio Cassini-Soldner del comune): " + string.Join(", ", senza.Select(o => o.NomeMappa)) +
+                                    ".\nCarica i CXF dei fogli (stesso servizio dell'Agenzia) o crea l'aggancio nella finestra \"Cassini-Soldner: punti fiduciali…\".";
+        if (err.Count > 0) msg += "\n\nAvvisi:\n" + string.Join("\n", err.Take(15)) + (err.Count > 15 ? $"\n… e altri {err.Count - 15}" : "");
+        var conCxf = paths.Where(p => p.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                          .Where(p => { try { return OriginaleImpianto.Esamina(p).Cxf > 0; } catch { return false; } }).ToList();
+        if (conCxf.Count > 0)
+        {
+            var r = await Dialogs.Ask(this, "Originali d'impianto", msg + "\n\nNegli stessi zip ci sono anche fogli CXF: caricarli ora? Servono per l'aggancio e quindi per posizionare gli originali.",
+                "Carica anche i CXF", "No");
+            if (r == "Carica anche i CXF") { await CxfImport.ImportaAsync(this, this, conCxf); AggiornaOriginali(); }
+        }
+        else await Dialogs.Info(this, "Originali d'impianto", msg);
+        if (letti.FirstOrDefault(o => _oiPosizionati.Any(x => x.Oi.NomeMappa == o.NomeMappa)) is { } primo)
+            CentraSuOriginale(primo);
+    }
+
+    /// <summary>
+    /// File trascinati sulla finestra: gli zip e i JPG con gli originali d'impianto vanno agli originali, gli zip e i file con soli CXF
+    /// all'importazione dei CXF (gli zip con entrambi passano da tutti e due).
+    /// </summary>
+    private async Task FileTrascinati(List<string> paths)
+    {
+        var oi = new List<string>(); var cxf = new List<string>(); var altri = new List<string>();
+        foreach (var p in paths)
+        {
+            string e = Path.GetExtension(p).ToLowerInvariant();
+            if (e == ".cxf") { cxf.Add(p); continue; }
+            if (e is not (".zip" or ".jpg" or ".jpeg")) { altri.Add(Path.GetFileName(p)); continue; }
+            OriginaleImpianto.Contenuto c;
+            try { c = await Task.Run(() => OriginaleImpianto.Esamina(p)); } catch { altri.Add(Path.GetFileName(p)); continue; }
+            if (c.Originali > 0) oi.Add(p);
+            else if (c.Cxf > 0) cxf.Add(p);
+            else altri.Add(Path.GetFileName(p));
+        }
+        if (oi.Count > 0) await ImportaOriginali(oi); // propone da sé i CXF degli stessi zip
+        if (cxf.Count > 0) await CxfImport.ImportaAsync(this, this, cxf);
+        if (altri.Count > 0)
+            await Dialogs.Info(this, "File trascinati", "Non riconosciuti (servono zip dell'Agenzia con originali d'impianto o CXF, JPG con .jgw, file .cxf):\n" + string.Join("\n", altri));
     }
 
     private void CentraSuOriginale(OriginaleImpianto o)

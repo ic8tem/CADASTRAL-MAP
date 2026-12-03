@@ -24,7 +24,7 @@ internal static class OriginaliService
                 if (!Directory.Exists(cartella)) continue;
                 foreach (var jpg in Directory.GetFiles(cartella, "*.jpg"))
                 {
-                    try { var o = OriginaleImpianto.Leggi(jpg); d[o.NomeMappa.Length > 0 ? o.NomeMappa : Path.GetFileNameWithoutExtension(jpg)] = o; }
+                    try { var o = OriginaleImpianto.Leggi(jpg); Completa(o); d[o.NomeMappa.Length > 0 ? o.NomeMappa : Path.GetFileNameWithoutExtension(jpg)] = o; }
                     catch (Exception ex) { CrashLog.Write(ex); }
                 }
             }
@@ -33,18 +33,33 @@ internal static class OriginaliService
         }
     }
 
+    /// <summary>Se il nome del file non ha il codice del comune, lo ricava dal nome nei metadati (e dalla provincia dell'ufficio, per gli omonimi).</summary>
+    private static void Completa(OriginaleImpianto o)
+    {
+        if (o.Comune.Length > 0 || o.NomeComune.Length == 0) return;
+        var key = Comuni.Normalize(o.NomeComune);
+        var cand = AppServices.Comuni.All.Where(c => Comuni.Normalize(c.Nome) == key).ToList();
+        if (cand.Count > 1 && o.Ufficio.Length > 0) cand = cand.Where(c => string.Equals(c.Sigla, o.Ufficio, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (cand.Count == 1) o.Comune = cand[0].Codice;
+    }
+
     public static bool Incorporato(OriginaleImpianto o) =>
         o.FileImmagine.StartsWith(CartellaIncorporati, StringComparison.OrdinalIgnoreCase);
 
     public static void Invalida() => _tutti = null;
 
-    /// <summary>Importa zip o JPG con JGW; restituisce gli originali letti e gli errori.</summary>
+    /// <summary>Importa zip o JPG con JGW; restituisce gli originali letti e gli avvisi (file non letti, estratti PDF, TIFF…).</summary>
     public static (List<OriginaleImpianto> Letti, List<string> Errori) Importa(IEnumerable<string> percorsi)
     {
         var letti = new List<OriginaleImpianto>(); var err = new List<string>();
         foreach (var p in percorsi)
         {
-            try { letti.AddRange(OriginaleImpianto.Importa(p, CartellaUtente)); }
+            try
+            {
+                var es = OriginaleImpianto.ImportaConAvvisi(p, CartellaUtente);
+                foreach (var o in es.Letti) Completa(o);
+                letti.AddRange(es.Letti); err.AddRange(es.Avvisi);
+            }
             catch (Exception ex) { err.Add(Path.GetFileName(p) + ": " + ex.Message); }
         }
         Invalida();
