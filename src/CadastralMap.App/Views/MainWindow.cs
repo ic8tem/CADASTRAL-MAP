@@ -152,7 +152,7 @@ public sealed class MainWindow : Window
         _map.GroundClicked += (e, n, ctrl) => _ = OnMapClick(e, n, ctrl);
         AppServices.Ade.RiservaUsata += () => Dispatcher.UIThread.Post(() =>
             _statoText.Text = "Catasto: non risponde – dati dalla copia sul computer");
-        _map.GroundRightClicked += (e, n) => { if (_map.MisuraAttiva) FineMisura(); else _ = CopyCoords(e, n); };
+        _map.GroundRightClicked += (e, n) => { if (_map.MisuraAttiva) FineMisura(); else MenuMappa(e, n); };
         _map.FondoCambiato += nome => UpdateFotoText(null);
         AppServices.Ade.StatoCambiato += s => Dispatcher.UIThread.Post(() => UpdateStato(s));
 
@@ -753,7 +753,14 @@ public sealed class MainWindow : Window
         if (_appoggio != null) { await ClicAppoggio(e, n); return; }
         if (_map.MisuraAttiva)
         {
+            // aggancio (osnap): primo punto per chiudere l'area, vertici della mappa se attivo
+            if (_dopoMisura == null && _map.Aggancio(_map.SchermoDaUtm(e, n)) is { } ag)
+            {
+                if (ag.Tipo == 1) { FineMisura(); return; }
+                (e, n) = (ag.E, ag.N);
+            }
             _map.Misura.Add((e, n)); _map.InvalidateVisual();
+            if (_dopoMisura == null && _map.AgganciaMappa) _ = AggiornaVerticiAggancio(false);
             if (_dopoMisura != null && _map.Misura.Count >= _puntiDopoMisura) { var k = _dopoMisura; _dopoMisura = null; FineMisura(); await k(); return; }
             AggiornaTestoMisura(); return;
         }
@@ -1933,6 +1940,8 @@ public sealed class MainWindow : Window
         if (clic == 0) return;
         _map.Frazionamento = new(); _map.FrazionamentoEtichette = new();
         _map.Misura.Clear();
+        _map.ModoMisura = MapControl.TipoMisura.Linea;
+        _map.AgganciaMappa = false;
         _map.MisuraAttiva = true;
         _btnMisura.Content = "Annulla";
         _puntiDopoMisura = clic;
@@ -2241,14 +2250,76 @@ public sealed class MainWindow : Window
         }
     }
 
-    private void AvviaMisura()
+    private void AvviaMisura() => AvviaMisura(MapControl.TipoMisura.Libera);
+
+    private void AvviaMisura(MapControl.TipoMisura tipo)
     {
         if (_map.MisuraAttiva) { FineMisura(); return; }
         _map.Misura.Clear();
+        _map.ModoMisura = tipo;
+        _map.AgganciaMappa = S.AgganciaMappa;
         _map.MisuraAttiva = true;
         _btnMisura.Content = "Fine misura";
-        _searchStatus.Text = "Misura: fai clic sui punti; clic destro o \"Fine misura\" per finire, Esc per cancellare. Con 3 o più punti si calcola anche l'area.";
+        _searchStatus.Text = tipo switch
+        {
+            MapControl.TipoMisura.Linea => "Misura lunghezza: clic sui punti; clic destro o \"Fine misura\" per finire, Esc per cancellare.",
+            MapControl.TipoMisura.Area => "Misura area: clic sui vertici; clic sul primo punto (cerchio blu) o clic destro per chiudere, Esc per cancellare.",
+            _ => "Misura: fai clic sui punti; clic destro o \"Fine misura\" per finire, Esc per cancellare. Con 3 o più punti si calcola anche l'area.",
+        } + (S.AgganciaMappa ? " Aggancio ai vertici della mappa attivo (quadrato verde)." : "");
+        if (S.AgganciaMappa) _ = AggiornaVerticiAggancio(true);
         _map.InvalidateVisual();
+    }
+
+    /// <summary>Menu del clic destro sulla mappa: misure, aggancio ai vertici, coordinate.</summary>
+    private void MenuMappa(double e, double n)
+    {
+        var mLinea = new MenuItem { Header = "Misura lunghezza" };
+        mLinea.Click += (_, _) => AvviaMisura(MapControl.TipoMisura.Linea);
+        var mArea = new MenuItem { Header = "Misura area" };
+        mArea.Click += (_, _) => AvviaMisura(MapControl.TipoMisura.Area);
+        var mSnap = new MenuItem { Header = "Aggancia ai vertici della mappa catastale", ToggleType = MenuItemToggleType.CheckBox, IsChecked = S.AgganciaMappa };
+        mSnap.Click += (_, _) => { S.AgganciaMappa = !S.AgganciaMappa; S.Save(); };
+        var mCoord = new MenuItem { Header = "Copia le coordinate di questo punto" };
+        mCoord.Click += (_, _) => _ = CopyCoords(e, n);
+        var menu = new ContextMenu { ItemsSource = new Control[] { mLinea, mArea, new Separator(), mSnap, new Separator(), mCoord } };
+        menu.Open(_map);
+    }
+
+    private BBox? _bboxAggancio;
+
+    /// <summary>
+    /// Vertici per l'aggancio: confini delle particelle nella vista (servizio dell'Agenzia), bordi dei CXF caricati
+    /// (anche fabbricati) e vertici del rilievo DXF. Si ricaricano quando la vista esce dall'area già scaricata.
+    /// </summary>
+    private async Task AggiornaVerticiAggancio(bool forza)
+    {
+        var vb = _map.View.ExtentLonLat;
+        if (!forza && _bboxAggancio is { } gia && vb.MinX >= gia.MinX && vb.MaxX <= gia.MaxX && vb.MinY >= gia.MinY && vb.MaxY <= gia.MaxY) return;
+        int zona = _map.View.Zone;
+        var vert = new HashSet<(long, long)>();
+        var lista = new List<(double E, double N)>();
+        void Add(double lat, double lon)
+        {
+            var (ee, nn) = Crs.ToUtm(zona, lat, lon);
+            if (vert.Add(((long)Math.Round(ee * 100), (long)Math.Round(nn * 100)))) lista.Add((ee, nn));
+        }
+        double mx = vb.Width * 0.3, my = vb.Height * 0.3;
+        var area = new BBox(vb.MinX - mx, vb.MinY - my, vb.MaxX + mx, vb.MaxY + my);
+        foreach (var g in _map.Cxf)
+            if (g.Ingombro.Intersects(area))
+                foreach (var r in g.Bordi) foreach (var q in r) if (q.X >= area.MinX && q.X <= area.MaxX && q.Y >= area.MinY && q.Y <= area.MaxY) Add(q.Y, q.X);
+        if (_map.RilievoDxf is { } rd) foreach (var v in rd.Vertici()) Add(v.Y, v.X);
+        if (_map.ScalaVideo <= 5000)
+        {
+            try
+            {
+                var feats = await AppServices.Ade.GetFeaturesAsync("CP:CadastralParcel", area, CancellationToken.None);
+                foreach (var f in feats) foreach (var poly in f.Polygons) foreach (var r in poly.Rings) foreach (var q in r) Add(q.Y, q.X);
+            }
+            catch (Exception ex) when (ex is IOException or System.Net.Http.HttpRequestException or TaskCanceledException or GmlParser.WfsException) { CrashLog.Write(ex); }
+        }
+        _bboxAggancio = area;
+        _map.VerticiAggancio = lista;
     }
 
     private void FineMisura(bool cancella = false)
@@ -2269,8 +2340,10 @@ public sealed class MainWindow : Window
         if (_map.Misura.Count == 0) { _searchStatus.Text = ""; return; }
         var (lung, ultimo, area, perim) = MapControl.CalcolaMisura(_map.Misura);
         var it = CultureInfo.GetCultureInfo("it-IT");
-        string t = $"Misura: {_map.Misura.Count} punti, lunghezza {lung.ToString("N2", it)} m (ultimo tratto {ultimo.ToString("N2", it)} m)";
-        if (area is double a) t += $"; area {a.ToString("N1", it)} m² ({(a / 10000).ToString("N4", it)} ha), perimetro {perim!.Value.ToString("N2", it)} m";
+        string t = _map.ModoMisura == MapControl.TipoMisura.Area
+            ? (area is double aa ? $"Area: {aa.ToString("N2", it)} m² ({(aa / 10000).ToString("N4", it)} ha), perimetro {perim!.Value.ToString("N2", it)} m, {_map.Misura.Count} vertici" : $"Area: servono almeno 3 vertici ({_map.Misura.Count})")
+            : $"Misura: {_map.Misura.Count} punti, lunghezza {lung.ToString("N2", it)} m (ultimo tratto {ultimo.ToString("N2", it)} m)";
+        if (_map.ModoMisura == MapControl.TipoMisura.Libera && area is double a) t += $"; area {a.ToString("N1", it)} m² ({(a / 10000).ToString("N4", it)} ha), perimetro {perim!.Value.ToString("N2", it)} m";
         _searchStatus.Text = t + ". Distanze sul terreno (fattore di scala UTM tolto).";
     }
 

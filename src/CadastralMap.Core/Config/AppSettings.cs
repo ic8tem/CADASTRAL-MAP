@@ -116,6 +116,8 @@ public sealed class AppSettings
     /// <summary>Fogli CXF caricati dall'utente (facoltativi) e loro uso nella visualizzazione.</summary>
     public List<CxfImportato> FogliCxf { get; set; } = new();
     public bool MostraCxf { get; set; } = true;
+    /// <summary>Misura: aggancio ai vertici della mappa catastale (facoltativo).</summary>
+    public bool AgganciaMappa { get; set; }
     public bool DxfUsaCxf { get; set; } = true;
     /// <summary>Cartella con i PDF delle monografie dei punti fiduciali (es. B696-0040-12.pdf).</summary>
     public string? CartellaMonografie { get; set; }

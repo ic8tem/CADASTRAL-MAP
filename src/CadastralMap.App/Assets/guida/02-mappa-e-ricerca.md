@@ -13,8 +13,16 @@
 ## Selezione
 Nell'elenco delle particelle selezionate: **Inquadra**, **Inquadra tutte**, **Rimuovi**, **Svuota**, **Frazionamento…** e **Dati particella…** lavorano sulla particella scelta nell'elenco.
 
+## Misure (clic destro sulla mappa)
+Il **clic destro** sulla mappa apre un menu:
+- **Misura lunghezza**: clic sui punti; la lunghezza totale compare vicino al cursore. Clic destro per finire, Esc per cancellare.
+- **Misura area**: clic sui vertici; avvicinandoti al primo punto compare un **cerchio blu**: un clic lì chiude il poligono e dà superficie e perimetro (anche il clic destro chiude).
+- **Aggancia ai vertici della mappa catastale** (facoltativo): il cursore si aggancia ai vertici delle particelle nella vista, ai bordi dei CXF caricati (anche i fabbricati) e ai vertici del rilievo DXF; un **quadrato verde** mostra il punto agganciato. Funziona sotto 1:5.000.
+- **Copia le coordinate di questo punto**.
+
+Le misure sono distanze sul terreno: il fattore di scala UTM è già tolto. Il pulsante **Misura** fa lo stesso con lunghezza e area insieme.
+
 ## Strumenti
-- **Misura**: clic successivi danno distanza, area e perimetro (il fattore di scala UTM è già tolto). Esc o clic destro per finire.
 - **Visura online**: apre la visura gratuita sul sito dell'Agenzia (SPID, CIE o CNS).
 - **Copia sul computer…**: salva le particelle del comune, usate quando il servizio dell'Agenzia non risponde.
 - **Rilievo DXF…**: vedi il capitolo sul rilievo DXF e DWG.

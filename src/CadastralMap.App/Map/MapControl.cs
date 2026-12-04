@@ -78,6 +78,37 @@ public sealed class MapControl : Control
     public List<(double E, double N)> Misura { get; } = new();
     private Point? _cursoreMisura;
 
+    public enum TipoMisura { Libera, Linea, Area }
+    /// <summary>Linea: solo lunghezze. Area: poligono con superficie e perimetro, chiusura agganciata al primo punto.</summary>
+    public TipoMisura ModoMisura { get; set; } = TipoMisura.Libera;
+    /// <summary>Aggancio facoltativo ai vertici della mappa catastale (e del rilievo, se c'è), in UTM del fuso della vista.</summary>
+    public bool AgganciaMappa { get; set; }
+    public List<(double E, double N)> VerticiAggancio { get; set; } = new();
+    /// <summary>Aggancio sotto il cursore: 1 = primo punto (chiude l'area), 2 = vertice della mappa.</summary>
+    private (double E, double N, int Tipo)? _aggancio;
+
+    /// <summary>Punto agganciato vicino al punto dello schermo (entro 12 pixel), se c'è.</summary>
+    public (double E, double N, int Tipo)? Aggancio(Point pos)
+    {
+        if (ModoMisura == TipoMisura.Area && Misura.Count >= 3)
+        {
+            var (x0, y0) = View.ToScreen(Misura[0].E, Misura[0].N);
+            if (Math.Abs(x0 - pos.X) <= 12 && Math.Abs(y0 - pos.Y) <= 12) return (Misura[0].E, Misura[0].N, 1);
+        }
+        if (!AgganciaMappa || VerticiAggancio.Count == 0) return null;
+        var (ge, gn) = View.ToGround(pos.X, pos.Y);
+        double tol = 12 * View.Mpp, best = tol * tol;
+        (double E, double N)? b = null;
+        foreach (var v in VerticiAggancio)
+        {
+            double dx = v.E - ge, dy = v.N - gn;
+            if (Math.Abs(dx) > tol || Math.Abs(dy) > tol) continue;
+            double d = dx * dx + dy * dy;
+            if (d < best) { best = d; b = v; }
+        }
+        return b is { } q ? (q.E, q.N, 2) : null;
+    }
+
     public Point SchermoDaUtm(double e, double n)
     {
         var (lat, lon) = Crs.FromUtm(View.Zone, e, n);
@@ -382,12 +413,21 @@ public sealed class MapControl : Control
 
     private void DrawMisura(DrawingContext ctx)
     {
+        // segno di aggancio (osnap): quadrato verde sul vertice di mappa, cerchio blu sul primo punto per chiudere l'area
+        if (MisuraAttiva && _aggancio is { } ag)
+        {
+            var (ax, ay) = View.ToScreen(ag.E, ag.N);
+            if (ag.Tipo == 1) ctx.DrawEllipse(null, new Pen(new SolidColorBrush(Color.FromRgb(0x00, 0x60, 0xE0)), 2.5), new Point(ax, ay), 9, 9);
+            else ctx.DrawRectangle(null, new Pen(new SolidColorBrush(Color.FromRgb(0x00, 0xA0, 0x30)), 2.5), new Rect(ax - 7, ay - 7, 14, 14));
+        }
         if (Misura.Count == 0) return;
         var col = new SolidColorBrush(Color.FromRgb(0xFF, 0x6A, 0x00));
         var pen = new Pen(col, 2);
         var pts = Misura.Select(q => { var (x, y) = View.ToScreen(q.E, q.N); return new Point(x, y); }).ToList();
         if (MisuraAttiva && _cursoreMisura is Point c) pts.Add(c);
-        if (pts.Count >= 3)
+        if (ModoMisura == TipoMisura.Area && pts.Count >= 3)
+            ctx.DrawLine(new Pen(col, 1.2, new DashStyle(new double[] { 4, 4 }, 0)), pts[^1], pts[0]);
+        if (pts.Count >= 3 && ModoMisura != TipoMisura.Linea)
         {
             var g = new StreamGeometry();
             using (var gc = g.Open()) { gc.BeginFigure(pts[0], true); foreach (var q in pts.Skip(1)) gc.LineTo(q); gc.EndFigure(true); }
@@ -399,7 +439,9 @@ public sealed class MapControl : Control
         var tutti = Misura.ToList();
         if (MisuraAttiva && _cursoreMisura is Point cc) { var (ge, gn) = View.ToGround(cc.X, cc.Y); tutti.Add((ge, gn)); }
         var (lung, ultimo, area, _) = CalcolaMisura(tutti);
-        string t = $"{lung.ToString("N2", CultureInfo.GetCultureInfo("it-IT"))} m" + (area is double ar ? $"  ·  {ar.ToString("N1", CultureInfo.GetCultureInfo("it-IT"))} m²" : "");
+        string t = ModoMisura == TipoMisura.Area
+            ? (area is double ar2 ? $"{ar2.ToString("N2", CultureInfo.GetCultureInfo("it-IT"))} m²  ·  perimetro {(lung + Math.Sqrt(Math.Pow(tutti[0].E - tutti[^1].E, 2) + Math.Pow(tutti[0].N - tutti[^1].N, 2)) / ScalaUtm(tutti[0].E)).ToString("N2", CultureInfo.GetCultureInfo("it-IT"))} m" : $"{lung.ToString("N2", CultureInfo.GetCultureInfo("it-IT"))} m")
+            : $"{lung.ToString("N2", CultureInfo.GetCultureInfo("it-IT"))} m" + (ModoMisura == TipoMisura.Libera && area is double ar ? $"  ·  {ar.ToString("N1", CultureInfo.GetCultureInfo("it-IT"))} m²" : "");
         var ft = new FormattedText(t, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, new Typeface(FontFamily.Default, FontStyle.Normal, FontWeight.SemiBold), 13, Brushes.Black);
         var pos = new Point(pts[^1].X + 10, pts[^1].Y - 22);
         ctx.FillRectangle(new SolidColorBrush(Color.FromArgb(0xE0, 0xFF, 0xFF, 0xFF)), new Rect(pos.X - 4, pos.Y - 2, ft.Width + 8, ft.Height + 4), 3);
@@ -843,7 +885,12 @@ public sealed class MapControl : Control
         }
         var (ge, gn) = View.ToGround(pos.X, pos.Y);
         PointerGround?.Invoke(ge, gn);
-        if (MisuraAttiva && Misura.Count > 0) { _cursoreMisura = pos; InvalidateVisual(); }
+        if (MisuraAttiva)
+        {
+            _aggancio = Aggancio(pos);
+            _cursoreMisura = _aggancio is { } a ? new Point(View.ToScreen(a.E, a.N).X, View.ToScreen(a.E, a.N).Y) : pos;
+            InvalidateVisual();
+        }
     }
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
