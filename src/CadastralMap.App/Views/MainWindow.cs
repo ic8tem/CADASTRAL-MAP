@@ -1622,7 +1622,7 @@ public sealed class MainWindow : Window
                         try { cf = CxfFoglio.LeggiFile(c.FileSalvato!).FirstOrDefault(); } catch (Exception ex) { CrashLog.Write(ex); cf = null; }
                         cacheCxf[c.FileSalvato!] = cf;
                     }
-                    var fc = cf?.Fiduciali.FirstOrDefault(x => x.Numero == nf.Numero);
+                    var fc = cf?.Fiduciali.FirstOrDefault(x => int.TryParse(x.Numero.Trim(), out var nx) && nx == nf.Numero);
                     if (fc == null || c.Georef!.Sistema == SistemaCxf.Geografico) continue;
                     var g = c.Georef;
                     var (la, lo) = g.ToLatLon(fc.X, fc.Y);
