@@ -198,6 +198,13 @@ public static class Rototraslazione
     /// Calcola la trasformazione. <paramref name="doppi"/>: per ogni nome di punto del rilievo, le coordinate (Est, Nord) del fiduciale.
     /// Con <paramref name="conScala"/> falso la scala è 1 (rototraslazione rigida).
     /// </summary>
+    /// <summary>Applica la trasformazione calcolata a un punto qualsiasi.</summary>
+    public static (double Est, double Nord) Applica(Esito es, double x, double y)
+    {
+        double r = es.Rotazione * Math.PI / 180, a = es.Scala * Math.Cos(r), b = es.Scala * Math.Sin(r);
+        return (a * x - b * y + es.Tx, b * x + a * y + es.Ty);
+    }
+
     public static Esito? Calcola(List<PuntoRilievo> punti, IReadOnlyDictionary<string, (double Est, double Nord)> doppi, bool conScala)
     {
         var c = punti.Where(p => doppi.ContainsKey(p.Nome)).ToList();

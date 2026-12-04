@@ -177,6 +177,7 @@ public sealed class MainWindow : Window
         KeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape && _cattura != null) { AnnullaCattura(); e.Handled = true; }
+            else if (e.Key == Key.Escape && _appoggio != null) { FineAppoggio(annulla: true); e.Handled = true; }
             else if (e.Key == Key.Escape && (_map.MisuraAttiva || _map.Misura.Count > 0)) { FineMisura(cancella: true); e.Handled = true; }
         };
         Opened += (_, _) =>
@@ -252,7 +253,10 @@ public sealed class MainWindow : Window
         bOffline.Click += (_, _) => _ = GestisciOffline();
         var row3 = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         row3.Children.Add(new TextBlock { Text = "Strumenti:", VerticalAlignment = VerticalAlignment.Center, FontSize = 12 });
-        row3.Children.Add(_btnMisura); row3.Children.Add(bVisura); row3.Children.Add(bOffline);
+        var bDxf = new Button { Content = "Rilievo DXF…" };
+        ToolTip.SetTip(bDxf, "Sovrappone alla mappa un rilievo in DXF (coordinate locali, catastali o UTM) orientandolo su tre punti di appoggio, meglio se punti triplici");
+        bDxf.Click += (_, _) => _ = RilievoDxf();
+        row3.Children.Add(_btnMisura); row3.Children.Add(bVisura); row3.Children.Add(bOffline); row3.Children.Add(bDxf);
         var panel = new StackPanel { Spacing = 6 };
         panel.Children.Add(row1); panel.Children.Add(row2); panel.Children.Add(row3);
         var card = Dialogs.Card(panel, double.NaN);
@@ -742,6 +746,7 @@ public sealed class MainWindow : Window
     private async Task OnMapClick(double e, double n, bool ctrl)
     {
         if (_cattura != null) { await CatturaSuMappa(e, n); return; }
+        if (_appoggio != null) { await ClicAppoggio(e, n); return; }
         if (_map.MisuraAttiva)
         {
             _map.Misura.Add((e, n)); _map.InvalidateVisual();
@@ -1406,6 +1411,364 @@ public sealed class MainWindow : Window
     }
 
     // ------------------------------------------------------------------ misura, visura, copia sul computer
+
+    // ======================================================================= rilievo DXF e punti di appoggio
+
+    /// <summary>
+    /// Rilievo DXF caricato: disegno originale, sistema di lavoro (catastale del comune se c'è l'aggancio, altrimenti UTM della vista)
+    /// e trasformazione dal file al sistema di lavoro.
+    /// </summary>
+    private sealed class RilievoCaricato
+    {
+        public DisegnoDxf Originale = new();
+        public string Nome = "";
+        public string SistemaFile = "";             // "locale", "catastale", "utm"
+        public bool LavoroCatastale;                 // sistema di lavoro catastale (Cassini-Soldner) o UTM
+        public int Zona;                             // fuso UTM (della vista o dell'aggancio)
+        public Helmert2D? H;                         // UTM(Zona) → catastale
+        public Func<PointD, PointD> Pre = p => p;    // dal file al sistema di lavoro, prima dell'appoggio
+        public Rototraslazione.Esito? Appoggio;      // correzione stimata sui punti di appoggio
+        public List<(PointD File, PointD Mappa, bool Triplice)> Coppie = new();
+        public bool ConScala;
+
+        public PointD InLavoro(PointD f)
+        {
+            if (SistemaFile == "locale")
+            {
+                if (Appoggio == null) return Pre(f);
+                var (e, n) = Rototraslazione.Applica(Appoggio, Pre(f).X, Pre(f).Y);
+                return new PointD(e, n);
+            }
+            var w = Pre(f);
+            if (Appoggio == null) return w;
+            var (e2, n2) = Rototraslazione.Applica(Appoggio, w.X, w.Y);
+            return new PointD(e2, n2);
+        }
+
+        public (double Lat, double Lon) Gradi(PointD w)
+        {
+            if (LavoroCatastale) { var (e, n) = H!.Inversa(w.X, w.Y); return Crs.FromUtm(Zona, e, n); }
+            return Crs.FromUtm(Zona, w.X, w.Y);
+        }
+
+        public PointD DaGradi(double lat, double lon)
+        {
+            var (e, n) = Crs.ToUtm(Zona, lat, lon);
+            if (!LavoroCatastale) return new PointD(e, n);
+            var (x, y) = H!.Applica(e, n);
+            return new PointD(x, y);
+        }
+
+        public string NomeSistema => LavoroCatastale ? "catastali (Cassini-Soldner del comune): Y = Est, X = Nord" : $"UTM fuso {Zona} (ETRF2000)";
+    }
+
+    private RilievoCaricato? _rilievo;
+    /// <summary>Appoggio in corso: vertice del rilievo già scelto, in attesa del vertice di mappa.</summary>
+    private sealed class StatoAppoggio { public PointD? FileScelto; }
+    private StatoAppoggio? _appoggio;
+    private List<PuntiTriplici.Vertice> _verticiLavoro = new();
+
+    private async Task RilievoDxf()
+    {
+        if (_rilievo != null)
+        {
+            var r0 = await Dialogs.Ask(this, "Rilievo DXF", $"Rilievo caricato: {_rilievo.Nome}, in coordinate {_rilievo.NomeSistema}." +
+                (_rilievo.Appoggio is { } ap ? $"\nOrientato su {ap.PuntiDoppi} punti di appoggio, scarto quadratico medio {ap.Sqm.ToString("0.000", It)} m." : "\nNon ancora orientato su punti di appoggio."),
+                "Punti di appoggio…", "Scostamenti dalla mappa", "Esporta DXF orientato…", "Togli il rilievo", "Carica un altro DXF…", "Chiudi");
+            switch (r0)
+            {
+                case "Punti di appoggio…": await AvviaAppoggio(); return;
+                case "Scostamenti dalla mappa": await ScostamentiRilievo(); return;
+                case "Esporta DXF orientato…": await EsportaRilievoOrientato(); return;
+                case "Togli il rilievo": FineAppoggio(annulla: true); _rilievo = null; _map.RilievoDxf = null; _map.InvalidateVisual(); return;
+                case "Carica un altro DXF…": break;
+                default: return;
+            }
+        }
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Rilievo in DXF (piano quotato, rilievo planimetrico)",
+            FileTypeFilter = new[] { new FilePickerFileType("DXF") { Patterns = new[] { "*.dxf", "*.DXF" } } },
+        });
+        var path = files.FirstOrDefault()?.TryGetLocalPath();
+        if (path == null) return;
+        DisegnoDxf dis;
+        try { dis = await Task.Run(() => DxfLettore.Leggi(path)); }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or FormatException) { await Dialogs.Info(this, "Rilievo DXF", "DXF non letto: " + ex.Message); return; }
+        if (dis.Linee.Count + dis.Punti.Count == 0) { await Dialogs.Info(this, "Rilievo DXF", "Nel DXF non ci sono linee né punti."); return; }
+        var bb = dis.Ingombro;
+        double cx = (bb.MinX + bb.MaxX) / 2, cy = (bb.MinY + bb.MaxY) / 2;
+        // suggerimento sul sistema dalle coordinate
+        string ipotesi = cy > 3_000_000 && cx > 100_000 && cx < 900_000 ? "UTM" : Math.Abs(cx) < 100_000 && Math.Abs(cy) < 100_000 && (Math.Abs(cx) > 2000 || Math.Abs(cy) > 2000) ? "catastali" : "locali";
+        var sist = await Dialogs.Ask(this, "Rilievo DXF",
+            $"{Path.GetFileName(path)}: {dis.Linee.Count} linee, {dis.Punti.Count} punti, {dis.Testi.Count} testi; centro del disegno X {cx.ToString("0.00", It)}  Y {cy.ToString("0.00", It)} " +
+            $"(sembrano coordinate {ipotesi}).\n\nIn che coordinate è il disegno? In ogni caso poi lo orienti riconoscendo tre punti di appoggio sui confini delle particelle, " +
+            "meglio se punti triplici (dove si incontrano tre particelle).",
+            "Locali dello strumento", "Catastali del comune", "UTM ETRF2000", "Annulla");
+        if (sist is not ("Locali dello strumento" or "Catastali del comune" or "UTM ETRF2000")) return;
+
+        var ril = new RilievoCaricato { Originale = dis, Nome = Path.GetFileName(path), Zona = _map.View.Zone };
+        ril.SistemaFile = sist == "Locali dello strumento" ? "locale" : sist == "Catastali del comune" ? "catastale" : "utm";
+        // sistema di lavoro: catastale del comune scelto se c'è l'aggancio (sempre, se il file è catastale)
+        int.TryParse(_foglioBox.Text?.Trim(), out var fg);
+        var ag = _comune != null ? AggancioPer(_comune.Codice, fg, new()) : null;
+        if (ril.SistemaFile == "catastale" && ag == null)
+        {
+            await Dialogs.Info(this, "Rilievo DXF", _comune == null ? "Scegli prima il comune nella ricerca: serve il suo aggancio Cassini-Soldner."
+                : $"Per {_comune.Nome} manca l'aggancio Cassini-Soldner: carica un CXF del comune, crea l'aggancio dai punti fiduciali o agganciane un originale d'impianto.");
+            return;
+        }
+        if (ag is { } a)
+        {
+            ril.LavoroCatastale = true; ril.H = a.H; ril.Zona = a.Zona;
+        }
+        var (vlat, vlon) = _map.View.CenterLatLon;
+        if (ril.SistemaFile == "locale")
+        {
+            // posa provvisoria al centro della vista, senza rotazione (in UTM con il fattore di scala della proiezione)
+            var c = ril.DaGradi(vlat, vlon);
+            double k = ril.LavoroCatastale ? 1 : MapControl.ScalaUtm(c.X);
+            ril.Pre = p => new PointD(c.X + (p.X - cx) * k, c.Y + (p.Y - cy) * k);
+        }
+        else if (ril.SistemaFile == "utm")
+        {
+            var r = ril;
+            ril.Pre = ril.LavoroCatastale ? p => { var (la, lo) = Crs.FromUtm(_map.View.Zone, p.X, p.Y); return r.DaGradi(la, lo); } : p => p;
+            if (!ril.LavoroCatastale) ril.Zona = _map.View.Zone;
+        }
+        _rilievo = ril;
+        AggiornaRilievoSullaMappa();
+        if (ril.SistemaFile != "locale")
+        {
+            var g = ril.Gradi(ril.InLavoro(new PointD(cx, cy)));
+            _map.View.SetCenterLatLon(g.Lat, g.Lon);
+        }
+        _map.InvalidateVisual();
+        await AvviaAppoggio();
+    }
+
+    private void AggiornaRilievoSullaMappa()
+    {
+        if (_rilievo is not { } r) { _map.RilievoDxf = null; return; }
+        _map.RilievoDxf = r.Originale.Trasforma(p => { var g = r.Gradi(r.InLavoro(p)); return new PointD(g.Lon, g.Lat); });
+        _map.Appoggi = r.Coppie.Select((c, i) => (i + 1, r.Gradi(r.InLavoro(c.File)), ((double, double)?)r.Gradi(c.Mappa))).ToList();
+        _map.InvalidateVisual();
+    }
+
+    private async Task AvviaAppoggio()
+    {
+        if (_rilievo is not { } r) return;
+        var scelta = await Dialogs.Ask(this, "Punti di appoggio",
+            "Riconosci almeno tre punti di appoggio sui confini delle particelle:\n" +
+            "1) clic su un vertice del rilievo (in viola);\n2) clic sul vertice corrispondente della mappa.\n\n" +
+            "Meglio i punti triplici, dove si incontrano tre particelle (cerchi verdi): sono univoci e di solito materializzati. " +
+            "Dopo tre punti il programma orienta il rilievo e mostra gli scarti; puoi aggiungerne altri. Esc per interrompere." +
+            (r.SistemaFile == "locale" ? "\n\nIl disegno è provvisoriamente al centro della vista: spostati prima sulla zona del rilievo." : ""),
+            "Inizia", "Ricomincia da capo", "Annulla");
+        if (scelta == "Ricomincia da capo") { r.Coppie.Clear(); r.Appoggio = null; }
+        else if (scelta != "Inizia") return;
+        _appoggio = new StatoAppoggio();
+        await CaricaVerticiMappa();
+        AggiornaRilievoSullaMappa();
+        TestoAppoggio();
+    }
+
+    private void TestoAppoggio()
+    {
+        if (_rilievo is not { } r || _appoggio == null) return;
+        int n = r.Coppie.Count + 1;
+        _searchStatus.Text = _appoggio.FileScelto == null
+            ? $"Punto di appoggio {n}: clic su un vertice del rilievo (viola). " + (r.Coppie.Count >= 3 ? "Oppure Esc per finire." : "Esc per interrompere.")
+            : $"Punto di appoggio {n}: ora clic sul vertice corrispondente della mappa (meglio un punto triplice, cerchio verde).";
+    }
+
+    /// <summary>Vertici dei confini nella vista, dal servizio dell'Agenzia, con i punti triplici.</summary>
+    private async Task CaricaVerticiMappa()
+    {
+        _verticiLavoro = new();
+        _map.VerticiMappa = new();
+        if (_rilievo is not { } r) return;
+        if (_map.ScalaVideo > 5000) { _searchStatus.Text = "Avvicinati (sotto 1:5.000) per vedere i punti triplici della mappa."; return; }
+        try
+        {
+            _searchStatus.Text = "Scarico i confini delle particelle nella vista…";
+            var feats = await AppServices.Ade.GetFeaturesAsync("CP:CadastralParcel", _map.View.ExtentLonLat, CancellationToken.None);
+            var parts = feats.Select(f => (f.RefText.Length > 0 ? f.RefText : f.Label, f.Polygons.SelectMany(p => p.Rings).Select(ring => ring.Select(q => r.DaGradi(q.Y, q.X)).ToArray())));
+            _verticiLavoro = await Task.Run(() => PuntiTriplici.Calcola(parts, 0.05));
+            _map.VerticiMappa = _verticiLavoro.Select(v => { var g = r.Gradi(v.P); return (g.Lat, g.Lon, v.Triplice); }).ToList();
+        }
+        catch (Exception ex) when (ex is IOException or System.Net.Http.HttpRequestException or TaskCanceledException or GmlParser.WfsException)
+        {
+            CrashLog.Write(ex);
+            _searchStatus.Text = "Confini non scaricati: i vertici si cercano al clic.";
+        }
+        _map.InvalidateVisual();
+    }
+
+    private async Task ClicAppoggio(double e, double n)
+    {
+        if (_rilievo is not { } r || _appoggio is not { } st) return;
+        var clic = _map.SchermoDaUtm(e, n);
+        double Dist(double lat, double lon) { var s = _map.LonLatToScreen(lat, lon); return Math.Sqrt(Math.Pow(s.X - clic.X, 2) + Math.Pow(s.Y - clic.Y, 2)); }
+        if (st.FileScelto == null)
+        {
+            // vertice del rilievo più vicino al clic (entro 15 pixel)
+            PointD? best = null; double bd = 15;
+            foreach (var v in r.Originale.Vertici())
+            {
+                var g = r.Gradi(r.InLavoro(v));
+                double d = Dist(g.Lat, g.Lon);
+                if (d < bd) { bd = d; best = v; }
+            }
+            if (best == null) { _searchStatus.Text = "Nessun vertice del rilievo vicino al clic: clicca su uno spigolo o un punto viola."; return; }
+            st.FileScelto = best;
+            var gs = r.Gradi(r.InLavoro(best.Value));
+            _map.Appoggi = _map.Appoggi.Append((r.Coppie.Count + 1, gs, ((double, double)?)null)).ToList();
+            _map.InvalidateVisual();
+            TestoAppoggio();
+            return;
+        }
+        // vertice di mappa: prima i triplici entro 15 pixel, poi gli altri entro 10, poi lo spigolo della particella cliccata
+        PuntiTriplici.Vertice? vb = null; double vd = 15;
+        foreach (var v in _verticiLavoro.Where(v => v.Triplice))
+        {
+            var g = r.Gradi(v.P); double d = Dist(g.Lat, g.Lon);
+            if (d < vd) { vd = d; vb = v; }
+        }
+        if (vb == null)
+        {
+            vd = 10;
+            foreach (var v in _verticiLavoro)
+            {
+                var g = r.Gradi(v.P); double d = Dist(g.Lat, g.Lon);
+                if (d < vd) { vd = d; vb = v; }
+            }
+        }
+        PointD mappa; bool triplice; string nota;
+        if (vb != null) { mappa = vb.P; triplice = vb.Triplice; nota = (vb.Triplice ? "punto triplice" : "vertice") + " tra " + string.Join(", ", vb.Etichette.Select(x => x.Split('.').Last())); }
+        else
+        {
+            var (lat, lon) = Crs.FromUtm(_map.View.Zone, e, n);
+            var (p, _) = await Task.Run(() => AppServices.Ade.IdentifyAsync(lon, lat, CancellationToken.None));
+            PointD? pb = null; double pd = 12;
+            if (p != null)
+                foreach (var ring in p.Polygons.SelectMany(q => q.Rings))
+                    foreach (var q in ring) { double d = Dist(q.Y, q.X); if (d < pd) { pd = d; pb = r.DaGradi(q.Y, q.X); } }
+            if (pb == null) { _searchStatus.Text = "Nessun vertice di mappa vicino al clic: clicca su uno spigolo di particella."; return; }
+            mappa = pb.Value; triplice = false; nota = $"spigolo della particella {p!.Label}";
+        }
+        r.Coppie.Add((st.FileScelto.Value, mappa, triplice));
+        st.FileScelto = null;
+        if (r.Coppie.Count >= 2) CalcolaAppoggio(r);
+        AggiornaRilievoSullaMappa();
+        if (r.Coppie.Count < 3) { TestoAppoggio(); _searchStatus.Text = $"Punto {r.Coppie.Count} ({nota}). " + _searchStatus.Text; return; }
+        await RiepilogoAppoggio(r);
+    }
+
+    /// <summary>Stima la rototraslazione (rigida o con scala) dai punti di appoggio, nel sistema di lavoro.</summary>
+    private static void CalcolaAppoggio(RilievoCaricato r)
+    {
+        var pts = r.Coppie.Select((c, i) => { var w = r.Pre(c.File); return new PuntoRilievo { Nome = (i + 1).ToString(), X = w.X, Y = w.Y }; }).ToList();
+        var doppi = r.Coppie.Select((c, i) => ((i + 1).ToString(), (c.Mappa.X, c.Mappa.Y))).ToDictionary(x => x.Item1, x => x.Item2);
+        r.Appoggio = Rototraslazione.Calcola(pts, doppi, r.ConScala && r.Coppie.Count >= 3);
+    }
+
+    private async Task RiepilogoAppoggio(RilievoCaricato r)
+    {
+        var ap = r.Appoggio!;
+        var it = CultureInfo.GetCultureInfo("it-IT");
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine($"Rilievo orientato su {r.Coppie.Count} punti di appoggio ({r.Coppie.Count(c => c.Triplice)} triplici), in coordinate {r.NomeSistema}.");
+        sb.AppendLine($"Rotazione {ap.Rotazione.ToString("0.0000", It)}°, scala {(r.ConScala ? ap.Scala.ToString("0.000000", It) : "1 (rigida)")}, scarto quadratico medio {ap.Sqm.ToString("0.000", It)} m.");
+        sb.AppendLine("\nScarti sui punti di appoggio (distanza tra il punto del rilievo orientato e il vertice di mappa):");
+        for (int i = 0; i < r.Coppie.Count; i++)
+        {
+            var w = r.InLavoro(r.Coppie[i].File); var m = r.Coppie[i].Mappa;
+            double d = Math.Sqrt(Math.Pow(w.X - m.X, 2) + Math.Pow(w.Y - m.Y, 2));
+            sb.AppendLine($"  {i + 1}{(r.Coppie[i].Triplice ? " (triplice)" : "")}: {d.ToString("N2", it)} m");
+        }
+        sb.AppendLine("\nGli scarti misurano l'accordo tra rilievo e mappa: la mappa ha la sua tolleranza grafica (di solito decimetri o metri), " +
+                      "quindi scarti grandi su un solo punto indicano più spesso un punto sbagliato che un rilievo sbagliato. " +
+                      "È un aiuto alla lettura: l'inquadramento valido resta quello sui punti fiduciali in Pregeo.");
+        var r1 = await Dialogs.Ask(this, "Punti di appoggio", sb.ToString(),
+            "Aggiungi un punto", r.ConScala ? "Rototraslazione rigida" : "Con fattore di scala", "Togli l'ultimo", "Accetta", "Ricomincia");
+        switch (r1)
+        {
+            case "Aggiungi un punto": TestoAppoggio(); return;
+            case "Rototraslazione rigida": r.ConScala = false; CalcolaAppoggio(r); AggiornaRilievoSullaMappa(); await RiepilogoAppoggio(r); return;
+            case "Con fattore di scala": r.ConScala = true; CalcolaAppoggio(r); AggiornaRilievoSullaMappa(); await RiepilogoAppoggio(r); return;
+            case "Togli l'ultimo":
+                r.Coppie.RemoveAt(r.Coppie.Count - 1);
+                if (r.Coppie.Count >= 2) CalcolaAppoggio(r); else r.Appoggio = null;
+                AggiornaRilievoSullaMappa(); TestoAppoggio(); return;
+            case "Ricomincia": r.Coppie.Clear(); r.Appoggio = null; AggiornaRilievoSullaMappa(); TestoAppoggio(); return;
+            case "Accetta":
+                FineAppoggio(annulla: false);
+                _searchStatus.Text = $"Rilievo orientato su {r.Coppie.Count} punti, sqm {ap.Sqm.ToString("0.000", It)} m. \"Rilievo DXF…\" per scostamenti ed esportazione.";
+                return;
+            default: TestoAppoggio(); return;
+        }
+    }
+
+    private void FineAppoggio(bool annulla)
+    {
+        if (_appoggio == null) return;
+        _appoggio = null;
+        _map.VerticiMappa = new();
+        if (annulla) _searchStatus.Text = "Punti di appoggio interrotti.";
+        AggiornaRilievoSullaMappa();
+    }
+
+    // Miglioria proposta da Claude: scostamenti tra i vertici del rilievo orientato e i vertici di mappa vicini,
+    // per vedere dove il rilievo e la mappa non concordano (aiuto alla lettura, non un controllo di Pregeo).
+    private async Task ScostamentiRilievo()
+    {
+        if (_rilievo is not { } r) return;
+        if (_verticiLavoro.Count == 0) await CaricaVerticiMappa();
+        if (_verticiLavoro.Count == 0) { await Dialogs.Info(this, "Scostamenti", "Vertici di mappa non disponibili: avvicinati alla zona del rilievo (sotto 1:5.000) e riprova."); return; }
+        var ver = r.Originale.Vertici().Select(v => r.InLavoro(v)).ToList();
+        var righe = new List<(double D, PuntiTriplici.Vertice V)>();
+        foreach (var v in _verticiLavoro)
+        {
+            double best = double.MaxValue;
+            foreach (var w in ver) { double d = Math.Sqrt(Math.Pow(w.X - v.P.X, 2) + Math.Pow(w.Y - v.P.Y, 2)); if (d < best) best = d; }
+            if (best <= 3) righe.Add((best, v));
+        }
+        var it = CultureInfo.GetCultureInfo("it-IT");
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine($"Vertici di mappa con un vertice del rilievo entro 3 m: {righe.Count} (di {_verticiLavoro.Count} nella vista).");
+        if (righe.Count > 0)
+        {
+            sb.AppendLine($"Scostamento medio {righe.Average(x => x.D).ToString("N2", it)} m, massimo {righe.Max(x => x.D).ToString("N2", it)} m.\n");
+            foreach (var (d, v) in righe.OrderByDescending(x => x.D).Take(40))
+                sb.AppendLine($"  {d.ToString("N2", it)} m – {(v.Triplice ? "triplice" : "vertice")} tra {string.Join(", ", v.Etichette.Select(x => x.Split('.').Last()))}");
+        }
+        sb.AppendLine("\nLa mappa catastale ha una sua tolleranza: questi numeri servono a capire dove rilievo e mappa divergono, non a validare l'atto.");
+        await Dialogs.Info(this, "Scostamenti rilievo – mappa", sb.ToString());
+    }
+
+    // Miglioria proposta da Claude: esportazione del rilievo orientato in DXF, nel sistema di lavoro, con i punti di appoggio.
+    private async Task EsportaRilievoOrientato()
+    {
+        if (_rilievo is not { } r) return;
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Rilievo orientato in DXF", SuggestedFileName = Path.GetFileNameWithoutExtension(r.Nome) + (r.LavoroCatastale ? "_catastale.dxf" : "_utm.dxf"), DefaultExtension = "dxf",
+            FileTypeChoices = new[] { new FilePickerFileType("DXF") { Patterns = new[] { "*.dxf" } } },
+        });
+        var path = file?.TryGetLocalPath();
+        if (path == null) return;
+        var w = new DxfWriter(S.DxfVersione);
+        var layers = r.Originale.Linee.Select(l => l.Layer).Concat(r.Originale.Punti.Select(p => p.Layer)).Concat(r.Originale.Testi.Select(t => t.Layer)).Distinct().ToList();
+        foreach (var l in layers) w.AddLayer(l, "#C000C0", 0.18, false);
+        w.AddLayer("APPOGGI", "#008822", 0.35, false);
+        foreach (var l in r.Originale.Linee) w.AddPolyline(l.Layer, l.Punti.Select(p => { var q = r.InLavoro(p); return (q.X, q.Y); }).ToList(), l.Chiusa);
+        foreach (var p in r.Originale.Punti) { var q = r.InLavoro(p.P); w.AddLine(p.Layer, q.X - 0.15, q.Y, q.X + 0.15, q.Y); w.AddLine(p.Layer, q.X, q.Y - 0.15, q.X, q.Y + 0.15); }
+        foreach (var t in r.Originale.Testi) { var q = r.InLavoro(t.P); w.AddText(t.Layer, q.X, q.Y, t.Altezza, t.Valore, 0, 0, t.Rotazione + (r.Appoggio?.Rotazione ?? 0)); }
+        for (int i = 0; i < r.Coppie.Count; i++) w.AddText("APPOGGI", r.Coppie[i].Mappa.X + 0.3, r.Coppie[i].Mappa.Y + 0.3, 0.8, $"A{i + 1}{(r.Coppie[i].Triplice ? " triplice" : "")}");
+        using (var fs = File.Create(path)) w.Save(fs);
+        _searchStatus.Text = $"Rilievo orientato salvato in {Path.GetFileName(path)}, coordinate {r.NomeSistema}.";
+    }
 
     /// <summary>Azione da eseguire quando la misura ha 2 punti (direzione del frazionamento).</summary>
     private Func<Task>? _dopoMisura;

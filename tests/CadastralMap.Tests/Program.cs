@@ -670,5 +670,67 @@ Console.WriteLine("== Aggancio automatico degli originali");
     Check("Aggancio OI: nessun falso positivo", esN == null || !esN.Affidabile, esN == null ? "null" : $"coincidenti {esN.Coincidenti:P0}, contrasto {esN.Contrasto:0.00}");
 }
 
+Console.WriteLine("== Rilievo DXF e punti triplici");
+{
+    // DXF scritto a mano: polilinea chiusa con un arco, linea, punto, testo, blocco con attributo
+    string dxf = string.Join("\n", new[]
+    {
+        "0","SECTION","2","BLOCKS",
+        "0","BLOCK","8","0","2","PUNTO","70","2","10","0","20","0",
+        "0","LINE","8","0","10","-0.5","20","0","11","0.5","21","0",
+        "0","ENDBLK",
+        "0","ENDSEC",
+        "0","SECTION","2","ENTITIES",
+        "0","LWPOLYLINE","8","CONFINI","90","4","70","1",
+        "10","0","20","0","10","10","20","0","42","1","10","10","20","10","10","0","20","10",
+        "0","LINE","8","DIVIDENTE","10","5","20","0","11","5","21","10",
+        "0","POINT","8","PUNTI","10","2.5","20","2.5","30","12.34",
+        "0","TEXT","8","QUOTE","10","3","20","3","40","0.5","1","12.34","50","0",
+        "0","INSERT","8","PUNTI","2","PUNTO","66","1","10","7","20","7","41","1","42","1","50","90",
+        "0","ATTRIB","8","PUNTI","10","7.2","20","7.2","40","0.4","1","P101","2","NOME",
+        "0","SEQEND",
+        "0","ENDSEC","0","EOF", ""
+    });
+    var dis = DxfLettore.Leggi(System.Text.Encoding.ASCII.GetBytes(dxf));
+    var poly = dis.Linee.FirstOrDefault(l => l.Layer == "CONFINI");
+    // l'arco (semicerchio, bulge 1) tra (10,0) e (10,10) sporge fino a x = 15
+    Check("DXF: polilinea con arco", poly != null && poly.Chiusa && poly.Punti.Count > 6 && Math.Abs(poly.Punti.Max(p => p.X) - 15) < 0.1, poly == null ? "null" : $"{poly.Punti.Count} vertici, x max {poly.Punti.Max(p => p.X):0.00}");
+    var ins = dis.Punti.FirstOrDefault(p => p.Nome == "P101");
+    var simbolo = dis.Linee.FirstOrDefault(l => l.Layer == "PUNTI");
+    Check("DXF: blocco con attributo esploso e ruotato", ins != null && Math.Abs(ins.P.X - 7) < 1e-9 && simbolo != null && Math.Abs(simbolo.Punti[0].X - 7) < 1e-9 && Math.Abs(simbolo.Punti[0].Y - 6.5) < 1e-9,
+        simbolo == null ? "senza simbolo" : $"{simbolo.Punti[0].X:0.00} {simbolo.Punti[0].Y:0.00}");
+    Check("DXF: punti, testi e linee", dis.Punti.Any(p => p.Layer == "PUNTI" && Math.Abs(p.Z - 12.34) < 1e-9) && dis.Testi.Any(t => t.Valore == "12.34") && dis.Testi.Any(t => t.Valore == "P101")
+        && dis.Linee.Any(l => l.Layer == "DIVIDENTE"), $"{dis.Linee.Count} linee, {dis.Punti.Count} punti, {dis.Testi.Count} testi");
+    // DXF scritto dal programma (versioni diverse) e riletto
+    foreach (var v in DxfWriter.Versioni.Take(2))
+    {
+        var wd = new DxfWriter(v.Id);
+        wd.AddLayer("PROVA", "#FF0000", 0.25, false);
+        wd.AddPolyline("PROVA", new List<(double, double)> { (100, 200), (130, 200), (130, 240) }, true);
+        wd.AddText("PROVA", 110, 210, 1, "ciao");
+        var ms = new MemoryStream(); wd.Save(ms);
+        var r = DxfLettore.Leggi(ms.ToArray());
+        Check($"DXF {v.Id} riletto", r.Linee.Any(l => l.Chiusa && l.Punti.Count == 3 && l.Punti[2].Y == 240) && r.Testi.Any(t => t.Valore == "ciao"), $"{r.Linee.Count} linee, {r.Testi.Count} testi");
+    }
+    bool dwg = false; try { DxfLettore.Leggi(System.Text.Encoding.ASCII.GetBytes("AC1027xxxxxxxx")); } catch (InvalidDataException) { dwg = true; }
+    Check("DXF: DWG riconosciuto e rifiutato", dwg);
+
+    // quattro particelle a griglia 2x2: il centro è un punto quadruplo, i medi dei lati esterni sono doppi
+    PointD[] Q(double x, double y) => new[] { new PointD(x, y), new PointD(x + 10, y), new PointD(x + 10, y + 10), new PointD(x, y + 10) };
+    var parts = new List<(string, IEnumerable<PointD[]>)> { ("1", new[] { Q(0, 0) }), ("2", new[] { Q(10, 0) }), ("3", new[] { Q(0, 10.01) }), ("4", new[] { Q(10, 10) }) };
+    var vt = PuntiTriplici.Calcola(parts);
+    var centro = vt.OrderBy(v => Math.Abs(v.P.X - 10) + Math.Abs(v.P.Y - 10)).First();
+    var medio = vt.OrderBy(v => Math.Abs(v.P.X - 10) + Math.Abs(v.P.Y)).First();
+    Check("Punti triplici", centro.Particelle == 4 && centro.Triplice && medio.Particelle == 2 && !medio.Triplice, $"centro {centro.Particelle}, medio {medio.Particelle}, {vt.Count} vertici");
+
+    // orientamento con tre punti di appoggio
+    var appoggi = new List<PuntoRilievo> { new() { Nome = "1", X = 0, Y = 0 }, new() { Nome = "2", X = 50, Y = 0 }, new() { Nome = "3", X = 0, Y = 40 } };
+    double rr = 30 * Math.PI / 180;
+    var doppi = appoggi.ToDictionary(p => p.Nome, p => (Est: 1000 + p.X * Math.Cos(rr) - p.Y * Math.Sin(rr), Nord: 2000 + p.X * Math.Sin(rr) + p.Y * Math.Cos(rr)));
+    var esR = Rototraslazione.Calcola(appoggi, doppi, false)!;
+    var (ae, an) = Rototraslazione.Applica(esR, 20, 20);
+    Check("Orientamento su tre punti", Math.Abs(ae - (1000 + 20 * Math.Cos(rr) - 20 * Math.Sin(rr))) < 1e-6 && Math.Abs(an - (2000 + 20 * Math.Sin(rr) + 20 * Math.Cos(rr))) < 1e-6 && esR.Sqm < 1e-6);
+}
+
 Console.WriteLine($"\nEsito: {ok} OK, {fail} FALLITI");
 return fail == 0 ? 0 : 1;
