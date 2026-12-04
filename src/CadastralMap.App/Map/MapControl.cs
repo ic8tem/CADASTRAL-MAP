@@ -22,7 +22,7 @@ internal sealed class PlacedBitmap
 }
 
 /// <summary>Mappa a tutta finestra: fondo (foto/OSM), cartografia catastale WMS, particelle selezionate.</summary>
-public sealed class MapControl : Control
+public sealed partial class MapControl : Control
 {
     public MapView View { get; } = new();
 
@@ -209,6 +209,7 @@ public sealed class MapControl : Control
                 else if (_wmsFondo != null) DrawPlaced(ctx, _wmsFondo, 1.0);
             }
             DrawOriginali(ctx);
+            DrawDem(ctx);
             if (MostraCatasto && _catasto != null) DrawPlaced(ctx, _catasto, OpacitaCatasto);
             DrawCxf(ctx);
             DrawSelezione(ctx);
@@ -800,6 +801,7 @@ public sealed class MapControl : Control
     private void OnSettled()
     {
         NotifyFonte();
+        AggiornaDem();
         ViewSettled?.Invoke();
         _wmsCts?.Cancel();
         _wmsCts = new CancellationTokenSource();

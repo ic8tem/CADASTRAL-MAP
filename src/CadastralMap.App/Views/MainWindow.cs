@@ -251,7 +251,10 @@ public sealed class MainWindow : Window
         var bProg = new Button { Content = "Progetto" };
         ToolTip.SetTip(bProg, "Salva o riapri il lavoro: particelle, vista, rilievo orientato, frazionamento, misure (Ctrl+S salva)");
         bProg.Click += (_, _) => MenuProgetto(bProg);
-        row2.Children.Add(bProg); row2.Children.Add(bOpt); row2.Children.Add(bSister); row2.Children.Add(bGuida); row2.Children.Add(bInfo);
+        var bDem = new Button { Content = "DEM" };
+        ToolTip.SetTip(bDem, "Modello del terreno (TINITALY, Copernicus, SRTM): ombreggiatura, curve di livello, profilo e confronto tra modelli");
+        bDem.Click += (_, _) => MenuDem(bDem);
+        row2.Children.Add(bProg); row2.Children.Add(bDem); row2.Children.Add(bOpt); row2.Children.Add(bSister); row2.Children.Add(bGuida); row2.Children.Add(bInfo);
         _btnMisura.Click += (_, _) => AvviaMisura();
         ToolTip.SetTip(_btnMisura, "Distanza, area e perimetro con clic sulla mappa");
         var bVisura = new Button { Content = "Visura online" };
@@ -670,6 +673,7 @@ public sealed class MainWindow : Window
             var (ue, un) = Crs.ToUtm(ag.Zona, la, lo); var (ec, nc) = ag.H.Applica(ue, un);
             sb.AppendLine($"Catastali (Cassini-Soldner, foglio {fg}): Y {ec.ToString("0.00", inv)}  X {nc.ToString("0.00", inv)}");
         }
+        if (_map.Dem is { } dm && dm.Quota(la, lo) is double qd) sb.AppendLine($"Quota dal DEM {dm.Nome}: {qd.ToString("0.0", inv)} m ({Dem.NomeRiferimento(dm.Riferimento)})");
         var geo = GeoideService.Corrente;
         if (geo?.Ondulazione(la, lo) is double nGeo)
             sb.AppendLine($"\nOndulazione del geoide EGM2008: N = {nGeo.ToString("0.00", inv)} m\nquota sul livello del mare ≈ quota ellissoidica GNSS − {nGeo.ToString("0.00", inv)} m\n(il geoide ufficiale italiano ITALGEO2005 dell'IGM può differire di qualche decimetro)");
@@ -1760,6 +1764,185 @@ public sealed class MainWindow : Window
             if (pts.Count >= 2) l.Add((pts, c.Linea));
         }
         return l;
+    }
+
+    // ======================================================================= DEM (Miglioria proposta da Claude)
+
+    private Dem? _dem2;
+
+    private void MenuDem(Control dove)
+    {
+        var voci = new List<Control>();
+        var carica = new MenuItem { Header = "Carica un DEM (TINITALY, Copernicus, SRTM, .asc/.tif/.hgt/.zip)…" };
+        carica.Click += async (_, _) => { var d = await ScegliDem("Modello digitale del terreno"); if (d != null) { _map.Dem = d; _map.InvalidaDem(); _searchStatus.Text = DescriviDem(d); } };
+        voci.Add(carica);
+        if (_map.Dem is { } dem)
+        {
+            var ombra = new MenuItem { Header = "Ombreggiatura", ToggleType = MenuItemToggleType.CheckBox, IsChecked = _map.DemOmbra };
+            ombra.Click += (_, _) => { _map.DemOmbra = !_map.DemOmbra; _map.InvalidaDem(); };
+            var curve = new MenuItem { Header = $"Curve di livello (ogni {_map.EquidistanzaEffettiva():0.#} m, marcate ogni {_map.EquidistanzaEffettiva() * 5:0.#} m)", ToggleType = MenuItemToggleType.CheckBox, IsChecked = _map.DemCurve };
+            curve.Click += (_, _) => { _map.DemCurve = !_map.DemCurve; _map.InvalidaDem(); };
+            var eqm = new MenuItem { Header = "Equidistanza" };
+            var eqv = new List<Control>();
+            foreach (var v in new[] { 0.0, 1, 2, 5, 10, 25, 50, 100 })
+            {
+                var mi = new MenuItem { Header = v == 0 ? "Automatica secondo la scala" : $"{v} m", ToggleType = MenuItemToggleType.Radio, IsChecked = _map.DemEquidistanza == v };
+                mi.Click += (_, _) => { _map.DemEquidistanza = v; _map.InvalidaDem(); };
+                eqv.Add(mi);
+            }
+            eqm.ItemsSource = eqv;
+            var opac = new MenuItem { Header = "Intensità dell'ombreggiatura" };
+            opac.ItemsSource = new[] { 0.3, 0.55, 0.8 }.Select(v => { var mi = new MenuItem { Header = $"{v * 100:0}%", ToggleType = MenuItemToggleType.Radio, IsChecked = Math.Abs(_map.OpacitaDem - v) < 0.01 }; mi.Click += (_, _) => { _map.OpacitaDem = v; _map.InvalidaDem(); }; return mi; }).ToList();
+            var prof = new MenuItem { Header = "Profilo lungo l'ultima linea misurata", IsEnabled = _map.MisureSalvate.Any(m => !m.Area) };
+            prof.Click += (_, _) => _ = ProfiloDem(false);
+            var conf = new MenuItem { Header = _dem2 == null ? "Confronta con un secondo DEM…" : $"Confronta con {_dem2.Nome}" };
+            conf.Click += (_, _) => _ = ConfrontaDem();
+            var info = new MenuItem { Header = "Informazioni sul DEM…" };
+            info.Click += (_, _) => _ = Dialogs.Info(this, "DEM", DescriviDem(dem) + (_dem2 != null ? "\n\nSecondo DEM: " + DescriviDem(_dem2) : "") + "\n\n" + CitazioniDem);
+            var togli = new MenuItem { Header = "Togli il DEM" };
+            togli.Click += (_, _) => { _map.Dem = null; _dem2 = null; _map.InvalidaDem(); };
+            voci.AddRange(new Control[] { new Separator(), ombra, curve, eqm, opac, new Separator(), prof, conf, new Separator(), info, togli });
+        }
+        new ContextMenu { ItemsSource = voci, Placement = PlacementMode.Bottom }.Open(dove);
+    }
+
+    private const string CitazioniDem =
+        "Citazioni: TINITALY – Tarquini S. et al. (2023), TINITALY, a digital elevation model of Italy with a 10 meters cell size (Version 1.1), INGV, " +
+        "https://doi.org/10.13127/tinitaly/1.1 (CC BY 4.0). Copernicus DEM GLO-30 – © DLR e.V. 2010-2014 e © Airbus Defence and Space GmbH 2014-2018, " +
+        "fornito nell'ambito del programma COPERNICUS dall'Unione europea e dall'ESA. SRTM – NASA/USGS. Geoidi EGM96 ed EGM2008 – NGA, griglie di GeographicLib.";
+
+    private static string DescriviDem(Dem d)
+    {
+        var (lo0, la0, lo1, la1) = d.Ingombro();
+        var inv = CultureInfo.InvariantCulture;
+        int validi = d.Z.Count(v => !float.IsNaN(v));
+        return $"{d.Nome}: {d.Nx}×{d.Ny} celle da {d.PassoMetri:0.#} m, " + (d.ZonaUtm > 0 ? $"UTM {d.ZonaUtm}N" : "coordinate geografiche") +
+               $", {Dem.NomeRiferimento(d.Riferimento)}; da {la0.ToString("0.000", inv)},{lo0.ToString("0.000", inv)} a {la1.ToString("0.000", inv)},{lo1.ToString("0.000", inv)}" +
+               (validi > 0 ? $"; quote da {d.Z.Where(v => !float.IsNaN(v)).Min():0.#} a {d.Z.Where(v => !float.IsNaN(v)).Max():0.#} m" : "; nessuna quota valida");
+    }
+
+    private async Task<Dem?> ScegliDem(string titolo)
+    {
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = titolo,
+            FileTypeFilter = new[] { new FilePickerFileType("DEM (GeoTIFF, ESRI ASCII, SRTM .hgt, zip)") { Patterns = new[] { "*.tif", "*.tiff", "*.asc", "*.hgt", "*.zip" } } },
+        });
+        var path = files.FirstOrDefault()?.TryGetLocalPath();
+        if (path == null) return null;
+        Dem d;
+        try { d = await Task.Run(() => Dem.Leggi(path, 32)); }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or FormatException or ArgumentException or IndexOutOfRangeException)
+        { await Dialogs.Info(this, "DEM", "File non letto: " + ex.Message); return null; }
+        // riferimento delle quote: proposto dal tipo di file, modificabile
+        var nomi = new[] { RiferimentoQuote.OrtometricaItalia, RiferimentoQuote.Egm2008, RiferimentoQuote.Egm96, RiferimentoQuote.Ellissoidica, RiferimentoQuote.Sconosciuto };
+        var sc = await Dialogs.Scelte(this, "DEM", DescriviDem(d) + "\n\nA cosa sono riferite le quote? (TINITALY: ortometriche italiane; Copernicus: EGM2008; SRTM: EGM96)",
+            Array.Empty<(string, bool, bool)>(), "Quote riferite a:", nomi.Select(Dem.NomeRiferimento).ToList(), Array.IndexOf(nomi, d.Riferimento));
+        if (sc is not { } s) return null;
+        d.Riferimento = nomi[Math.Max(0, s.Voce)];
+        return d;
+    }
+
+    /// <summary>Quota ellissoidica (h = H + N del geoide del modello), o null se manca il geoide che serve.</summary>
+    private static double? Ellissoidica(Dem d, double lat, double lon, double z)
+    {
+        string? mod = d.Riferimento switch
+        {
+            RiferimentoQuote.Egm96 => "egm96",
+            RiferimentoQuote.Egm2008 or RiferimentoQuote.OrtometricaItalia => "egm2008",
+            _ => null,
+        };
+        if (d.Riferimento == RiferimentoQuote.Ellissoidica) return z;
+        if (mod == null) return null;
+        return GeoideService.Modello(mod)?.Ondulazione(lat, lon) is double n ? z + n : null;
+    }
+
+    private async Task<bool> GeoidiPer(params Dem[] dem)
+    {
+        var servono = dem.Select(d => d.Riferimento switch { RiferimentoQuote.Egm96 => "egm96", RiferimentoQuote.Egm2008 or RiferimentoQuote.OrtometricaItalia => "egm2008", _ => null })
+            .Where(m => m != null).Distinct().Where(m => GeoideService.Modello(m!) == null).ToList();
+        if (servono.Count == 0) return true;
+        if (!await Dialogs.Confirm(this, "Geoide", $"Per confrontare quote con riferimenti diversi servono i geoidi {string.Join(" e ", servono.Select(m => m!.ToUpperInvariant()))} (GeographicLib, da scaricare una volta). Scaricarli ora?", "Scarica", "Confronta senza correzione"))
+            return false;
+        foreach (var m in servono)
+        {
+            try { await GeoideService.ScaricaAsync(m!, new Progress<string>(x => _searchStatus.Text = x), CancellationToken.None); }
+            catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or IOException or InvalidDataException or TaskCanceledException)
+            { await Dialogs.Info(this, "Geoide", $"Download di {m} non riuscito: {ex.Message}"); return false; }
+        }
+        _searchStatus.Text = "Geoidi pronti.";
+        return true;
+    }
+
+    private async Task ProfiloDem(bool conSecondo)
+    {
+        if (_map.Dem is not { } dem) return;
+        var linea = _map.MisureSalvate.LastOrDefault(m => !m.Area).Punti;
+        if (linea == null || linea.Count < 2) { await Dialogs.Info(this, "Profilo", "Misura prima una linea (clic destro sulla mappa → Misura lunghezza) e salvala."); return; }
+        double passo = Math.Max(1, dem.PassoMetri / 2);
+        var p1 = dem.Profilo(linea, passo);
+        var serie = new List<(string, Color, List<(double, double?)>)> { (dem.Nome, Color.FromRgb(0x10, 0x5E, 0xD0), p1.Select(p => (p.Distanza, p.Quota)).ToList()) };
+        string nota = $"Profilo lungo {p1[^1].Distanza:0.0} m, un punto ogni {passo:0.#} m. Quote di {dem.Nome}: {Dem.NomeRiferimento(dem.Riferimento)}.";
+        if (conSecondo && _dem2 is { } d2)
+        {
+            bool corr = d2.Riferimento != dem.Riferimento && await GeoidiPer(dem, d2);
+            var p2 = d2.Profilo(linea, passo).Select(p =>
+            {
+                if (p.Quota is not double z) return (p.Distanza, (double?)null);
+                if (!corr) return (p.Distanza, (double?)z);
+                // porta la quota del secondo DEM nel riferimento del primo
+                var h = Ellissoidica(d2, p.Lat, p.Lon, z);
+                var n1 = Ellissoidica(dem, p.Lat, p.Lon, 0);
+                return (p.Distanza, h != null && n1 != null ? h - n1 : (double?)z);
+            }).ToList();
+            serie.Add((d2.Nome + (corr ? " (riportato al riferimento del primo)" : ""), Color.FromRgb(0xC8, 0x50, 0x00), p2));
+            var diff = p1.Zip(p2, (a, b) => a.Quota is double za && b.Item2 is double zb ? zb - za : (double?)null).Where(x => x != null).Select(x => x!.Value).ToList();
+            if (diff.Count > 0)
+                nota += $"\nDifferenza ({d2.Nome} − {dem.Nome}): media {diff.Average():0.00} m, scarto quadratico {Math.Sqrt(diff.Average(x => x * x)):0.00} m, da {diff.Min():0.00} a {diff.Max():0.00} m" +
+                        (corr ? "" : (d2.Riferimento != dem.Riferimento ? " (riferimenti diversi, senza correzione del geoide)" : "")) + ".";
+        }
+        new ProfiloWindow("Profilo altimetrico", nota, serie).Show(this);
+    }
+
+    private async Task ConfrontaDem()
+    {
+        if (_map.Dem is not { } dem) return;
+        if (_dem2 == null)
+        {
+            _dem2 = await ScegliDem("Secondo DEM da confrontare");
+            if (_dem2 == null) return;
+        }
+        var d2 = _dem2;
+        bool corr = d2.Riferimento != dem.Riferimento && await GeoidiPer(dem, d2);
+        // statistica delle differenze sulla vista (griglia di 120×120 punti)
+        var ext = _map.View.Extent; int z = _map.View.Zone;
+        var diff = new List<double>();
+        for (int j = 0; j < 120; j++)
+            for (int i = 0; i < 120; i++)
+            {
+                double e = ext.MinX + (i + 0.5) / 120 * ext.Width, n = ext.MinY + (j + 0.5) / 120 * ext.Height;
+                var (la, lo) = Crs.FromUtm(z, e, n);
+                if (dem.Quota(la, lo) is not double z1 || d2.Quota(la, lo) is not double z2) continue;
+                if (corr && Ellissoidica(dem, la, lo, z1) is double h1 && Ellissoidica(d2, la, lo, z2) is double h2) diff.Add(h2 - h1);
+                else diff.Add(z2 - z1);
+            }
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine("Primo: " + DescriviDem(dem));
+        sb.AppendLine("Secondo: " + DescriviDem(d2));
+        sb.AppendLine();
+        if (diff.Count == 0) sb.AppendLine("I due DEM non si sovrappongono nella vista.");
+        else
+        {
+            diff.Sort();
+            double media = diff.Average(), sqm = Math.Sqrt(diff.Average(x => (x - media) * (x - media)));
+            sb.AppendLine($"Differenze (secondo − primo) su {diff.Count} punti della vista" + (corr ? ", portate entrambe a quote ellissoidiche con i geoidi:" : (d2.Riferimento != dem.Riferimento ? ", SENZA correzione del geoide:" : ":")));
+            sb.AppendLine($"  media {media:0.00} m, deviazione standard {sqm:0.00} m, mediana {diff[diff.Count / 2]:0.00} m");
+            sb.AppendLine($"  5° percentile {diff[(int)(diff.Count * 0.05)]:0.00} m, 95° percentile {diff[(int)(diff.Count * 0.95)]:0.00} m, min {diff[0]:0.00}, max {diff[^1]:0.00} m");
+            sb.AppendLine("\nNei DSM (Copernicus, SRTM) le quote comprendono alberi ed edifici: le differenze positive grandi rispetto a un DTM come TINITALY sono quasi sempre vegetazione o costruzioni.");
+        }
+        var r = await Dialogs.Ask(this, "Confronto tra DEM", sb.ToString(), "Profilo sull'ultima linea misurata", "Cambia il secondo DEM…", "Chiudi");
+        if (r == "Profilo sull'ultima linea misurata") await ProfiloDem(true);
+        else if (r == "Cambia il secondo DEM…") { _dem2 = null; await ConfrontaDem(); }
     }
 
     // ======================================================================= file progetto

@@ -856,5 +856,83 @@ Console.WriteLine("== MGRS");
         $"{pm} {m1} {m2} {m3} {mCapri}");
 }
 
+Console.WriteLine("== DEM (ASC, HGT, GeoTIFF), profilo e curve");
+{
+    // ASC in UTM 32: piano inclinato z = 100 + 0.1*(E - 400000)
+    var sbA = new System.Text.StringBuilder("ncols 5\nnrows 4\nxllcorner 400000\nyllcorner 4500000\ncellsize 10\nNODATA_value -9999\n");
+    for (int r = 0; r < 4; r++) { for (int c = 0; c < 5; c++) sbA.Append((r == 3 && c == 4 ? "-9999" : (100 + 0.1 * (c * 10 + 5)).ToString(CultureInfo.InvariantCulture)) + " "); sbA.Append('\n'); }
+    var asc = Dem.Leggi(System.Text.Encoding.ASCII.GetBytes(sbA.ToString()), "w50555_s10.asc");
+    var (laA, loA) = Crs.FromUtm(32, 400020, 4500020);
+    Check("DEM: ESRI ASCII (TINITALY)", asc.ZonaUtm == 32 && asc.Quota(laA, loA) is double qa && Math.Abs(qa - 102) < 1e-3 && asc.Riferimento == RiferimentoQuote.OrtometricaItalia, $"{asc.Quota(laA, loA)}");
+    // HGT 3x3 (passo 0.5°): z = riga*10 + colonna
+    var hb = new byte[18];
+    for (int i = 0; i < 9; i++) { short v = (short)((i / 3) * 10 + i % 3); hb[i * 2] = (byte)(v >> 8); hb[i * 2 + 1] = (byte)v; }
+    var hgt = Dem.Leggi(hb, "N40E014.hgt");
+    Check("DEM: SRTM .hgt", hgt.Quota(41, 14) is double q1 && Math.Abs(q1) < 1e-6 && hgt.Quota(40.25, 14.75) is double q2 && Math.Abs(q2 - 16.5) < 1e-6 && hgt.Riferimento == RiferimentoQuote.Egm96, $"{hgt.Quota(41, 14)} {hgt.Quota(40.25, 14.75)}");
+    // GeoTIFF scritto qui: float32, strisce, con e senza Deflate e predittore 3; geografico (EPSG 4326)
+    byte[] Tiff(int comp, int pred, int epsgGeo, int epsgProj, double x0, double y0, double px, float[] z, int w, int h)
+    {
+        byte[] dati = new byte[z.Length * 4];
+        for (int i = 0; i < z.Length; i++) System.Buffers.Binary.BinaryPrimitives.WriteSingleLittleEndian(dati.AsSpan(i * 4), z[i]);
+        if (pred == 3)
+        {
+            var o = new byte[dati.Length];
+            for (int r = 0; r < h; r++)
+            {
+                for (int c = 0; c < w; c++) for (int b = 0; b < 4; b++) o[r * w * 4 + b * w + c] = dati[r * w * 4 + c * 4 + (3 - b)];
+                for (int i = w * 4 - 1; i > 0; i--) o[r * w * 4 + i] = (byte)(o[r * w * 4 + i] - o[r * w * 4 + i - 1]);
+            }
+            dati = o;
+        }
+        if (comp == 8)
+        {
+            var ms2 = new MemoryStream();
+            using (var zz = new System.IO.Compression.ZLibStream(ms2, System.IO.Compression.CompressionLevel.Optimal, true)) zz.Write(dati);
+            dati = ms2.ToArray();
+        }
+        var f = new MemoryStream(); var bw = new BinaryWriter(f);
+        bw.Write((byte)'I'); bw.Write((byte)'I'); bw.Write((ushort)42); bw.Write(8u);
+        var tags = new List<(ushort Id, ushort Tipo, uint N, byte[] Val)>();
+        byte[] U16(params ushort[] v) { var b = new byte[v.Length * 2]; for (int i = 0; i < v.Length; i++) BitConverter.GetBytes(v[i]).CopyTo(b, i * 2); return b; }
+        byte[] U32(params uint[] v) { var b = new byte[v.Length * 4]; for (int i = 0; i < v.Length; i++) BitConverter.GetBytes(v[i]).CopyTo(b, i * 4); return b; }
+        byte[] D(params double[] v) { var b = new byte[v.Length * 8]; for (int i = 0; i < v.Length; i++) BitConverter.GetBytes(v[i]).CopyTo(b, i * 8); return b; }
+        var gk = epsgProj != 0 ? U16(1, 1, 0, 2, 1024, 0, 1, 1, 3072, 0, 1, (ushort)epsgProj) : U16(1, 1, 0, 2, 1024, 0, 1, 2, 2048, 0, 1, (ushort)epsgGeo);
+        tags.Add((256, 4, 1, U32((uint)w))); tags.Add((257, 4, 1, U32((uint)h))); tags.Add((258, 3, 1, U16(32))); tags.Add((259, 3, 1, U16((ushort)comp)));
+        tags.Add((273, 4, 1, U32(0))); tags.Add((277, 3, 1, U16(1))); tags.Add((278, 4, 1, U32((uint)h))); tags.Add((279, 4, 1, U32((uint)dati.Length)));
+        tags.Add((317, 3, 1, U16((ushort)pred))); tags.Add((339, 3, 1, U16(3)));
+        tags.Add((33550, 12, 3, D(px, px, 0))); tags.Add((33922, 12, 6, D(0, 0, 0, x0, y0, 0))); tags.Add((34735, 3, (uint)(gk.Length / 2), gk));
+        tags.Sort((a, b) => a.Id.CompareTo(b.Id));
+        long ifdLen = 2 + tags.Count * 12 + 4;
+        long extra = 8 + ifdLen; var extras = new MemoryStream();
+        var offStrip = 0L;
+        bw.Write((ushort)tags.Count);
+        var valOffsets = new List<long>();
+        foreach (var t in tags) { if (t.Val.Length > 4) { valOffsets.Add(extra + extras.Length); extras.Write(t.Val); } else valOffsets.Add(-1); }
+        offStrip = extra + extras.Length;
+        for (int i = 0; i < tags.Count; i++)
+        {
+            var t = tags[i];
+            bw.Write(t.Id); bw.Write(t.Tipo); bw.Write(t.N);
+            if (t.Id == 273) { bw.Write((uint)offStrip); continue; }
+            if (valOffsets[i] >= 0) bw.Write((uint)valOffsets[i]); else { var b = new byte[4]; t.Val.CopyTo(b, 0); bw.Write(b); }
+        }
+        bw.Write(0u); bw.Write(extras.ToArray()); bw.Write(dati);
+        return f.ToArray();
+    }
+    var zt = new float[4 * 3]; for (int i = 0; i < zt.Length; i++) zt[i] = 200 + i;
+    var t1 = Dem.Leggi(Tiff(1, 1, 4326, 0, 14.0, 41.0, 0.1, zt, 4, 3), "prova.tif");
+    var t2 = Dem.Leggi(Tiff(8, 3, 4326, 0, 14.0, 41.0, 0.1, zt, 4, 3), "Copernicus_DSM_COG_10_N40_00_E014_00_DEM.tif");
+    var t3 = Dem.Leggi(Tiff(8, 1, 0, 32633, 450000, 4490000, 10, zt, 4, 3), "dtm.tif");
+    var (la3, lo3) = Crs.FromUtm(33, 450015, 4489985);
+    Check("DEM: GeoTIFF (semplice, Deflate+predittore 3, UTM 33)", t1.Quota(40.95, 14.05) is double g1 && Math.Abs(g1 - 200) < 1e-4 && t2.Quota(40.85, 14.15) is double g2 && Math.Abs(g2 - 205) < 1e-4
+        && t2.Riferimento == RiferimentoQuote.Egm2008 && t3.ZonaUtm == 33 && t3.Quota(la3, lo3) is double g3 && Math.Abs(g3 - 205) < 1e-3, $"{t1.Quota(40.95, 14.05)} {t2.Quota(40.85, 14.15)} {t3.Quota(la3, lo3)}");
+    var prof = asc.Profilo(new[] { Crs.FromUtm(32, 400005, 4500020), Crs.FromUtm(32, 400045, 4500020) }, 10);
+    Check("DEM: profilo", prof.Count == 5 && Math.Abs(prof[^1].Distanza - 40) < 0.5 && prof[0].Quota is double pq0 && Math.Abs(pq0 - 100.5) < 0.01 && prof[^1].Quota is double pq1 && Math.Abs(pq1 - 104.5) < 0.01,
+        string.Join(" ", prof.Select(x => $"{x.Distanza:0.0}:{x.Quota:0.00}")));
+    var gr = new double?[3, 3]; for (int r = 0; r < 3; r++) for (int c = 0; c < 3; c++) gr[r, c] = c * 10;
+    var cv = Dem.Curve(gr, 5);
+    Check("DEM: curve di livello", cv.Count(x => x.Quota == 5) == 2 && cv.All(x => x.Quota is 5 or 10 or 15 or 20 || x.Quota == 0) && cv.Where(x => x.Quota == 5).All(x => Math.Abs(x.X1 - 0.5) < 1e-9 && Math.Abs(x.X2 - 0.5) < 1e-9), string.Join(";", cv.Select(x => $"{x.Quota}")));
+}
+
 Console.WriteLine($"\nEsito: {ok} OK, {fail} FALLITI");
 return fail == 0 ? 0 : 1;

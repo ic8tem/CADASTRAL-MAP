@@ -11,34 +11,39 @@ namespace CadastralMap.App;
 public static class GeoideService
 {
     public static string Cartella => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CADASTRAL-MAP", "geoide");
-    private static string FileRitaglio => Path.Combine(Cartella, "geoide_italia.cmg");
+    private static string FileRitaglio(string modello) => Path.Combine(Cartella, $"geoide_italia_{modello}.cmg");
     public const string UrlEgm2008 = "https://sourceforge.net/projects/geographiclib/files/geoids-distrib/egm2008-2_5.zip/download";
+    public const string UrlEgm96 = "https://sourceforge.net/projects/geographiclib/files/geoids-distrib/egm96-5.zip/download";
 
-    private static Geoide? _corrente;
-    private static bool _provato;
+    private static readonly Dictionary<string, Geoide?> _caricati = new();
 
-    /// <summary>Il geoide caricato (dal ritaglio salvato), o null se non è ancora stato scaricato.</summary>
-    public static Geoide? Corrente
+    /// <summary>Il geoide EGM2008 (dal ritaglio salvato), o null se non è ancora stato scaricato.</summary>
+    public static Geoide? Corrente => Modello("egm2008");
+
+    /// <summary>Geoide "egm2008" o "egm96" dal ritaglio salvato, o null.</summary>
+    public static Geoide? Modello(string modello)
     {
-        get
-        {
-            if (_corrente != null || _provato) return _corrente;
-            _provato = true;
-            try { if (File.Exists(FileRitaglio)) { using var f = File.OpenRead(FileRitaglio); _corrente = Geoide.Leggi(f); } }
-            catch (Exception ex) when (ex is IOException or InvalidDataException or EndOfStreamException) { _corrente = null; }
-            return _corrente;
-        }
+        if (_caricati.TryGetValue(modello, out var g)) return g;
+        g = null;
+        try { if (File.Exists(FileRitaglio(modello))) { using var f = File.OpenRead(FileRitaglio(modello)); g = Geoide.Leggi(f); } }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or EndOfStreamException) { g = null; }
+        if (g != null) _caricati[modello] = g;
+        return g;
     }
 
     /// <summary>Scarica il grigliato EGM2008 (zip di circa 75 MB) e ne tiene il ritaglio dell'Italia.</summary>
-    public static async Task<Geoide> ScaricaEgm2008Async(IProgress<string>? avanzamento, CancellationToken ct)
+    public static Task<Geoide> ScaricaEgm2008Async(IProgress<string>? avanzamento, CancellationToken ct) => ScaricaAsync("egm2008", avanzamento, ct);
+
+    /// <summary>Scarica il grigliato di GeographicLib del modello ("egm2008" a 2,5', "egm96" a 5') e ne tiene il ritaglio dell'Italia.</summary>
+    public static async Task<Geoide> ScaricaAsync(string modello, IProgress<string>? avanzamento, CancellationToken ct)
     {
+        string url = modello == "egm96" ? UrlEgm96 : UrlEgm2008;
         using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(20) };
         http.DefaultRequestHeaders.UserAgent.ParseAdd("CADASTRAL-MAP/1.0 (+https://github.com/ic8tem/CADASTRAL-MAP)");
         Directory.CreateDirectory(Cartella);
-        var tmp = Path.Combine(Cartella, "egm2008-2_5.zip.part");
-        avanzamento?.Report("Scarico il geoide EGM2008 (GeographicLib, circa 75 MB)…");
-        using (var risp = await http.GetAsync(UrlEgm2008, HttpCompletionOption.ResponseHeadersRead, ct))
+        var tmp = Path.Combine(Cartella, modello + ".zip.part");
+        avanzamento?.Report($"Scarico il geoide {modello.ToUpperInvariant()} (GeographicLib)…");
+        using (var risp = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct))
         {
             risp.EnsureSuccessStatusCode();
             long? tot = risp.Content.Headers.ContentLength;
@@ -52,13 +57,13 @@ public static class GeoideService
                 if ((DateTime.Now - ultimo).TotalSeconds > 1) { ultimo = DateTime.Now; avanzamento?.Report(tot > 0 ? $"Geoide: {letti * 100 / tot}%" : $"Geoide: {letti / 1_000_000} MB"); }
             }
         }
-        var g = await Task.Run(() => DaFile(tmp), ct);
+        var g = await Task.Run(() => DaFile(tmp, modello), ct);
         try { File.Delete(tmp); } catch (IOException) { }
         return g;
     }
 
     /// <summary>Carica un grigliato PGM di GeographicLib (anche dentro uno zip) e ne salva il ritaglio dell'Italia.</summary>
-    public static Geoide DaFile(string path)
+    public static Geoide DaFile(string path, string? modello = null)
     {
         Geoide g;
         if (path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".zip.part", StringComparison.OrdinalIgnoreCase))
@@ -74,9 +79,10 @@ public static class GeoideService
             using var s = new BufferedStream(File.OpenRead(path), 1 << 20);
             g = Geoide.DaPgm(s, Path.GetFileNameWithoutExtension(path), Geoide.Italia);
         }
+        modello ??= g.Nome.StartsWith("egm96", StringComparison.OrdinalIgnoreCase) ? "egm96" : "egm2008";
         Directory.CreateDirectory(Cartella);
-        using (var f = File.Create(FileRitaglio)) g.Salva(f);
-        _corrente = g; _provato = true;
+        using (var f = File.Create(FileRitaglio(modello))) g.Salva(f);
+        _caricati[modello] = g;
         return g;
     }
 }
