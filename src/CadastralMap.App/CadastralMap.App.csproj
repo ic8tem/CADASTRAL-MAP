@@ -69,6 +69,7 @@
   <ItemGroup>
     <AvaloniaResource Include="Assets\cadastral-map.ico" />
     <EmbeddedResource Include="Assets\guida\*.md" LogicalName="guida.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Assets\guida\*.png" LogicalName="guida.%(Filename)%(Extension)" />
   </ItemGroup>
 
   <!-- originali d'impianto incorporati (Capri): copiati accanto al programma -->

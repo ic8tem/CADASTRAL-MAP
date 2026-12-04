@@ -3,6 +3,9 @@
 Scegli la particella nell'elenco della selezione e premi **Frazionamento…**. Il programma usa il contorno del **CXF** se è caricato, altrimenti quello della mappa web.
 
 ## Quattro modi
+
+![I quattro modi di frazionamento](frazionamento.png)
+
 - **Parallele a una direzione**: due clic per la direzione; parti uguali o superfici assegnate. La prima parte è dal lato della linea tracciata; l'ultima prende il resto.
 - **Per un punto fisso**: primo clic sul punto (si aggancia allo spigolo vicino), secondo clic verso dove va la dividente; la linea ruota fino a staccare la superficie richiesta.
 - **Fascia di larghezza data**: un clic vicino al lato; la fascia ha la larghezza indicata (es. allargamento stradale).

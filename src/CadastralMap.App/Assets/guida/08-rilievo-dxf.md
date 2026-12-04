@@ -17,7 +17,13 @@ Se nel disegno sono scritti i fiduciali (es. `PF24/0020/B696`), il programma li 
 ## Punti di appoggio e punti triplici
 Puoi orientare (o migliorare l'orientamento) riconoscendo almeno **tre punti di appoggio**: un clic sul vertice del rilievo (viola), poi un clic sul vertice corrispondente della mappa.
 
+![Punti di appoggio](appoggio.png)
+
+
 Meglio i **punti triplici** (cerchi verdi): vertici dove si incontrano tre o più particelle. Una strada o un'acqua accanto al vertice conta come una particella. Sono univoci e di solito materializzati sul terreno.
+
+![Punti triplici](triplici.png)
+
 
 ## Risultato
 Rotazione, scala (rigida o con fattore di scala), scarto su ogni punto e scarto quadratico medio. Con **Togli un punto…** escludi un punto con scarto grande. Da **Rilievo DXF…** puoi poi vedere gli **scostamenti** tra vertici del rilievo e vertici della mappa ed **esportare il rilievo orientato** in DXF.

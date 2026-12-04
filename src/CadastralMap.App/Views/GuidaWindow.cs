@@ -92,6 +92,14 @@ public sealed class GuidaWindow : Window
         {
             var riga = riga0.TrimEnd();
             if (riga.Length == 0) { Chiudi(); continue; }
+            var img = Regex.Match(riga.Trim(), @"^!\[([^\]]*)\]\(([^)]+)\)$");
+            if (img.Success)
+            {
+                Chiudi();
+                var bmp = Immagine(img.Groups[2].Value);
+                if (bmp != null) _pagina.Children.Add(new Image { Source = bmp, MaxWidth = 720, Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 6) });
+                continue;
+            }
             if (riga.StartsWith("# ")) { Chiudi(); var t = Testo(riga[2..], 24, FontWeight.SemiBold, q); t.Margin = new Thickness(0, 0, 0, 6); _pagina.Children.Add(t); continue; }
             if (riga.StartsWith("## ")) { Chiudi(); var t = Testo(riga[3..], 18, FontWeight.SemiBold, q); t.Margin = new Thickness(0, 12, 0, 2); _pagina.Children.Add(t); continue; }
             var el = Regex.Match(riga, @"^(\s*)(-|\d+\.)\s+(.*)$");
@@ -111,6 +119,13 @@ public sealed class GuidaWindow : Window
         }
         Chiudi();
         _scorri.Offset = new Vector(0, 0);
+    }
+
+    private static Avalonia.Media.Imaging.Bitmap? Immagine(string nome)
+    {
+        var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("guida." + nome);
+        if (s == null) return null;
+        using (s) return new Avalonia.Media.Imaging.Bitmap(s);
     }
 
     /// <summary>Testo con **grassetto** e `codice`, e la parola cercata evidenziata.</summary>

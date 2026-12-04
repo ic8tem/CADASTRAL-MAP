@@ -79,6 +79,9 @@ public sealed class MapControl : Control
     private Point? _cursoreMisura;
 
     public enum TipoMisura { Libera, Linea, Area }
+    /// <summary>Misure finite che restano sulla mappa (gradi), con il loro testo.</summary>
+    public List<(List<(double Lat, double Lon)> Punti, bool Area, string Testo)> MisureSalvate { get; set; } = new();
+    public bool MostraMisure { get; set; } = true;
     /// <summary>Linea: solo lunghezze. Area: poligono con superficie e perimetro, chiusura agganciata al primo punto.</summary>
     public TipoMisura ModoMisura { get; set; } = TipoMisura.Libera;
     /// <summary>Aggancio facoltativo ai vertici della mappa catastale (e del rilievo, se c'è), in UTM del fuso della vista.</summary>
@@ -211,6 +214,7 @@ public sealed class MapControl : Control
             DrawRilievo(ctx);
             DrawRilievoDxf(ctx);
             DrawFrazionamento(ctx);
+            DrawMisureSalvate(ctx);
             DrawMisura(ctx);
         }
     }
@@ -408,6 +412,28 @@ public sealed class MapControl : Control
             ctx.DrawLine(pen, new Point(p.X, p.Y - 5), new Point(p.X, p.Y + 5));
             if (etichette)
                 ctx.DrawText(new FormattedText(nome, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, tf, 11, pen.Brush), new Point(p.X + 6, p.Y - 14));
+        }
+    }
+
+    private void DrawMisureSalvate(DrawingContext ctx)
+    {
+        if (!MostraMisure || MisureSalvate.Count == 0) return;
+        var col = new SolidColorBrush(Color.FromRgb(0xC8, 0x50, 0x00));
+        var pen = new Pen(col, 1.8);
+        var tf = new Typeface(FontFamily.Default, FontStyle.Normal, FontWeight.SemiBold);
+        foreach (var (punti, area, testo) in MisureSalvate)
+        {
+            var pts = punti.Select(q => LonLatToScreen(q.Lat, q.Lon)).ToList();
+            if (pts.Count < 2) continue;
+            var g = new StreamGeometry();
+            using (var gc = g.Open()) { gc.BeginFigure(pts[0], area); foreach (var q in pts.Skip(1)) gc.LineTo(q); gc.EndFigure(area); }
+            ctx.DrawGeometry(area ? new SolidColorBrush(Color.FromArgb(0x28, 0xC8, 0x50, 0x00)) : null, pen, g);
+            foreach (var q in pts) ctx.DrawEllipse(Brushes.White, pen, q, 3, 3);
+            var pos = area ? new Point(pts.Average(q => q.X), pts.Average(q => q.Y)) : pts[^1];
+            var ft = new FormattedText(testo, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, tf, 12, Brushes.Black);
+            var tp = new Point(pos.X + (area ? -ft.Width / 2 : 8), pos.Y - (area ? ft.Height / 2 : 20));
+            ctx.FillRectangle(new SolidColorBrush(Color.FromArgb(0xD8, 0xFF, 0xFF, 0xFF)), new Rect(tp.X - 3, tp.Y - 1, ft.Width + 6, ft.Height + 2), 3);
+            ctx.DrawText(ft, tp);
         }
     }
 
