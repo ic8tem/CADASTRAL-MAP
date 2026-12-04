@@ -67,7 +67,9 @@ public static class Dialogs
         var panel = new StackPanel { Margin = new Thickness(18), Spacing = 10 };
         panel.Children.Add(new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, FontSize = 14 });
         var cb = caselle.Select(c => new CheckBox { Content = c.Testo, IsChecked = c.Spuntata && c.Attiva, IsEnabled = c.Attiva }).ToList();
-        foreach (var c in cb) panel.Children.Add(c);
+        var elenco = new StackPanel { Spacing = 2 };
+        foreach (var c in cb) elenco.Children.Add(c);
+        panel.Children.Add(new ScrollViewer { Content = elenco, MaxHeight = 420 });
         ComboBox? combo = null;
         if (voci is { Count: > 0 })
         {

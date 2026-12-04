@@ -41,6 +41,67 @@ public sealed class DisegnoDxf
         return res;
     }
 
+    /// <summary>Solo le entità dei layer scelti.</summary>
+    public DisegnoDxf Filtra(Func<string, bool> layerTenuto)
+    {
+        var d = new DisegnoDxf();
+        d.Linee.AddRange(Linee.Where(l => layerTenuto(l.Layer)));
+        d.Punti.AddRange(Punti.Where(p => layerTenuto(p.Layer)));
+        d.Testi.AddRange(Testi.Where(t => layerTenuto(t.Layer)));
+        return d;
+    }
+
+    /// <summary>Per ogni layer: numero di entità e ingombro.</summary>
+    public List<(string Layer, int Entita, BBox Ingombro)> Layer()
+    {
+        var m = new Dictionary<string, (int N, BBox B)>(StringComparer.OrdinalIgnoreCase);
+        void Add(string l, IEnumerable<PointD> pts)
+        {
+            var b = m.TryGetValue(l, out var v) ? v.B : BBox.Empty;
+            foreach (var p in pts) b = b.Union(new BBox(p.X, p.Y, p.X, p.Y));
+            m[l] = (v.N + 1, b);
+        }
+        foreach (var l in Linee) Add(l.Layer, l.Punti);
+        foreach (var p in Punti) Add(p.Layer, new[] { p.P });
+        foreach (var t in Testi) Add(t.Layer, new[] { t.P });
+        return m.Select(kv => (kv.Key, kv.Value.N, kv.Value.B)).OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    /// <summary>
+    /// Layer che sembrano del rilievo: quelli che si sovrappongono all'ingombro del layer con più punti (allargato della metà).
+    /// Nei disegni che contengono anche la mappa in un'altra posizione, i layer della mappa restano fuori.
+    /// </summary>
+    public HashSet<string> LayerDelRilievo()
+    {
+        var layer = Layer();
+        var rif = Punti.GroupBy(p => p.Layer, StringComparer.OrdinalIgnoreCase).OrderByDescending(g => g.Count()).FirstOrDefault()?.Key;
+        if (rif == null) return layer.Select(l => l.Layer).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var b = layer.First(l => string.Equals(l.Layer, rif, StringComparison.OrdinalIgnoreCase)).Ingombro;
+        double mx = Math.Max(b.Width, 20) * 0.5, my = Math.Max(b.Height, 20) * 0.5;
+        var area = new BBox(b.MinX - mx, b.MinY - my, b.MaxX + mx, b.MaxY + my);
+        return layer.Where(l => l.Ingombro.Intersects(area)).Select(l => l.Layer).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Punti fiduciali scritti nel disegno (testi "PF24/0020/B696", "PF12/0040"...): posizione del testo agganciata al vertice
+    /// o punto più vicino entro <paramref name="raggio"/>, come nei disegni prodotti dai programmi di topografia.
+    /// </summary>
+    public List<(string Nome, PointD P)> Fiduciali(double raggio = 1.0)
+    {
+        var rx = new System.Text.RegularExpressions.Regex(@"^PF\s*\d{1,2}\s*/\s*\d{3,4}[0-9A-Z]?(\s*/\s*[A-Z]\d{3})?$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        var vert = Vertici();
+        var res = new List<(string, PointD)>();
+        foreach (var t in Testi)
+        {
+            var v = t.Valore.Trim();
+            if (!rx.IsMatch(v)) continue;
+            PointD best = t.P; double bd = raggio;
+            foreach (var q in vert) { double d = Math.Sqrt(Math.Pow(q.X - t.P.X, 2) + Math.Pow(q.Y - t.P.Y, 2)); if (d < bd) { bd = d; best = q; } }
+            if (!res.Any(r => string.Equals(r.Item1, v, StringComparison.OrdinalIgnoreCase))) res.Add((v.ToUpperInvariant().Replace(" ", ""), best));
+        }
+        return res;
+    }
+
     /// <summary>Lo stesso disegno con tutte le coordinate trasformate.</summary>
     public DisegnoDxf Trasforma(Func<PointD, PointD> f)
     {

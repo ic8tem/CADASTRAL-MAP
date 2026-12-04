@@ -728,6 +728,18 @@ Console.WriteLine("== Rilievo DXF e punti triplici");
         var r = DxfLettore.Leggi(ms.ToArray());
         Check($"DXF {v.Id} riletto", r.Linee.Any(l => l.Chiusa && l.Punti.Count == 3 && l.Punti[2].Y == 240) && r.Testi.Any(t => t.Valore == "ciao"), $"{r.Linee.Count} linee, {r.Testi.Count} testi");
     }
+    // disegno con rilievo locale e mappa altrove: i layer della mappa restano fuori; fiduciali riconosciuti dai testi
+    var mix = new DisegnoDxf();
+    for (int i = 0; i < 20; i++) mix.Punti.Add(new("PUNTI", new PointD(i * 5, i * 3), 0, ""));
+    mix.Linee.Add(new("STAZ-PF", new() { new PointD(0, 0), new PointD(-7.63, -68.09) }, false));
+    mix.Testi.Add(new("SF100", new PointD(-7.6, -68.07), 1, "PF24/0020/B696", 0));
+    mix.Testi.Add(new("SF100", new PointD(66.26, 127.69), 1, "PF12/0020/B696", 0));
+    mix.Linee.Add(new("PARTICELLE", new() { new PointD(1800, -200), new PointD(3300, 500) }, false));
+    var lr = mix.LayerDelRilievo();
+    var fid = mix.Fiduciali();
+    Check("DXF: layer del rilievo e fiduciali nei testi", lr.Contains("PUNTI") && lr.Contains("STAZ-PF") && !lr.Contains("PARTICELLE") && fid.Count == 2
+        && Math.Abs(fid[0].P.X + 7.63) < 1e-9 && Math.Abs(fid[0].P.Y + 68.09) < 1e-9 && mix.Filtra(lr.Contains).Linee.Count == 1,
+        string.Join(",", lr) + " / " + string.Join(",", fid.Select(f => f.Nome)));
     bool dwg = false; try { DxfLettore.Leggi(System.Text.Encoding.ASCII.GetBytes("AC1027xxxxxxxx")); } catch (InvalidDataException) { dwg = true; }
     Check("DXF: DWG riconosciuto e rifiutato", dwg);
 

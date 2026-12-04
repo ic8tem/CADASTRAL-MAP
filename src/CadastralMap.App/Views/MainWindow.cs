@@ -1471,6 +1471,9 @@ public sealed class MainWindow : Window
         public Func<PointD, PointD> Pre = p => p;    // dal file al sistema di lavoro, prima dell'appoggio
         public Rototraslazione.Esito? Appoggio;      // correzione stimata sui punti di appoggio
         public List<(PointD File, PointD Mappa, bool Triplice)> Coppie = new();
+        /// <summary>Nome di ogni coppia (il fiduciale, o vuoto per i vertici di mappa), parallelo a <see cref="Coppie"/>.</summary>
+        public List<string> NomiCoppie = new();
+        public string NomeCoppia(int i) => i < NomiCoppie.Count && NomiCoppie[i].Length > 0 ? NomiCoppie[i] : Coppie[i].Triplice ? "triplice" : "vertice di mappa";
         public bool ConScala;
 
         public PointD InLavoro(PointD f)
@@ -1538,6 +1541,21 @@ public sealed class MainWindow : Window
         try { dis = await Task.Run(() => path.EndsWith(".dwg", StringComparison.OrdinalIgnoreCase) ? DwgLettore.Leggi(path) : DxfLettore.Leggi(path)); }
         catch (Exception ex) when (ex is InvalidDataException or IOException or FormatException) { await Dialogs.Info(this, "Rilievo DXF", "DXF non letto: " + ex.Message); return; }
         if (dis.Linee.Count + dis.Punti.Count == 0) { await Dialogs.Info(this, "Rilievo DXF", "Nel disegno non ci sono linee né punti."); return; }
+        // Miglioria proposta da Claude: scelta dei layer. Molti disegni contengono anche la mappa (blocchi, originale d'impianto)
+        // in un'altra posizione: si propongono solo i layer che stanno attorno ai punti del rilievo.
+        var layer = dis.Layer();
+        if (layer.Count > 1)
+        {
+            var delRilievo = dis.LayerDelRilievo();
+            var sc = await Dialogs.Scelte(this, "Rilievo DXF – layer",
+                $"{Path.GetFileName(path)}: scegli i layer del rilievo. Quelli lontani dai punti del rilievo (di solito la mappa inserita nel disegno) sono già tolti.",
+                layer.Select(l => ($"{l.Layer}  ({l.Entita})", delRilievo.Contains(l.Layer), true)).ToList());
+            if (sc is not { } scelte) return;
+            var tenuti = layer.Where((l, i) => scelte.Scelte[i]).Select(l => l.Layer).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (tenuti.Count == 0) return;
+            dis = dis.Filtra(tenuti.Contains);
+            if (dis.Linee.Count + dis.Punti.Count == 0) { await Dialogs.Info(this, "Rilievo DXF", "Nei layer scelti non ci sono linee né punti."); return; }
+        }
         var bb = dis.Ingombro;
         double cx = (bb.MinX + bb.MaxX) / 2, cy = (bb.MinY + bb.MaxY) / 2;
         // suggerimento sul sistema dalle coordinate
@@ -1579,6 +1597,47 @@ public sealed class MainWindow : Window
             if (!ril.LavoroCatastale) ril.Zona = _map.View.Zone;
         }
         _rilievo = ril;
+        // Miglioria proposta da Claude: se nel disegno ci sono i fiduciali scritti (PF24/0020/B696...) e c'è la TAF del comune,
+        // il rilievo si orienta subito sui fiduciali; poi si possono aggiungere i punti di appoggio sui confini.
+        if (ril.SistemaFile == "locale" && ril.LavoroCatastale && _comune != null)
+        {
+            var pfDis = dis.Fiduciali();
+            var taf = TafService.Punti(_comune.Codice).Where(p => p.Sistema == SistemaTaf.CassiniSoldner).ToList();
+            var trovati = new List<(string Nome, PointD File, PuntoTaf T)>();
+            foreach (var (nome, pf) in pfDis)
+            {
+                if (Rototraslazione.NomeFiduciale(nome) is not { } nf) continue;
+                int? fgp = nf.Foglio ?? (fg > 0 ? fg : null);
+                string all = nf.Allegato is null or "0" ? "" : nf.Allegato;
+                var t = taf.FirstOrDefault(x => x.Numero == nf.Numero && x.Foglio == fgp && (x.Allegato == all || (x.Allegato == "0" && all == "")));
+                if (t != null) trovati.Add((nome, pf, t));
+            }
+            if (trovati.Count >= 2)
+            {
+                var it = CultureInfo.GetCultureInfo("it-IT");
+                var ra = await Dialogs.Ask(this, "Rilievo DXF",
+                    $"Nel disegno ci sono {pfDis.Count} punti fiduciali scritti; {trovati.Count} sono nella TAF di {_comune.Nome}: " +
+                    string.Join(", ", trovati.Select(x => $"{x.Nome} (attend. {x.T.Attendibilita})")) + ".\n\n" +
+                    "Oriento il rilievo su questi fiduciali? Poi potrai aggiungere i punti di appoggio sui confini (punti triplici) e togliere i fiduciali poco attendibili.",
+                    "Orienta sui fiduciali", "Solo punti di appoggio");
+                if (ra == "Orienta sui fiduciali")
+                {
+                    foreach (var x in trovati) { ril.Coppie.Add((x.File, new PointD(x.T.Est, x.T.Nord), false)); ril.NomiCoppie.Add(x.Nome); }
+                    CalcolaAppoggio(ril);
+                    AggiornaRilievoSullaMappa();
+                    if (ril.Appoggio != null)
+                    {
+                        var g0 = ril.Gradi(ril.InLavoro(new PointD(cx, cy)));
+                        _map.View.SetCenterLatLon(g0.Lat, g0.Lon);
+                        _appoggio = new StatoAppoggio();
+                        await CaricaVerticiMappa();
+                        AggiornaRilievoSullaMappa();
+                        await RiepilogoAppoggio(ril);
+                        return;
+                    }
+                }
+            }
+        }
         AggiornaRilievoSullaMappa();
         if (ril.SistemaFile != "locale")
         {
@@ -1607,7 +1666,7 @@ public sealed class MainWindow : Window
             "Dopo tre punti il programma orienta il rilievo e mostra gli scarti; puoi aggiungerne altri. Esc per interrompere." +
             (r.SistemaFile == "locale" ? "\n\nIl disegno è provvisoriamente al centro della vista: spostati prima sulla zona del rilievo." : ""),
             "Inizia", "Ricomincia da capo", "Annulla");
-        if (scelta == "Ricomincia da capo") { r.Coppie.Clear(); r.Appoggio = null; }
+        if (scelta == "Ricomincia da capo") { r.Coppie.Clear(); r.NomiCoppie.Clear(); r.Appoggio = null; }
         else if (scelta != "Inizia") return;
         _appoggio = new StatoAppoggio();
         await CaricaVerticiMappa();
@@ -1704,6 +1763,8 @@ public sealed class MainWindow : Window
             mappa = pb.Value; triplice = false; nota = $"spigolo della particella {p!.Label}";
         }
         r.Coppie.Add((st.FileScelto.Value, mappa, triplice));
+        while (r.NomiCoppie.Count < r.Coppie.Count - 1) r.NomiCoppie.Add("");
+        r.NomiCoppie.Add("");
         st.FileScelto = null;
         if (r.Coppie.Count >= 2) CalcolaAppoggio(r);
         AggiornaRilievoSullaMappa();
@@ -1724,30 +1785,37 @@ public sealed class MainWindow : Window
         var ap = r.Appoggio!;
         var it = CultureInfo.GetCultureInfo("it-IT");
         var sb = new System.Text.StringBuilder();
-        sb.AppendLine($"Rilievo orientato su {r.Coppie.Count} punti di appoggio ({r.Coppie.Count(c => c.Triplice)} triplici), in coordinate {r.NomeSistema}.");
+        sb.AppendLine($"Rilievo orientato su {r.Coppie.Count} punti di appoggio ({r.Coppie.Count(c => c.Triplice)} triplici, {r.NomiCoppie.Count(n => n.Length > 0)} fiduciali), in coordinate {r.NomeSistema}.");
         sb.AppendLine($"Rotazione {ap.Rotazione.ToString("0.0000", It)}°, scala {(r.ConScala ? ap.Scala.ToString("0.000000", It) : "1 (rigida)")}, scarto quadratico medio {ap.Sqm.ToString("0.000", It)} m.");
-        sb.AppendLine("\nScarti sui punti di appoggio (distanza tra il punto del rilievo orientato e il vertice di mappa):");
+        sb.AppendLine("\nScarti sui punti di appoggio (distanza tra il punto del rilievo orientato e il vertice di mappa o le coordinate TAF del fiduciale):");
         for (int i = 0; i < r.Coppie.Count; i++)
         {
             var w = r.InLavoro(r.Coppie[i].File); var m = r.Coppie[i].Mappa;
             double d = Math.Sqrt(Math.Pow(w.X - m.X, 2) + Math.Pow(w.Y - m.Y, 2));
-            sb.AppendLine($"  {i + 1}{(r.Coppie[i].Triplice ? " (triplice)" : "")}: {d.ToString("N2", it)} m");
+            sb.AppendLine($"  {i + 1} ({r.NomeCoppia(i)}): {d.ToString("N2", it)} m");
         }
         sb.AppendLine("\nGli scarti misurano l'accordo tra rilievo e mappa: la mappa ha la sua tolleranza grafica (di solito decimetri o metri), " +
                       "quindi scarti grandi su un solo punto indicano più spesso un punto sbagliato che un rilievo sbagliato. " +
                       "È un aiuto alla lettura: l'inquadramento valido resta quello sui punti fiduciali in Pregeo.");
         var r1 = await Dialogs.Ask(this, "Punti di appoggio", sb.ToString(),
-            "Aggiungi un punto", r.ConScala ? "Rototraslazione rigida" : "Con fattore di scala", "Togli l'ultimo", "Accetta", "Ricomincia");
+            "Aggiungi un punto", r.ConScala ? "Rototraslazione rigida" : "Con fattore di scala", "Togli un punto…", "Accetta", "Ricomincia");
         switch (r1)
         {
             case "Aggiungi un punto": TestoAppoggio(); return;
             case "Rototraslazione rigida": r.ConScala = false; CalcolaAppoggio(r); AggiornaRilievoSullaMappa(); await RiepilogoAppoggio(r); return;
             case "Con fattore di scala": r.ConScala = true; CalcolaAppoggio(r); AggiornaRilievoSullaMappa(); await RiepilogoAppoggio(r); return;
-            case "Togli l'ultimo":
-                r.Coppie.RemoveAt(r.Coppie.Count - 1);
+            case "Togli un punto…":
+            {
+                var tn = await Dialogs.Input(this, "Punti di appoggio", "Numero del punto da togliere:", r.Coppie.Count.ToString());
+                if (!int.TryParse(tn?.Trim(), out var ix) || ix < 1 || ix > r.Coppie.Count) { await RiepilogoAppoggio(r); return; }
+                r.Coppie.RemoveAt(ix - 1);
+                if (ix - 1 < r.NomiCoppie.Count) r.NomiCoppie.RemoveAt(ix - 1);
                 if (r.Coppie.Count >= 2) CalcolaAppoggio(r); else r.Appoggio = null;
-                AggiornaRilievoSullaMappa(); TestoAppoggio(); return;
-            case "Ricomincia": r.Coppie.Clear(); r.Appoggio = null; AggiornaRilievoSullaMappa(); TestoAppoggio(); return;
+                AggiornaRilievoSullaMappa();
+                if (r.Coppie.Count >= 3) { await RiepilogoAppoggio(r); return; }
+                TestoAppoggio(); return;
+            }
+            case "Ricomincia": r.Coppie.Clear(); r.NomiCoppie.Clear(); r.Appoggio = null; AggiornaRilievoSullaMappa(); TestoAppoggio(); return;
             case "Accetta":
                 FineAppoggio(annulla: false);
                 _searchStatus.Text = $"Rilievo orientato su {r.Coppie.Count} punti, sqm {ap.Sqm.ToString("0.000", It)} m. \"Rilievo DXF…\" per scostamenti ed esportazione.";
