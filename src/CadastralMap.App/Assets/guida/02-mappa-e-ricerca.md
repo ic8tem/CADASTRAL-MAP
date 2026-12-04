@@ -5,6 +5,15 @@
 2. Scegli il **foglio** e scrivi la **particella**.
 3. Premi **Trova**: la particella si colora e la mappa la inquadra. **Aggiungi** la mette nella selezione senza togliere le altre.
 
+## Altri modi di cercare
+- **Elenco di particelle**: più particelle in una volta (es. `120, 121, 135` o `4/120 5/7`).
+- **Indirizzo**: via e numero civico (OpenStreetMap); la posizione degli indirizzi è indicativa. Nello stesso riquadro si possono scrivere anche **coordinate in gradi** (`40.5506, 14.2426`) o un riferimento **MGRS** (`33TVE 35870 89146`).
+- **Recenti**: le ultime ricerche.
+- **Preferiti**: salvano selezione e vista con un nome (es. "Pratica Rossi").
+
+## Progetto
+Il pulsante **Progetto** salva in un file `.cmap` il lavoro in corso: comune, vista, particelle selezionate, misure, frazionamento e rilievo DXF orientato con i punti di appoggio (il disegno resta nel suo file: il progetto ne ricorda il percorso). **Ctrl+S** salva.
+
 ## Clic sulla mappa
 - **Clic** su una particella: la identifica e compila la ricerca con i suoi dati.
 - **Ctrl+clic**: aggiunge o toglie la particella dalla selezione.
@@ -18,6 +27,7 @@ Il **clic destro** sulla mappa apre un menu:
 - **Misura lunghezza**: clic sui punti; la lunghezza totale compare vicino al cursore. Clic destro per finire, Esc per cancellare.
 - **Misura area**: clic sui vertici; avvicinandoti al primo punto compare un **cerchio blu**: un clic lì chiude il poligono e dà superficie e perimetro (anche il clic destro chiude).
 - **Aggancia ai vertici della mappa catastale** (facoltativo): il cursore si aggancia ai vertici delle particelle nella vista, ai bordi dei CXF caricati (anche i fabbricati) e ai vertici del rilievo DXF; un **quadrato verde** mostra il punto agganciato. Funziona sotto 1:5.000.
+- **Coordinate di questo punto**: gradi, UTM, MGRS, coordinate catastali (se c'è l'aggancio del foglio), quota dal DEM e ondulazione del geoide EGM2008.
 - **Copia le coordinate di questo punto**.
 
 Le misure sono distanze sul terreno: il fattore di scala UTM è già tolto. Il pulsante **Misura** fa lo stesso con lunghezza e area insieme.
