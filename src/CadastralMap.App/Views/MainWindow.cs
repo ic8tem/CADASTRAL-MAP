@@ -1599,30 +1599,52 @@ public sealed class MainWindow : Window
         _rilievo = ril;
         // Miglioria proposta da Claude: se nel disegno ci sono i fiduciali scritti (PF24/0020/B696...) e c'è la TAF del comune,
         // il rilievo si orienta subito sui fiduciali; poi si possono aggiungere i punti di appoggio sui confini.
-        if (ril.SistemaFile == "locale" && ril.LavoroCatastale && _comune != null)
+        if (ril.SistemaFile == "locale" && _comune != null)
         {
             var pfDis = dis.Fiduciali();
-            var taf = TafService.Punti(_comune.Codice).Where(p => p.Sistema == SistemaTaf.CassiniSoldner).ToList();
-            var trovati = new List<(string Nome, PointD File, PuntoTaf T)>();
+            // fiduciali dalla TAF (coordinate catastali, servono l'aggancio) e dai CXF caricati del comune (coordinate del file)
+            var taf = ril.LavoroCatastale ? TafService.Punti(_comune.Codice).Where(p => p.Sistema == SistemaTaf.CassiniSoldner).ToList() : new();
+            var daTaf = new List<(string Nome, PointD File, PointD Mappa, string Info)>();
+            var daCxf = new List<(string Nome, PointD File, PointD Mappa, string Info)>();
+            var cacheCxf = new Dictionary<string, CxfFoglio?>();
             foreach (var (nome, pf) in pfDis)
             {
                 if (Rototraslazione.NomeFiduciale(nome) is not { } nf) continue;
                 int? fgp = nf.Foglio ?? (fg > 0 ? fg : null);
+                if (fgp == null) continue;
                 string all = nf.Allegato is null or "0" ? "" : nf.Allegato;
                 var t = taf.FirstOrDefault(x => x.Numero == nf.Numero && x.Foglio == fgp && (x.Allegato == all || (x.Allegato == "0" && all == "")));
-                if (t != null) trovati.Add((nome, pf, t));
-            }
-            if (trovati.Count >= 2)
-            {
-                var it = CultureInfo.GetCultureInfo("it-IT");
-                var ra = await Dialogs.Ask(this, "Rilievo DXF",
-                    $"Nel disegno ci sono {pfDis.Count} punti fiduciali scritti; {trovati.Count} sono nella TAF di {_comune.Nome}: " +
-                    string.Join(", ", trovati.Select(x => $"{x.Nome} (attend. {x.T.Attendibilita})")) + ".\n\n" +
-                    "Oriento il rilievo su questi fiduciali? Poi potrai aggiungere i punti di appoggio sui confini (punti triplici) e togliere i fiduciali poco attendibili.",
-                    "Orienta sui fiduciali", "Solo punti di appoggio");
-                if (ra == "Orienta sui fiduciali")
+                if (t != null) daTaf.Add((nome, pf, new PointD(t.Est, t.Nord), $"attend. {t.Attendibilita}"));
+                foreach (var c in S.FogliCxf.Where(c => c.Usa && c.Comune == _comune.Codice && c.Foglio == fgp && c.Georef != null && c.FileSalvato != null && File.Exists(c.FileSalvato)))
                 {
-                    foreach (var x in trovati) { ril.Coppie.Add((x.File, new PointD(x.T.Est, x.T.Nord), false)); ril.NomiCoppie.Add(x.Nome); }
+                    if (!cacheCxf.TryGetValue(c.FileSalvato!, out var cf))
+                    {
+                        try { cf = CxfFoglio.LeggiFile(c.FileSalvato!).FirstOrDefault(); } catch (Exception ex) { CrashLog.Write(ex); cf = null; }
+                        cacheCxf[c.FileSalvato!] = cf;
+                    }
+                    var fc = cf?.Fiduciali.FirstOrDefault(x => x.Numero == nf.Numero);
+                    if (fc == null || c.Georef!.Sistema == SistemaCxf.Geografico) continue;
+                    var g = c.Georef;
+                    var (la, lo) = g.ToLatLon(fc.X, fc.Y);
+                    daCxf.Add((nome, pf, ril.DaGradi(la, lo), "CXF " + c.NomeMappa));
+                    break;
+                }
+            }
+            if (daTaf.Count >= 2 || daCxf.Count >= 2)
+            {
+                var testo = $"Nel disegno ci sono {pfDis.Count} punti fiduciali scritti.\n" +
+                            (daTaf.Count > 0 ? $"Nella TAF di {_comune.Nome}: " + string.Join(", ", daTaf.Select(x => $"{x.Nome} ({x.Info})")) + ".\n" : "") +
+                            (daCxf.Count > 0 ? "Nei CXF caricati (posizione disegnata sulla mappa): " + string.Join(", ", daCxf.Select(x => x.Nome)) + ".\n" : "") +
+                            "\nOriento il rilievo sui fiduciali? Poi potrai aggiungere i punti di appoggio sui confini (punti triplici) e togliere i fiduciali con scarti grandi.";
+                var bottoni = new List<string>();
+                if (daTaf.Count >= 2) bottoni.Add("Fiduciali della TAF");
+                if (daCxf.Count >= 2) bottoni.Add("Fiduciali dei CXF");
+                bottoni.Add("Solo punti di appoggio");
+                var ra = await Dialogs.Ask(this, "Rilievo DXF", testo, bottoni.ToArray());
+                var scelti = ra == "Fiduciali della TAF" ? daTaf : ra == "Fiduciali dei CXF" ? daCxf : null;
+                if (scelti != null)
+                {
+                    foreach (var x in scelti) { ril.Coppie.Add((x.File, x.Mappa, false)); ril.NomiCoppie.Add(x.Nome + (ra == "Fiduciali dei CXF" ? " (CXF)" : " (TAF)")); }
                     CalcolaAppoggio(ril);
                     AggiornaRilievoSullaMappa();
                     if (ril.Appoggio != null)
@@ -1637,6 +1659,8 @@ public sealed class MainWindow : Window
                     }
                 }
             }
+            else if (pfDis.Count >= 2)
+                _searchStatus.Text = $"Nel disegno ci sono {pfDis.Count} fiduciali scritti, ma non li trovo né nella TAF né nei CXF caricati di {_comune.Nome}: scarica la TAF o carica i CXF dei fogli.";
         }
         AggiornaRilievoSullaMappa();
         if (ril.SistemaFile != "locale")
