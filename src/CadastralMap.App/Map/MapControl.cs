@@ -63,6 +63,8 @@ public sealed class MapControl : Control
 
     /// <summary>Punti di un rilievo rototraslato sui fiduciali (croci blu).</summary>
     public List<(string Nome, double Lat, double Lon)> Rilievo { get; set; } = new();
+    /// <summary>Miglioria proposta da Claude: contorni della riga 7 del libretto (tipo di linea NC, NT, RC, RT, NP, RP).</summary>
+    public List<(List<(double Lat, double Lon)> Punti, string Linea)> RilievoContorni { get; set; } = new();
     /// <summary>Linee di frazionamento (estremi in gradi) e numeri delle parti con la superficie.</summary>
     public List<((double Lat, double Lon) A, (double Lat, double Lon) B)> Frazionamento { get; set; } = new();
     public List<(string Testo, double Lat, double Lon)> FrazionamentoEtichette { get; set; } = new();
@@ -404,6 +406,16 @@ public sealed class MapControl : Control
         var pen = new Pen(new SolidColorBrush(Color.FromRgb(0x10, 0x5E, 0xD0)), 1.6);
         bool etichette = ScalaVideo <= 2000;
         var tf = new Typeface(FontFamily.Default);
+        foreach (var (punti, linea) in RilievoContorni)
+        {
+            bool rosso = linea.StartsWith('R');
+            var pc = new Pen(rosso ? Brushes.Red : new SolidColorBrush(Color.FromRgb(0x10, 0x10, 0x10)), 1.4)
+            {
+                DashStyle = linea.EndsWith('T') ? new DashStyle(new double[] { 6, 4 }, 0) : linea.EndsWith('P') ? new DashStyle(new double[] { 1.5, 3 }, 0) : null,
+            };
+            for (int i = 1; i < punti.Count; i++)
+                ctx.DrawLine(pc, LonLatToScreen(punti[i - 1].Lat, punti[i - 1].Lon), LonLatToScreen(punti[i].Lat, punti[i].Lon));
+        }
         foreach (var (nome, lat, lon) in Rilievo)
         {
             var p = LonLatToScreen(lat, lon);

@@ -654,6 +654,56 @@ public sealed class MainWindow : Window
         _searchStatus.Text = $"Coordinate UTM copiate negli appunti: {text}";
     }
 
+    /// <summary>Miglioria proposta da Claude: coordinate del punto in tutti i sistemi, con l'ondulazione del geoide EGM2008.</summary>
+    private async Task InfoPunto(double e, double n)
+    {
+        int z = _map.View.Zone;
+        var (la, lo) = Crs.FromUtm(z, e, n);
+        var inv = CultureInfo.InvariantCulture;
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine($"Gradi (ETRF2000): {la.ToString("0.000000", inv)}, {lo.ToString("0.000000", inv)}");
+        sb.AppendLine($"UTM fuso {z} (ETRF2000): E {e.ToString("0.00", inv)}  N {n.ToString("0.00", inv)}");
+        try { sb.AppendLine($"MGRS: {Mgrs.Da(la, lo)}"); } catch (ArgumentOutOfRangeException) { }
+        var cache = new Dictionary<string, (Helmert2D, int)?>();
+        if (_comune != null && int.TryParse(_foglioBox.Text?.Trim(), out var fg) && AggancioPer(_comune.Codice, fg, cache) is { } ag)
+        {
+            var (ue, un) = Crs.ToUtm(ag.Zona, la, lo); var (ec, nc) = ag.H.Applica(ue, un);
+            sb.AppendLine($"Catastali (Cassini-Soldner, foglio {fg}): Y {ec.ToString("0.00", inv)}  X {nc.ToString("0.00", inv)}");
+        }
+        var geo = GeoideService.Corrente;
+        if (geo?.Ondulazione(la, lo) is double nGeo)
+            sb.AppendLine($"\nOndulazione del geoide EGM2008: N = {nGeo.ToString("0.00", inv)} m\nquota sul livello del mare ≈ quota ellissoidica GNSS − {nGeo.ToString("0.00", inv)} m\n(il geoide ufficiale italiano ITALGEO2005 dell'IGM può differire di qualche decimetro)");
+        else sb.AppendLine("\nGeoide EGM2008 non ancora scaricato.");
+        var r = await Dialogs.Ask(this, "Coordinate del punto", sb.ToString(), "Copia", geo == null ? "Scarica il geoide EGM2008…" : "Carica un altro geoide (.pgm/.zip)…", "Chiudi");
+        if (r == "Copia") { var cb = TopLevel.GetTopLevel(this)?.Clipboard; if (cb != null) await cb.SetTextAsync(sb.ToString()); }
+        else if (r == "Scarica il geoide EGM2008…")
+        {
+            try
+            {
+                var g = await GeoideService.ScaricaEgm2008Async(new Progress<string>(x => _searchStatus.Text = x), CancellationToken.None);
+                _searchStatus.Text = $"Geoide {g.Nome} pronto (ritaglio dell'Italia).";
+                await InfoPunto(e, n);
+            }
+            catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or IOException or InvalidDataException or TaskCanceledException)
+            {
+                _searchStatus.Text = "";
+                await Dialogs.Info(this, "Geoide", "Download non riuscito: " + ex.Message + $"\n\nPuoi scaricare a mano egm2008-2_5.zip da GeographicLib ({GeoideService.UrlEgm2008}) e caricarlo da qui.");
+            }
+        }
+        else if (r != null && r.StartsWith("Carica"))
+        {
+            var fs = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "Geoide (grigliato PGM di GeographicLib)",
+                FileTypeFilter = new[] { new FilePickerFileType("Geoide PGM") { Patterns = new[] { "*.pgm", "*.zip" } } },
+            });
+            var pth = fs.FirstOrDefault()?.TryGetLocalPath();
+            if (pth == null) return;
+            try { var g = await Task.Run(() => GeoideService.DaFile(pth)); _searchStatus.Text = $"Geoide {g.Nome} caricato."; }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or FormatException or EndOfStreamException) { await Dialogs.Info(this, "Geoide", "File non valido: " + ex.Message); }
+        }
+    }
+
     // ================================================================== ricerca
 
     private void SetComune(Comune c)
@@ -793,8 +843,15 @@ public sealed class MainWindow : Window
     private async Task CercaIndirizzo()
     {
         var c = _comune ?? AppServices.Comuni.Resolve(_comuneBox.Text ?? "");
-        var t = await Dialogs.Input(this, "Ricerca per indirizzo", "Via e numero civico" + (c != null ? $" (nel comune di {c.Nome})" : ", comune") + ":", "");
+        var t = await Dialogs.Input(this, "Ricerca per indirizzo", "Via e numero civico" + (c != null ? $" (nel comune di {c.Nome})" : ", comune") +
+            ",\noppure coordinate in gradi (40.5506, 14.2426) o un riferimento MGRS (33TVE 35870 89146):", "");
         if (string.IsNullOrWhiteSpace(t)) return;
+        (string Nome, double Lat, double Lon)? diretto = null;
+        // Miglioria proposta da Claude: coordinate geografiche o MGRS al posto dell'indirizzo
+        var mg = System.Text.RegularExpressions.Regex.Match(t.Trim(), @"^(-?\d{1,2}(?:\.\d+)?)\s*[,;\s]\s*(-?\d{1,3}(?:\.\d+)?)$");
+        if (mg.Success) diretto = (t.Trim(), double.Parse(mg.Groups[1].Value, CultureInfo.InvariantCulture), double.Parse(mg.Groups[2].Value, CultureInfo.InvariantCulture));
+        else if (Mgrs.Leggi(t) is { } pm) diretto = ("MGRS " + t.Trim().ToUpperInvariant(), pm.Lat, pm.Lon);
+        if (diretto is { } dd) { await VaiAlPunto(dd); return; }
         string q = c != null && !t.Contains(c.Nome, StringComparison.OrdinalIgnoreCase) ? $"{t}, {c.Nome}" : t;
         _searchStatus.Text = "Cerco l'indirizzo (OpenStreetMap)…";
         var ris = new List<(string Nome, double Lat, double Lon)>();
@@ -822,6 +879,11 @@ public sealed class MainWindow : Window
             if (sc is not { } s0) return;
             scelta = ris[Math.Max(0, s0.Voce)];
         }
+        await VaiAlPunto(scelta);
+    }
+
+    private async Task VaiAlPunto((string Nome, double Lat, double Lon) scelta)
+    {
         _map.View.SetCenterLatLon(scelta.Lat, scelta.Lon);
         _map.View.SetMpp(0.25);
         _map.Refresh();
@@ -1686,6 +1748,18 @@ public sealed class MainWindow : Window
         Grid.SetColumn(b, 1);
         g.Children.Add(c); g.Children.Add(b);
         return g;
+    }
+
+    /// <summary>Contorni della riga 7 portati in gradi con le posizioni dei punti già calcolate (i vertici mancanti si saltano).</summary>
+    private static List<(List<(double Lat, double Lon)> Punti, string Linea)> ContorniSullaMappa(List<Pregeo.Contorno> contorni, Dictionary<string, (double Lat, double Lon)> pos)
+    {
+        var l = new List<(List<(double Lat, double Lon)>, string)>();
+        foreach (var c in contorni)
+        {
+            var pts = c.Vertici.Where(pos.ContainsKey).Select(v => pos[v]).ToList();
+            if (pts.Count >= 2) l.Add((pts, c.Linea));
+        }
+        return l;
     }
 
     // ======================================================================= file progetto
@@ -2813,11 +2887,13 @@ public sealed class MainWindow : Window
         mSnap.Click += (_, _) => { S.AgganciaMappa = !S.AgganciaMappa; S.Save(); };
         var mCoord = new MenuItem { Header = "Copia le coordinate di questo punto" };
         mCoord.Click += (_, _) => _ = CopyCoords(e, n);
+        var mInfo = new MenuItem { Header = "Coordinate di questo punto (gradi, UTM, MGRS, geoide)…" };
+        mInfo.Click += (_, _) => _ = InfoPunto(e, n);
         var mDxf = new MenuItem { Header = $"Esporta le misure in DXF… ({_map.MisureSalvate.Count})", IsEnabled = _map.MisureSalvate.Count > 0 };
         mDxf.Click += (_, _) => _ = EsportaMisure();
         var mTogli = new MenuItem { Header = "Togli le misure dalla mappa", IsEnabled = _map.MisureSalvate.Count > 0 };
         mTogli.Click += (_, _) => { _map.MisureSalvate = new(); _map.InvalidateVisual(); };
-        var menu = new ContextMenu { ItemsSource = new Control[] { mLinea, mArea, new Separator(), mSnap, new Separator(), mDxf, mTogli, new Separator(), mCoord } };
+        var menu = new ContextMenu { ItemsSource = new Control[] { mLinea, mArea, new Separator(), mSnap, new Separator(), mDxf, mTogli, new Separator(), mInfo, mCoord } };
         menu.Open(_map);
     }
 
@@ -3114,7 +3190,6 @@ public sealed class MainWindow : Window
         string? com = _comune?.Codice;
         if (com == null) { await Dialogs.Info(this, "Rilievo", "Scegli prima il comune nella ricerca."); return; }
         var taf = TafService.Punti(com).Where(p => p.Sistema == SistemaTaf.CassiniSoldner).ToList();
-        if (taf.Count == 0) { await Dialogs.Info(this, "Rilievo", "Serve la TAF del comune: scaricala con \"Punti fiduciali TAF (Agenzia)…\"."); return; }
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
             Title = "Rilievo (CSV nome;x;y;z;note, o libretto Pregeo .dat / PDF)",
@@ -3129,12 +3204,16 @@ public sealed class MainWindow : Window
         var dati = await File.ReadAllBytesAsync(path);
         List<PuntoRilievo> punti;
         string avvisiLibretto = "";
+        List<Pregeo.Contorno> contorni = new();
+        Dictionary<string, (double Lat, double Lon, double H)> geografiche = new();
         var righe = Pregeo.Righe(dati);
         bool libretto = righe != null && righe.Any(r => r.StartsWith("1|") || r.StartsWith("0|"));
         if (libretto)
         {
             var lp = Pregeo.Calcola(righe!);
             punti = lp.Punti;
+            contorni = Pregeo.Contorni(righe!);
+            geografiche = lp.Geografiche;
             avvisiLibretto = $"Libretto Pregeo: {lp.Stazioni} stazioni collegate." + (lp.Avvisi.Count > 0 ? "\n" + string.Join("\n", lp.Avvisi.Take(8)) : "") + "\n\n";
         }
         else if (dati.Length > 4 && System.Text.Encoding.ASCII.GetString(dati, 0, 4) == "%PDF")
@@ -3144,6 +3223,56 @@ public sealed class MainWindow : Window
         }
         else punti = Rototraslazione.LeggiCsv(System.Text.Encoding.UTF8.GetString(dati));
         if (punti.Count == 0) { await Dialogs.Info(this, "Rilievo", "Nessun punto letto: il file deve avere righe nome;x;y[;z;note] oppure essere un libretto Pregeo."); return; }
+        // Miglioria proposta da Claude: rilievo GNSS posizionato direttamente con le coordinate geografiche del libretto
+        if (geografiche.Count >= 1)
+        {
+            var gq = GeoideService.Corrente;
+            var quote = gq == null ? "" : "Quote sul geoide EGM2008 (h − N): " + string.Join(", ", geografiche.Take(6).Select(kv => gq.Ondulazione(kv.Value.Lat, kv.Value.Lon) is double ng
+                ? $"{kv.Key} {(kv.Value.H - ng).ToString("0.00", It)} m" : $"{kv.Key} –")) + (geografiche.Count > 6 ? "…" : "") + "\n\n";
+            var sg = await Dialogs.Ask(this, "Rilievo GNSS", avvisiLibretto + $"Il libretto ha {geografiche.Count} punti GNSS con coordinate geografiche (ETRF2000).\n" + quote + "\n" +
+                "Posizionarlo direttamente con quelle coordinate, o inquadrarlo sui fiduciali come al solito?", "Posiziona con il GNSS", "Inquadra sui fiduciali", "Annulla");
+            if (sg == "Annulla" || sg == null) return;
+            if (sg == "Posiziona con il GNSS")
+            {
+                _map.Rilievo = geografiche.Select(kv => (kv.Key, kv.Value.Lat, kv.Value.Lon)).ToList();
+                // i punti celerimetrici (non GNSS) si portano sul GNSS con i punti in comune
+                int zg = _map.View.Zone;
+                var utmG = geografiche.ToDictionary(kv => kv.Key, kv => { var (e, n) = Crs.ToUtm(zg, kv.Value.Lat, kv.Value.Lon); return (Est: e, Nord: n); }, StringComparer.OrdinalIgnoreCase);
+                var esG = utmG.Count >= 2 ? Rototraslazione.Calcola(punti, utmG, false) : null;
+                if (esG != null)
+                {
+                    _map.Rilievo = esG.Punti.Where(p => p.Est != null).Select(p => { var (la, lo) = Crs.FromUtm(zg, p.Est!.Value, p.Nord!.Value); return (p.Nome, la, lo); }).ToList();
+                    var perNome = esG.Punti.Where(p => p.Est != null).ToDictionary(p => p.Nome, p => Crs.FromUtm(zg, p.Est!.Value, p.Nord!.Value), StringComparer.OrdinalIgnoreCase);
+                    _map.RilievoContorni = ContorniSullaMappa(contorni, perNome);
+                }
+                _map.InvalidateVisual();
+                if (_map.Rilievo.Count > 0) { _map.View.SetCenterLatLon(_map.Rilievo.Average(x => x.Lat), _map.Rilievo.Average(x => x.Lon)); _map.Refresh(); }
+                await Dialogs.Info(this, "Rilievo GNSS", $"Rilievo posizionato con le coordinate GNSS: {_map.Rilievo.Count} punti" + (contorni.Count > 0 ? $", {contorni.Count} contorni" : "") +
+                    (esG != null ? $".\nScarto del collegamento dei punti non GNSS: {esG.Sqm.ToString("0.000", It)} m." : ".") +
+                    "\n\nÈ un aiuto alla lettura: le coordinate sono ellissoidiche ETRF2000 senza correzioni; l'inquadramento valido resta quello sui fiduciali in Pregeo.");
+                return;
+            }
+        }
+        // Miglioria proposta da Claude: coordinate dei fiduciali dalla TAF o dall'estratto di mappa digitale (.emp)
+        var fonte = await Dialogs.Ask(this, "Rilievo", "Coordinate dei punti fiduciali da:", taf.Count > 0 ? "TAF del comune" : "TAF del comune (non scaricata)", "Estratto di mappa (.emp)…", "Annulla");
+        if (fonte is null or "Annulla") return;
+        if (fonte == "Estratto di mappa (.emp)…")
+        {
+            var fe = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "Estratto di mappa digitale",
+                FileTypeFilter = new[] { new FilePickerFileType("Estratto di mappa (.emp)") { Patterns = new[] { "*.emp", "*.edm", "*.txt" } } },
+            });
+            var pe = fe.FirstOrDefault()?.TryGetLocalPath();
+            if (pe == null) return;
+            var est = Pregeo.LeggiEstratto((await File.ReadAllTextAsync(pe, System.Text.Encoding.Latin1)).Split('\n').Select(x => x.TrimEnd('\r')));
+            if (est.Fiduciali.Count == 0) { await Dialogs.Info(this, "Rilievo", "Nell'estratto non ci sono righe 8 con punti fiduciali."); return; }
+            taf = est.Fiduciali.Select(f => (f, nf: Rototraslazione.NomeFiduciale(f.Nome))).Where(x => x.nf != null)
+                .Select(x => new PuntoTaf { Comune = com, Foglio = x.nf!.Value.Foglio ?? 0, Allegato = x.nf.Value.Allegato ?? "", Numero = x.nf.Value.Numero, Est = x.f.Est, Nord = x.f.Nord }).ToList();
+            var zona = est.Righe6.FirstOrDefault(x => x.Contains("ZONA", StringComparison.OrdinalIgnoreCase) || x.Contains("TOLLERANZ", StringComparison.OrdinalIgnoreCase));
+            avvisiLibretto += $"Estratto di mappa: {est.Fiduciali.Count} fiduciali, {est.Vertici.Count} vertici" + (zona != null ? $"; {zona}" : "") + ".\n\n";
+        }
+        else if (taf.Count == 0) { await Dialogs.Info(this, "Rilievo", "Serve la TAF del comune: scaricala con \"Punti fiduciali TAF (Agenzia)…\", oppure usa l'estratto di mappa."); return; }
         int? foglioDefault = null;
         if (punti.Any(p => Rototraslazione.NomeFiduciale(p.Nome) is { Foglio: null }))
         {
@@ -3171,6 +3300,7 @@ public sealed class MainWindow : Window
         _map.Rilievo = ag is { } a
             ? es.Punti.Where(p => p.Est != null).Select(p => { var (e, n) = a.H.Inversa(p.Est!.Value, p.Nord!.Value); var (la, lo) = Crs.FromUtm(a.Zona, e, n); return (p.Nome, la, lo); }).ToList()
             : new();
+        _map.RilievoContorni = ContorniSullaMappa(contorni, _map.Rilievo.ToDictionary(x => x.Nome, x => (x.Lat, x.Lon), StringComparer.OrdinalIgnoreCase));
         _map.InvalidateVisual();
         var sb = new System.Text.StringBuilder();
         sb.AppendLine($"Rotazione {es.Rotazione.ToString("0.00000", It)}°, scala {es.Scala.ToString("0.000000", It)}, traslazione Est {es.Tx.ToString("0.000", It)} Nord {es.Ty.ToString("0.000", It)}");

@@ -786,5 +786,75 @@ Console.WriteLine("== Controllo fiduciali del rilievo");
         $"{c1213.DiffDis:0.000} {c1201.DiffTaf:0.000} non in TAF: {string.Join(",", cf.NonInTaf)}");
 }
 
+Console.WriteLine("== Pregeo: GNSS, contorni, estratto di mappa; UTM su valori noti");
+{
+    (double X, double Y, double Z) Geo(double la, double lo, double h)
+    {
+        double a = 6378137.0, f = 1 / 298.257222101, e2 = f * (2 - f), p1 = la * Math.PI / 180, l1 = lo * Math.PI / 180;
+        double nn = a / Math.Sqrt(1 - e2 * Math.Sin(p1) * Math.Sin(p1));
+        return ((nn + h) * Math.Cos(p1) * Math.Cos(l1), (nn + h) * Math.Cos(p1) * Math.Sin(l1), (nn * (1 - e2) + h) * Math.Sin(p1));
+    }
+    var g0 = Geo(40.55, 14.24, 150);
+    var (gla, glo, gh) = Pregeo.DaGeocentriche(g0.X, g0.Y, g0.Z);
+    Check("GNSS: da geocentriche a geografiche", Math.Abs(gla - 40.55) < 1e-9 && Math.Abs(glo - 14.24) < 1e-9 && Math.Abs(gh - 150) < 1e-4, $"{gla} {glo} {gh}");
+    // riferimento a qualche km; due punti a 100 m uno dall'altro sullo stesso parallelo (circa)
+    var rf = Geo(40.60, 14.30, 50); var pa = Geo(40.55, 14.24, 150); var pb = Geo(40.55, 14.24 + 100 / (111320 * Math.Cos(40.55 * Math.PI / 180)), 151.5);
+    string D((double X, double Y, double Z) p) => string.Create(CultureInfo.InvariantCulture, $"{p.X - rf.X:0.0000},{p.Y - rf.Y:0.0000},{p.Z - rf.Z:0.0000}");
+    var libG = new[]
+    {
+        string.Create(CultureInfo.InvariantCulture, $"1|10000|{rf.X:0.0000},{rf.Y:0.0000},{rf.Z:0.0000}|0|REF|"),
+        $"2|100|{D(pa)}|0.01|0.01|0|VRS|",
+        $"2|101|{D(pb)}|0.01|0.01|0|spigolo|",
+    };
+    var esG = Pregeo.Calcola(libG);
+    var q0 = esG.Punti.First(p => p.Nome == "100"); var q1 = esG.Punti.First(p => p.Nome == "101");
+    double dG = Math.Sqrt(Math.Pow(q1.X - q0.X, 2) + Math.Pow(q1.Y - q0.Y, 2));
+    Check("GNSS: libretto con baseline", esG.Punti.Count == 2 && Math.Abs(dG - 100) < 0.2 && Math.Abs(q1.X - q0.X) > 99 && esG.Geografiche.Count == 2
+        && Math.Abs(esG.Geografiche["100"].Lat - 40.55) < 1e-7 && Math.Abs((q1.Z - q0.Z)!.Value - 1.5) < 0.01, $"d {dG:0.000} {string.Join(";", esG.Avvisi)}");
+    var cont = Pregeo.Contorni(new[] { "7|5|1|2|3|NC|", "7|0|4|1|", "7|3|10|11|12|RT|212|" });
+    Check("Pregeo: contorni della riga 7", cont.Count == 2 && cont[0].Vertici.SequenceEqual(new[] { "1", "2", "3", "4", "1" }) && cont[0].Linea == "NC"
+        && cont[1].Linea == "RT" && cont[1].Altri.SequenceEqual(new[] { "212" }), string.Join(" / ", cont.Select(c => string.Join(",", c.Vertici) + " " + c.Linea)));
+    var emp = Pregeo.LeggiEstratto(new[] { "6|PFCART|PF01/0040/B696|1000.10|2000.20|", "6|ZONA DEL RILIEVO: B|", "8|PF01/0040/B696|1000.00|2000.00|", "8|12%|1010|2010|" });
+    Check("Pregeo: estratto di mappa", emp.Fiduciali.Count == 1 && emp.Fiduciali[0].Nord == 1000 && emp.Fiduciali[0].Est == 2000 && emp.Vertici.Count == 1
+        && emp.FiducialiCartografici.Count == 1 && emp.Righe6.Count == 2);
+    // valori noti (dai test della libreria Python "utm" di Tobias Bieniek, MIT), emisfero nord, tolleranza 1 m
+    var noti = new[] { (50.77535, 6.08389, 294409.0, 5628898.0, 32), (40.71435, -74.00597, 583960.0, 4507523.0, 18), (60.38952, 5.320675, 297264.0, 6700454.0, 32),
+        (64.83778, -147.71639, 466013.0, 7190568.0, 6), (56.79680, -5.00601, 377486.0, 6296562.0, 30) };
+    bool utmOk = noti.All(v => { var (e, n) = CadastralMap.Core.Geo.Crs.ToUtm(v.Item5, v.Item1, v.Item2); return Math.Abs(e - v.Item3) < 1 && Math.Abs(n - v.Item4) < 1; });
+    Check("UTM: valori noti", utmOk);
+}
+
+Console.WriteLine("== Geoide (PGM di GeographicLib)");
+{
+    // grigliato sintetico a 1°: N = lat + lon/10 (m), Offset -100, Scale 0.01
+    int gw = 360, gh0 = 181;
+    var ms = new MemoryStream();
+    var head = System.Text.Encoding.ASCII.GetBytes($"P5\n# Offset -100\n# Scale 0.01\n{gw} {gh0}\n65535\n");
+    ms.Write(head);
+    for (int r = 0; r < gh0; r++) for (int c = 0; c < gw; c++)
+    {
+        double lat = 90 - r, lon = c > 180 ? c - 360 : c, n = lat + lon / 10;
+        int v = (int)Math.Round((n + 100) / 0.01);
+        ms.WriteByte((byte)(v >> 8)); ms.WriteByte((byte)(v & 255));
+    }
+    ms.Position = 0;
+    var geo = Geoide.DaPgm(ms, "prova", Geoide.Italia);
+    var nIt = geo.Ondulazione(40.55, 14.24);
+    var salv = new MemoryStream(); geo.Salva(salv); salv.Position = 0; var geo2 = Geoide.Leggi(salv);
+    Check("Geoide: ritaglio e interpolazione", nIt != null && Math.Abs(nIt.Value - (40.55 + 1.424)) < 0.01 && geo.Ondulazione(10, 10) == null
+        && geo2.Ondulazione(40.55, 14.24) is double n2 && Math.Abs(n2 - nIt.Value) < 1e-5 && geo.Colonne < 30, $"{nIt} colonne {geo.Colonne}");
+}
+
+Console.WriteLine("== MGRS");
+{
+    // valori dei test di proj4js/mgrs (MIT)
+    var pm = Mgrs.Leggi("33UXP04");
+    var m1 = Mgrs.Da(48.24949, 16.41450); var m2 = Mgrs.Da(36.2361322, -115.0820944); var m3 = Mgrs.Da(83.62778, -32.66433, 3);
+    var mCapri = Mgrs.Da(40.5506, 14.2426); var back = Mgrs.Leggi(mCapri);
+    Check("MGRS: andata e ritorno", pm is { } q && Math.Abs(q.Lat - 48.24949) < 1e-4 && Math.Abs(q.Lon - 16.41450) < 1e-4 && m1 == "33UXP0500444997" && m2 == "11SPA7234911844"
+        && m3 == "25XEN041865" && Mgrs.Da(48.24949, 16.41450, 0) == "33UXP" && back is { } b && Math.Abs(b.Lat - 40.5506) < 2e-5 && Math.Abs(b.Lon - 14.2426) < 2e-5,
+        $"{pm} {m1} {m2} {m3} {mCapri}");
+}
+
 Console.WriteLine($"\nEsito: {ok} OK, {fail} FALLITI");
 return fail == 0 ? 0 : 1;
