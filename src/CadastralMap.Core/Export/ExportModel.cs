@@ -64,6 +64,12 @@ public sealed class ExportModel
     /// <summary>Barra di scala grafica e freccia del Nord (reticolo UTM) sulla tavola.</summary>
     public bool BarraScala { get; set; } = true;
     public bool FrecciaNord { get; set; } = true;
+    /// <summary>Rilievo DXF orientato (UTM), testi e punti di appoggio.</summary>
+    public List<(List<PointD> Punti, bool Chiusa)> RilievoLinee { get; } = new();
+    public List<(PointD Pos, string Testo)> RilievoTesti { get; } = new();
+    public List<(PointD Pos, string Numero)> Appoggi { get; } = new();
+    /// <summary>Tabella delle superfici (prima riga = intestazione), in un angolo della tavola.</summary>
+    public List<string[]> TabellaSuperfici { get; } = new();
 
     public double WidthM => Extent.Width;
     public double HeightM => Extent.Height;

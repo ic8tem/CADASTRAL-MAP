@@ -183,6 +183,40 @@ public static class PdfExporter
             pdf.EndLayer();
         }
 
+        // ---- Rilievo DXF orientato
+        if (m.RilievoLinee.Count > 0 || m.Appoggi.Count > 0)
+        {
+            var l = pdf.Layer("Rilievo");
+            pdf.BeginLayer(l);
+            pdf.Save();
+            pdf.StrokeColor("#B000B0"); pdf.LineWidth(0.18 * PtPerMm); pdf.NoDash();
+            foreach (var (pts, chiusa) in m.RilievoLinee)
+            {
+                if (pts.Count < 2) continue;
+                var p0 = P(pts[0]); pdf.MoveTo(p0.X, p0.Y);
+                foreach (var q in pts.Skip(1)) { var pq = P(q); pdf.LineTo(pq.X, pq.Y); }
+                if (chiusa) pdf.ClosePath();
+                pdf.Stroke();
+            }
+            string fr = pdf.Font("Helvetica");
+            double sz = 1.6 * PtPerMm / 0.72;
+            pdf.FillColor("#900090");
+            foreach (var (pos, t) in m.RilievoTesti) { var pp = P(pos); pdf.Text(fr, "Helvetica", sz, pp.X, pp.Y, t); }
+            pdf.StrokeColor("#008822"); pdf.LineWidth(0.3 * PtPerMm);
+            string fb = pdf.Font("Helvetica-Bold");
+            foreach (var (pos, n) in m.Appoggi)
+            {
+                var pp = P(pos); double r = 1.5 * PtPerMm;
+                pdf.Rect(pp.X - r, pp.Y - r, 2 * r, 2 * r); pdf.Stroke();
+                pdf.FillColor("#008822"); pdf.Text(fb, "Helvetica-Bold", sz * 1.2, pp.X + r + 1, pp.Y + r, n);
+            }
+            pdf.Restore();
+            pdf.EndLayer();
+        }
+
+        // ---- Tabella delle superfici
+        if (m.TabellaSuperfici.Count > 1) DrawTabella(pdf, m, wPt, hPt);
+
         // ---- Barra di scala e Nord
         DrawScalaENord(pdf, m, wPt, hPt);
 
@@ -191,6 +225,46 @@ public static class PdfExporter
 
         pdf.Restore();
         pdf.WriteTo(output);
+    }
+
+    /// <summary>Tabella delle superfici in alto a sinistra (in alto a destra se lì c'è il cartiglio), sotto le attribuzioni.</summary>
+    private static void DrawTabella(PdfWriter pdf, ExportModel m, double wPt, double hPt)
+    {
+        var righe = m.TabellaSuperfici;
+        int nc = righe.Max(r => r.Length);
+        double sz = 2.0 * PtPerMm / 0.72, pad = 1.2 * PtPerMm, rh = sz * 1.45;
+        var larg = new double[nc];
+        foreach (var r in righe)
+            for (int c = 0; c < r.Length; c++)
+                larg[c] = Math.Max(larg[c], PdfWriter.TextWidth(c == 0 || r == righe[0] ? "Helvetica-Bold" : "Helvetica", r[c], sz) + 2 * pad);
+        double w = larg.Sum(), h = rh * righe.Count + pad;
+        double margin = 4 * PtPerMm;
+        bool sinistra = !(m.CartiglioAttivo && m.AngoloCartiglio == AngoloCartiglio.AltoSinistra);
+        double x0 = sinistra ? margin + 2 : wPt - margin - w - 2 - 12 * PtPerMm, top = hPt - margin - 2;
+        var l = pdf.Layer("Tabella superfici");
+        pdf.BeginLayer(l);
+        pdf.Save();
+        pdf.FillColor("#FFFFFF"); pdf.StrokeColor("#000000"); pdf.LineWidth(0.2 * PtPerMm); pdf.NoDash();
+        pdf.Rect(x0, top - h, w, h); pdf.FillStroke();
+        string fr = pdf.Font("Helvetica"), fb = pdf.Font("Helvetica-Bold");
+        pdf.FillColor("#000000");
+        for (int i = 0; i < righe.Count; i++)
+        {
+            double y = top - pad - rh * (i + 1) + sz * 0.35, x = x0;
+            for (int c = 0; c < righe[i].Length; c++)
+            {
+                bool bold = i == 0 || c == 0;
+                string t = righe[i][c];
+                // numeri allineati a destra
+                double tw = PdfWriter.TextWidth(bold ? "Helvetica-Bold" : "Helvetica", t, sz);
+                double tx = c > 0 && i > 0 ? x + larg[c] - pad - tw : x + pad;
+                pdf.Text(bold ? fb : fr, bold ? "Helvetica-Bold" : "Helvetica", sz, tx, y, t);
+                x += larg[c];
+            }
+            if (i == 0) { pdf.MoveTo(x0, top - pad * 0.5 - rh); pdf.LineTo(x0 + w, top - pad * 0.5 - rh); pdf.Stroke(); }
+        }
+        pdf.Restore();
+        pdf.EndLayer();
     }
 
     /// <summary>Barra di scala grafica (4 tratti alternati) e freccia del Nord, negli angoli lasciati liberi dal cartiglio.</summary>

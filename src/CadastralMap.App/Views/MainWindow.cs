@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -152,7 +153,7 @@ public sealed class MainWindow : Window
         _map.GroundClicked += (e, n, ctrl) => _ = OnMapClick(e, n, ctrl);
         AppServices.Ade.RiservaUsata += () => Dispatcher.UIThread.Post(() =>
             _statoText.Text = "Catasto: non risponde – dati dalla copia sul computer");
-        _map.GroundRightClicked += (e, n) => { if (_map.MisuraAttiva) FineMisura(); else _ = CopyCoords(e, n); };
+        _map.GroundRightClicked += (e, n) => { if (_map.MisuraAttiva) FineMisura(); else MenuMappa(e, n); };
         _map.FondoCambiato += nome => UpdateFotoText(null);
         AppServices.Ade.StatoCambiato += s => Dispatcher.UIThread.Post(() => UpdateStato(s));
 
@@ -176,7 +177,10 @@ public sealed class MainWindow : Window
         };
         KeyDown += (_, e) =>
         {
-            if (e.Key == Key.Escape && _cattura != null) { AnnullaCattura(); e.Handled = true; }
+            if (e.Key == Key.F1) { new GuidaWindow().Show(this); e.Handled = true; }
+            else if (e.Key == Key.S && e.KeyModifiers.HasFlag(KeyModifiers.Control)) { _ = SalvaProgetto(false); e.Handled = true; }
+            else if (e.Key == Key.Escape && _cattura != null) { AnnullaCattura(); e.Handled = true; }
+            else if (e.Key == Key.Escape && _appoggio != null) { FineAppoggio(annulla: true); e.Handled = true; }
             else if (e.Key == Key.Escape && (_map.MisuraAttiva || _map.Misura.Count > 0)) { FineMisura(cancella: true); e.Handled = true; }
         };
         Opened += (_, _) =>
@@ -241,7 +245,16 @@ public sealed class MainWindow : Window
         var row2 = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         row2.Children.Add(new TextBlock { Text = "Catasto:", VerticalAlignment = VerticalAlignment.Center, FontSize = 12 });
         row2.Children.Add(_opacity);
-        row2.Children.Add(bOpt); row2.Children.Add(bSister); row2.Children.Add(bInfo);
+        var bGuida = new Button { Content = "Guida" };
+        ToolTip.SetTip(bGuida, "Guida del programma, per capitoli (F1)");
+        bGuida.Click += (_, _) => new GuidaWindow().Show(this);
+        var bProg = new Button { Content = "Progetto" };
+        ToolTip.SetTip(bProg, "Salva o riapri il lavoro: particelle, vista, rilievo orientato, frazionamento, misure (Ctrl+S salva)");
+        bProg.Click += (_, _) => MenuProgetto(bProg);
+        var bDem = new Button { Content = "DEM" };
+        ToolTip.SetTip(bDem, "Modello del terreno (TINITALY, Copernicus, SRTM): ombreggiatura, curve di livello, profilo e confronto tra modelli");
+        bDem.Click += (_, _) => MenuDem(bDem);
+        row2.Children.Add(bProg); row2.Children.Add(bDem); row2.Children.Add(bOpt); row2.Children.Add(bSister); row2.Children.Add(bGuida); row2.Children.Add(bInfo);
         _btnMisura.Click += (_, _) => AvviaMisura();
         ToolTip.SetTip(_btnMisura, "Distanza, area e perimetro con clic sulla mappa");
         var bVisura = new Button { Content = "Visura online" };
@@ -252,7 +265,10 @@ public sealed class MainWindow : Window
         bOffline.Click += (_, _) => _ = GestisciOffline();
         var row3 = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         row3.Children.Add(new TextBlock { Text = "Strumenti:", VerticalAlignment = VerticalAlignment.Center, FontSize = 12 });
-        row3.Children.Add(_btnMisura); row3.Children.Add(bVisura); row3.Children.Add(bOffline);
+        var bDxf = new Button { Content = "Rilievo DXF…" };
+        ToolTip.SetTip(bDxf, "Sovrappone alla mappa un rilievo in DXF o DWG (coordinate locali, catastali o UTM) orientandolo su tre punti di appoggio, meglio se punti triplici");
+        bDxf.Click += (_, _) => _ = RilievoDxf();
+        row3.Children.Add(_btnMisura); row3.Children.Add(bVisura); row3.Children.Add(bOffline); row3.Children.Add(bDxf); row3.Children.Add(BottoneAiuto("Rilievo DXF"));
         var panel = new StackPanel { Spacing = 6 };
         panel.Children.Add(row1); panel.Children.Add(row2); panel.Children.Add(row3);
         var card = Dialogs.Card(panel, double.NaN);
@@ -326,13 +342,29 @@ public sealed class MainWindow : Window
         ToolTip.SetTip(bZrn, "Rischi, terreno, uso del suolo, quotazioni OMI, vincoli della particella (servizio gratuito Zornade, serve un token personale)");
         bZrn.Click += (_, _) => _ = DatiZornade();
         var selBtns = new WrapPanel { Orientation = Orientation.Horizontal };
-        foreach (var b in new[] { bZoom, bZoomAll, bRemove, bClear, bFraz, bZrn }) { b.Margin = new Thickness(0, 0, 6, 4); b.FontSize = 12; selBtns.Children.Add(b); }
+        foreach (var b in new[] { bZoom, bZoomAll, bRemove, bClear, bFraz, BottoneAiuto("Frazionamento"), bZrn }) { b.Margin = new Thickness(0, 0, 6, 4); b.FontSize = 12; selBtns.Children.Add(b); }
 
         var p = new StackPanel { Spacing = 6 };
         p.Children.Add(Dialogs.Title("Ricerca catastale"));
         p.Children.Add(_comuneBox);
         p.Children.Add(fpRow);
         p.Children.Add(btnRow);
+        // elenco di particelle, indirizzo, ricerche recenti, preferiti
+        var bElenco = new Button { Content = "Elenco…", FontSize = 12 };
+        ToolTip.SetTip(bElenco, "Incolla un elenco di particelle (es. 4/123, 4/124, 7/12) e selezionale tutte");
+        bElenco.Click += (_, _) => _ = CercaElenco();
+        var bIndirizzo = new Button { Content = "Indirizzo…", FontSize = 12 };
+        ToolTip.SetTip(bIndirizzo, "Cerca una via e un civico e mostra la particella in quel punto (OpenStreetMap)");
+        bIndirizzo.Click += (_, _) => _ = CercaIndirizzo();
+        var bRecenti = new Button { Content = "Recenti", FontSize = 12 };
+        ToolTip.SetTip(bRecenti, "Ultime particelle cercate");
+        bRecenti.Click += (_, _) => MenuRecenti(bRecenti);
+        var bPref = new Button { Content = "Preferiti", FontSize = 12 };
+        ToolTip.SetTip(bPref, "Particelle e zone di lavoro salvate con un nome");
+        bPref.Click += (_, _) => MenuPreferiti(bPref);
+        var altriRow = new WrapPanel { Orientation = Orientation.Horizontal };
+        foreach (var b in new[] { bElenco, bIndirizzo, bRecenti, bPref }) { b.Margin = new Thickness(0, 0, 6, 0); altriRow.Children.Add(b); }
+        p.Children.Add(altriRow);
         p.Children.Add(_searchStatus);
         p.Children.Add(new Separator());
         p.Children.Add(Dialogs.Label("Particelle selezionate (Ctrl+clic sulla mappa per aggiungere o togliere)"));
@@ -397,7 +429,7 @@ public sealed class MainWindow : Window
         expPanel.Children.Add(_dxfBaricentro);
         var bCassini = new Button { Content = "Cassini-Soldner: punti fiduciali…", FontSize = 12, HorizontalAlignment = HorizontalAlignment.Stretch };
         bCassini.Click += (_, _) => OpenCassini();
-        expPanel.Children.Add(bCassini);
+        expPanel.Children.Add(ConAiuto(bCassini, "Coordinate catastali"));
         var bCxf = new Button { Content = "Carica fogli CXF (facoltativo)…", FontSize = 12, HorizontalAlignment = HorizontalAlignment.Stretch };
         ToolTip.SetTip(bCxf, "File CXF scaricati gratis dal servizio \"Consultazione dei fogli di mappa catastale\" dell'Agenzia delle Entrate: aggiungono i punti fiduciali e l'aggancio automatico alle coordinate catastali.");
         bCxf.Click += (_, _) => _ = CaricaCxf();
@@ -420,15 +452,15 @@ public sealed class MainWindow : Window
         var bOi = new Button { Content = "Originali d'impianto…", FontSize = 12, HorizontalAlignment = HorizontalAlignment.Stretch };
         ToolTip.SetTip(bOi, "Mappe storiche dell'impianto (JPG + JGW dell'Agenzia): caricarle, vederle, nasconderle");
         bOi.Click += (_, _) => _ = GestisciOriginali();
-        expPanel.Children.Add(bOi);
+        expPanel.Children.Add(ConAiuto(bOi, "Originali d'impianto"));
         var bRil = new Button { Content = "Rilievo sui punti fiduciali (CSV, Pregeo)…", FontSize = 12, HorizontalAlignment = HorizontalAlignment.Stretch };
         ToolTip.SetTip(bRil, "Rototraslazione ai minimi quadrati di un rilievo sui fiduciali della TAF: CSV (nome;x;y;z;note) o libretto Pregeo (.dat, PDF di Pregeo)");
         bRil.Click += (_, _) => _ = RilievoSuFiduciali();
         var bTaf = new Button { Content = "Punti fiduciali TAF (Agenzia)…", FontSize = 12, HorizontalAlignment = HorizontalAlignment.Stretch };
         ToolTip.SetTip(bTaf, "Tabella Attuale dei punti Fiduciali: le coordinate ufficiali di tutti i fiduciali della provincia, gratuita e aggiornata ogni mese dall'Agenzia delle Entrate.");
         bTaf.Click += (_, _) => _ = GestisciTaf();
-        expPanel.Children.Add(bTaf);
-        expPanel.Children.Add(bRil);
+        expPanel.Children.Add(ConAiuto(bTaf, "Punti fiduciali"));
+        expPanel.Children.Add(ConAiuto(bRil, "Rilievo sui punti fiduciali"));
         exp.Content = expPanel;
 
         var btns = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), ColumnSpacing = 6 };
@@ -625,6 +657,57 @@ public sealed class MainWindow : Window
         _searchStatus.Text = $"Coordinate UTM copiate negli appunti: {text}";
     }
 
+    /// <summary>Miglioria proposta da Claude: coordinate del punto in tutti i sistemi, con l'ondulazione del geoide EGM2008.</summary>
+    private async Task InfoPunto(double e, double n)
+    {
+        int z = _map.View.Zone;
+        var (la, lo) = Crs.FromUtm(z, e, n);
+        var inv = CultureInfo.InvariantCulture;
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine($"Gradi (ETRF2000): {la.ToString("0.000000", inv)}, {lo.ToString("0.000000", inv)}");
+        sb.AppendLine($"UTM fuso {z} (ETRF2000): E {e.ToString("0.00", inv)}  N {n.ToString("0.00", inv)}");
+        try { sb.AppendLine($"MGRS: {Mgrs.Da(la, lo)}"); } catch (ArgumentOutOfRangeException) { }
+        var cache = new Dictionary<string, (Helmert2D, int)?>();
+        if (_comune != null && int.TryParse(_foglioBox.Text?.Trim(), out var fg) && AggancioPer(_comune.Codice, fg, cache) is { } ag)
+        {
+            var (ue, un) = Crs.ToUtm(ag.Zona, la, lo); var (ec, nc) = ag.H.Applica(ue, un);
+            sb.AppendLine($"Catastali (Cassini-Soldner, foglio {fg}): Y {ec.ToString("0.00", inv)}  X {nc.ToString("0.00", inv)}");
+        }
+        if (_map.Dem is { } dm && dm.Quota(la, lo) is double qd) sb.AppendLine($"Quota dal DEM {dm.Nome}: {qd.ToString("0.0", inv)} m ({Dem.NomeRiferimento(dm.Riferimento)})");
+        var geo = GeoideService.Corrente;
+        if (geo?.Ondulazione(la, lo) is double nGeo)
+            sb.AppendLine($"\nOndulazione del geoide EGM2008: N = {nGeo.ToString("0.00", inv)} m\nquota sul livello del mare ≈ quota ellissoidica GNSS − {nGeo.ToString("0.00", inv)} m\n(il geoide ufficiale italiano ITALGEO2005 dell'IGM può differire di qualche decimetro)");
+        else sb.AppendLine("\nGeoide EGM2008 non ancora scaricato.");
+        var r = await Dialogs.Ask(this, "Coordinate del punto", sb.ToString(), "Copia", geo == null ? "Scarica il geoide EGM2008…" : "Carica un altro geoide (.pgm/.zip)…", "Chiudi");
+        if (r == "Copia") { var cb = TopLevel.GetTopLevel(this)?.Clipboard; if (cb != null) await cb.SetTextAsync(sb.ToString()); }
+        else if (r == "Scarica il geoide EGM2008…")
+        {
+            try
+            {
+                var g = await GeoideService.ScaricaEgm2008Async(new Progress<string>(x => _searchStatus.Text = x), CancellationToken.None);
+                _searchStatus.Text = $"Geoide {g.Nome} pronto (ritaglio dell'Italia).";
+                await InfoPunto(e, n);
+            }
+            catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or IOException or InvalidDataException or TaskCanceledException)
+            {
+                _searchStatus.Text = "";
+                await Dialogs.Info(this, "Geoide", "Download non riuscito: " + ex.Message + $"\n\nPuoi scaricare a mano egm2008-2_5.zip da GeographicLib ({GeoideService.UrlEgm2008}) e caricarlo da qui.");
+            }
+        }
+        else if (r != null && r.StartsWith("Carica"))
+        {
+            var fs = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "Geoide (grigliato PGM di GeographicLib)",
+                FileTypeFilter = new[] { new FilePickerFileType("Geoide PGM") { Patterns = new[] { "*.pgm", "*.zip" } } },
+            });
+            var pth = fs.FirstOrDefault()?.TryGetLocalPath();
+            if (pth == null) return;
+            try { var g = await Task.Run(() => GeoideService.DaFile(pth)); _searchStatus.Text = $"Geoide {g.Nome} caricato."; }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or FormatException or EndOfStreamException) { await Dialogs.Info(this, "Geoide", "File non valido: " + ex.Message); }
+        }
+    }
+
     // ================================================================== ricerca
 
     private void SetComune(Comune c)
@@ -694,12 +777,205 @@ public sealed class MainWindow : Window
             _map.Identificata = null;
             FitTo(new[] { p });
             _searchStatus.Text = $"Trovata: {c.Nome} Fg. {foglio.Ref!.FoglioLabel} part. {p.Label}";
+            RicordaRicerca(c.Codice, sez, foglioText, partText);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
             _searchStatus.Text = ex.Message;
         }
+    }
+
+    private void RicordaRicerca(string comune, string sez, string foglio, string part)
+    {
+        string k = $"{comune}|{sez}|{foglio.Trim()}|{part.Trim()}";
+        S.UltimeRicerche.RemoveAll(x => string.Equals(x, k, StringComparison.OrdinalIgnoreCase));
+        S.UltimeRicerche.Insert(0, k);
+        if (S.UltimeRicerche.Count > 20) S.UltimeRicerche.RemoveRange(20, S.UltimeRicerche.Count - 20);
+        S.Save();
+    }
+
+    /// <summary>Cerca più particelle dello stesso comune: "4/123, 4/124", una per riga o "foglio particella".</summary>
+    private async Task CercaElenco()
+    {
+        var c = _comune ?? AppServices.Comuni.Resolve(_comuneBox.Text ?? "");
+        if (c == null) { await Dialogs.Info(this, "Elenco di particelle", "Scegli prima il comune."); return; }
+        var t = await Dialogs.Input(this, "Elenco di particelle",
+            $"Particelle di {c.Nome}: foglio/particella separate da virgole o una per riga (es. 4/123, 4/124, 7/12). Per il foglio già scritto nella ricerca basta il numero di particella.",
+            "", multiriga: true);
+        if (string.IsNullOrWhiteSpace(t)) return;
+        string sez = _sezioneBox.IsVisible ? (_sezioneBox.SelectedItem as string ?? "") : "";
+        var voci = new List<(string F, string P)>();
+        foreach (var tok in t.Split(new[] { ',', ';', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(tok.Trim(), @"^(?:(\w+)\s*[/\- ]\s*)?(\w+)$");
+            if (!m.Success) continue;
+            string f = m.Groups[1].Success ? m.Groups[1].Value : (_foglioBox.Text ?? "").Trim();
+            if (f.Length == 0) continue;
+            voci.Add((f, m.Groups[2].Value));
+        }
+        if (voci.Count == 0) { await Dialogs.Info(this, "Elenco di particelle", "Nessuna particella riconosciuta (es. 4/123)."); return; }
+        var ct = NewSearchCts();
+        var trovate = new List<CadFeature>(); var errori = new List<string>();
+        int i = 0;
+        foreach (var (f, pa) in voci)
+        {
+            i++;
+            _searchStatus.Text = $"Cerco {i}/{voci.Count}: foglio {f} particella {pa}…";
+            try
+            {
+                var (p, _) = await Task.Run(() => AppServices.Catasto.TrovaParticellaAsync(c, sez, f, pa, ct, null, false), ct);
+                AddSelection(p); trovate.Add(p); RicordaRicerca(c.Codice, sez, f, pa);
+            }
+            catch (OperationCanceledException) { return; }
+            catch (Exception ex) { errori.Add($"{f}/{pa}: {ex.Message}"); }
+        }
+        if (trovate.Count > 0) FitTo(trovate);
+        _searchStatus.Text = $"Selezionate {trovate.Count} di {voci.Count} particelle.";
+        if (errori.Count > 0) await Dialogs.Info(this, "Elenco di particelle", "Non trovate:\n" + string.Join("\n", errori.Take(30)));
+    }
+
+    private static readonly System.Net.Http.HttpClient Geocoder = CreaGeocoder();
+    private static System.Net.Http.HttpClient CreaGeocoder()
+    {
+        var h = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+        h.DefaultRequestHeaders.UserAgent.ParseAdd("CADASTRAL-MAP/1.0 (+https://github.com/ic8tem/CADASTRAL-MAP)");
+        return h;
+    }
+
+    /// <summary>Indirizzo → punto (Nominatim di OpenStreetMap) → particella in quel punto.</summary>
+    private async Task CercaIndirizzo()
+    {
+        var c = _comune ?? AppServices.Comuni.Resolve(_comuneBox.Text ?? "");
+        var t = await Dialogs.Input(this, "Ricerca per indirizzo", "Via e numero civico" + (c != null ? $" (nel comune di {c.Nome})" : ", comune") +
+            ",\noppure coordinate in gradi (40.5506, 14.2426) o un riferimento MGRS (33TVE 35870 89146):", "");
+        if (string.IsNullOrWhiteSpace(t)) return;
+        (string Nome, double Lat, double Lon)? diretto = null;
+        // Miglioria proposta da Claude: coordinate geografiche o MGRS al posto dell'indirizzo
+        var mg = System.Text.RegularExpressions.Regex.Match(t.Trim(), @"^(-?\d{1,2}(?:\.\d+)?)\s*[,;\s]\s*(-?\d{1,3}(?:\.\d+)?)$");
+        if (mg.Success) diretto = (t.Trim(), double.Parse(mg.Groups[1].Value, CultureInfo.InvariantCulture), double.Parse(mg.Groups[2].Value, CultureInfo.InvariantCulture));
+        else if (Mgrs.Leggi(t) is { } pm) diretto = ("MGRS " + t.Trim().ToUpperInvariant(), pm.Lat, pm.Lon);
+        if (diretto is { } dd) { await VaiAlPunto(dd); return; }
+        string q = c != null && !t.Contains(c.Nome, StringComparison.OrdinalIgnoreCase) ? $"{t}, {c.Nome}" : t;
+        _searchStatus.Text = "Cerco l'indirizzo (OpenStreetMap)…";
+        var ris = new List<(string Nome, double Lat, double Lon)>();
+        try
+        {
+            var url = "https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=it&limit=6&q=" + Uri.EscapeDataString(q);
+            using var doc = System.Text.Json.JsonDocument.Parse(await Geocoder.GetStringAsync(url));
+            foreach (var el in doc.RootElement.EnumerateArray())
+                ris.Add((el.GetProperty("display_name").GetString() ?? "",
+                         double.Parse(el.GetProperty("lat").GetString()!, CultureInfo.InvariantCulture), double.Parse(el.GetProperty("lon").GetString()!, CultureInfo.InvariantCulture)));
+        }
+        catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or TaskCanceledException or System.Text.Json.JsonException or FormatException)
+        {
+            _searchStatus.Text = "";
+            await Dialogs.Info(this, "Ricerca per indirizzo", "Il servizio di ricerca degli indirizzi non risponde: riprova più tardi.");
+            return;
+        }
+        _searchStatus.Text = "";
+        if (ris.Count == 0) { await Dialogs.Info(this, "Ricerca per indirizzo", "Indirizzo non trovato."); return; }
+        var scelta = ris[0];
+        if (ris.Count > 1)
+        {
+            var nomi = ris.Select((r, i) => $"{i + 1}. {r.Nome}").ToList();
+            var sc = await Dialogs.Scelte(this, "Ricerca per indirizzo", "Più risultati: scegli quello giusto.", Array.Empty<(string, bool, bool)>(), "Indirizzo:", nomi, 0);
+            if (sc is not { } s0) return;
+            scelta = ris[Math.Max(0, s0.Voce)];
+        }
+        await VaiAlPunto(scelta);
+    }
+
+    private async Task VaiAlPunto((string Nome, double Lat, double Lon) scelta)
+    {
+        _map.View.SetCenterLatLon(scelta.Lat, scelta.Lon);
+        _map.View.SetMpp(0.25);
+        _map.Refresh();
+        _searchStatus.Text = "Identifico la particella…";
+        var (p, _) = await Task.Run(() => AppServices.Ade.IdentifyAsync(scelta.Lon, scelta.Lat, CancellationToken.None));
+        if (p == null) { _searchStatus.Text = "Indirizzo trovato, ma nessuna particella nel punto (può essere sulla strada): clicca sulla particella."; return; }
+        _map.Identificata = p;
+        _map.InvalidateVisual();
+        _searchStatus.Text = $"{scelta.Nome}: Fg. {p.Ref?.FoglioLabel} part. {p.Label} (la posizione degli indirizzi è indicativa). Ctrl+clic per aggiungerla alla selezione.";
+    }
+
+    private void MenuRecenti(Control dove)
+    {
+        var voci = new List<Control>();
+        foreach (var k in S.UltimeRicerche)
+        {
+            var c = k.Split('|');
+            if (c.Length < 4) continue;
+            var com = AppServices.Comuni.ByCode(c[0]);
+            if (com == null) continue;
+            var mi = new MenuItem { Header = $"{com.Nome} – Fg. {c[2]} part. {c[3]}" };
+            mi.Click += (_, _) => { SetComune(com); _comuneBox.Text = com.Nome; _foglioBox.Text = c[2]; _partBox.Text = c[3]; _ = Search(add: false, bypass: false); };
+            voci.Add(mi);
+        }
+        if (voci.Count == 0) voci.Add(new MenuItem { Header = "Nessuna ricerca recente", IsEnabled = false });
+        else
+        {
+            var cancella = new MenuItem { Header = "Svuota l'elenco" };
+            cancella.Click += (_, _) => { S.UltimeRicerche.Clear(); S.Save(); };
+            voci.Add(new Separator()); voci.Add(cancella);
+        }
+        new ContextMenu { ItemsSource = voci, Placement = PlacementMode.Bottom }.Open(dove);
+    }
+
+    private void MenuPreferiti(Control dove)
+    {
+        var voci = new List<Control>();
+        var salva = new MenuItem { Header = "Salva la selezione e la vista come preferito…" };
+        salva.Click += async (_, _) =>
+        {
+            var nome = await Dialogs.Input(this, "Preferiti", "Nome del preferito (es. Pratica Rossi, Marina Grande):",
+                _sel.Count > 0 ? $"Fg. {_sel[0].F.Ref?.FoglioLabel} part. {string.Join("-", _sel.Select(x => x.F.Label))}" : "");
+            if (string.IsNullOrWhiteSpace(nome)) return;
+            var (lat, lon) = _map.View.CenterLatLon;
+            S.Preferiti.RemoveAll(x => string.Equals(x.Nome, nome.Trim(), StringComparison.OrdinalIgnoreCase));
+            S.Preferiti.Add(new Preferito
+            {
+                Nome = nome.Trim(), Comune = _comune?.Codice ?? _sel.FirstOrDefault()?.F.Ref?.CodiceComune ?? "",
+                Particelle = _sel.Select(x => $"{x.F.Ref?.Sezione}|{x.F.Ref?.FoglioLabel}|{x.F.Label}").ToList(),
+                Lat = lat, Lon = lon, Mpp = _map.View.Mpp,
+            });
+            S.Save();
+            _searchStatus.Text = $"Preferito \"{nome.Trim()}\" salvato.";
+        };
+        voci.Add(salva);
+        if (S.Preferiti.Count > 0) voci.Add(new Separator());
+        foreach (var pf in S.Preferiti.OrderBy(x => x.Nome, StringComparer.CurrentCulture).ToList())
+        {
+            var mi = new MenuItem { Header = pf.Nome + (pf.Particelle.Count > 0 ? $" ({pf.Particelle.Count} part.)" : "") };
+            var apri = new MenuItem { Header = "Apri" };
+            apri.Click += (_, _) => _ = ApriPreferito(pf);
+            var togli = new MenuItem { Header = "Elimina" };
+            togli.Click += (_, _) => { S.Preferiti.Remove(pf); S.Save(); };
+            mi.ItemsSource = new Control[] { apri, togli };
+            voci.Add(mi);
+        }
+        new ContextMenu { ItemsSource = voci, Placement = PlacementMode.Bottom }.Open(dove);
+    }
+
+    private async Task ApriPreferito(Preferito pf)
+    {
+        var com = AppServices.Comuni.ByCode(pf.Comune);
+        if (com != null) { SetComune(com); _comuneBox.Text = com.Nome; }
+        _map.View.SetCenterLatLon(pf.Lat, pf.Lon);
+        if (pf.Mpp > 0) _map.View.SetMpp(pf.Mpp);
+        _map.Refresh();
+        if (com == null || pf.Particelle.Count == 0) return;
+        _sel.Clear();
+        var ct = NewSearchCts();
+        foreach (var k in pf.Particelle)
+        {
+            var c = k.Split('|');
+            if (c.Length < 3) continue;
+            try { var (p, _) = await Task.Run(() => AppServices.Catasto.TrovaParticellaAsync(com, c[0], c[1], c[2], ct, null, false), ct); AddSelection(p); }
+            catch (OperationCanceledException) { return; }
+            catch (Exception ex) { CrashLog.Write(ex); }
+        }
+        _searchStatus.Text = $"Preferito \"{pf.Nome}\": {_sel.Count} particelle.";
     }
 
     private void AddSelection(CadFeature f)
@@ -742,10 +1018,19 @@ public sealed class MainWindow : Window
     private async Task OnMapClick(double e, double n, bool ctrl)
     {
         if (_cattura != null) { await CatturaSuMappa(e, n); return; }
+        if (_confrontoSuperfici) { _confrontoSuperfici = false; await ConfrontaSuperfici(e, n); return; }
+        if (_appoggio != null) { await ClicAppoggio(e, n); return; }
         if (_map.MisuraAttiva)
         {
+            // aggancio (osnap): primo punto per chiudere l'area, vertici della mappa se attivo
+            if (_dopoMisura == null && _map.Aggancio(_map.SchermoDaUtm(e, n)) is { } ag)
+            {
+                if (ag.Tipo == 1) { FineMisura(); return; }
+                (e, n) = (ag.E, ag.N);
+            }
             _map.Misura.Add((e, n)); _map.InvalidateVisual();
-            if (_dopoMisura != null && _map.Misura.Count == 2) { var k = _dopoMisura; _dopoMisura = null; FineMisura(); await k(); return; }
+            if (_dopoMisura == null && _map.AgganciaMappa) _ = AggiornaVerticiAggancio(false);
+            if (_dopoMisura != null && _map.Misura.Count >= _puntiDopoMisura) { var k = _dopoMisura; _dopoMisura = null; FineMisura(); await k(); return; }
             AggiornaTestoMisura(); return;
         }
         if (_map.FiducialeVicino(_map.SchermoDaUtm(e, n)) is int ipf and >= 0) { await MostraFiduciale(ipf); return; }
@@ -821,13 +1106,13 @@ public sealed class MainWindow : Window
 
     // ================================================================== esportazione
 
-    private ExportRequest? BuildRequest(int scala)
+    private ExportRequest? BuildRequest(int scala, BBox? estensione = null)
     {
         var src = _map.SorgenteFondo();
         return new ExportRequest
         {
             Zone = _map.View.Zone,
-            Extent = _map.View.Extent,
+            Extent = estensione ?? _map.View.Extent,
             Scala = scala,
             Stili = S.Stile,
             Selezione = _sel.Select(s => s.F).ToList(),
@@ -925,8 +1210,25 @@ public sealed class MainWindow : Window
     {
         var scala = CurrentScale();
         if (scala == null) { await Dialogs.Info(this, "Scala", "Inserisci una scala valida (da 1 a 5.000)."); return; }
-        if (!await PreChecks(scala.Value, pdf: true)) return;
-        var req = BuildRequest(scala.Value)!;
+        // estratto di mappa: elementi da aggiungere a richiesta e formato fisso del foglio
+        var opz = await Dialogs.Scelte(this, "Estratto di mappa in PDF", "Cosa aggiungere alla tavola:", new[]
+        {
+            ("Rilievo DXF orientato e punti di appoggio", _pdfRilievo, _rilievo != null),
+            ("Tabella delle superfici (particelle selezionate e parti del frazionamento)", _pdfTabella, _sel.Count > 0 || _ultimoFraz != null),
+            ("Formato fisso: la tavola ha la misura del foglio, centrata sulla vista", _pdfFormato, true),
+        }, "Formato:", FormatiFissi, _pdfFormatoVoce);
+        if (opz is not { } o) return;
+        (_pdfRilievo, _pdfTabella, _pdfFormato, _pdfFormatoVoce) = (o.Scelte[0] && _rilievo != null, o.Scelte[1], o.Scelte[2], Math.Max(0, o.Voce));
+        BBox? estFisso = null;
+        if (_pdfFormato)
+        {
+            var (wmm, hmm) = _pdfFormatoVoce switch { 1 => (297.0, 210.0), 2 => (297.0, 420.0), 3 => (420.0, 297.0), _ => (210.0, 297.0) };
+            var ex = _map.View.Extent;
+            double cxm = (ex.MinX + ex.MaxX) / 2, cym = (ex.MinY + ex.MaxY) / 2, wm = wmm / 1000 * scala.Value, hm = hmm / 1000 * scala.Value;
+            estFisso = new BBox(cxm - wm / 2, cym - hm / 2, cxm + wm / 2, cym + hm / 2);
+        }
+        else if (!await PreChecks(scala.Value, pdf: true)) return;
+        var req = BuildRequest(scala.Value, estFisso)!;
         var path = await AskSavePath("Esporta PDF in scala", "pdf", ExportService.NomeSuggerito(req.Selezione, scala.Value));
         if (path == null) return;
         _exportCts = new CancellationTokenSource();
@@ -956,10 +1258,35 @@ public sealed class MainWindow : Window
         }
     }
 
-    /// <summary>Estratto di mappa: originali d'impianto visibili sotto la mappa e linee di frazionamento sopra.</summary>
+    private static readonly string[] FormatiFissi = { "A4 verticale", "A4 orizzontale", "A3 verticale", "A3 orizzontale" };
+    private bool _pdfRilievo = true, _pdfTabella, _pdfFormato;
+    private int _pdfFormatoVoce;
+
+    /// <summary>Estratto di mappa: originali d'impianto visibili sotto la mappa e linee di frazionamento sopra, rilievo e tabella a richiesta.</summary>
     private void AggiungiAlModelloPdf(ExportModel model)
     {
         PointD U((double Lat, double Lon) g) { var (e, n) = Crs.ToUtm(model.Zone, g.Lat, g.Lon); return new PointD(e, n); }
+        var it = CultureInfo.GetCultureInfo("it-IT");
+        if (_pdfRilievo && _rilievo is { } ril && _map.RilievoDxf is { } rd)
+        {
+            foreach (var l in rd.Linee) model.RilievoLinee.Add((l.Punti.Select(q => U((q.Y, q.X))).ToList(), l.Chiusa));
+            foreach (var t in rd.Testi.Take(3000)) model.RilievoTesti.Add((U((t.P.Y, t.P.X)), t.Valore));
+            for (int i = 0; i < ril.Coppie.Count; i++) model.Appoggi.Add((U(ril.Gradi(ril.Coppie[i].Mappa)), $"A{i + 1}"));
+        }
+        if (_pdfTabella)
+        {
+            model.TabellaSuperfici.Add(new[] { "Particella", "Superficie dalla mappa (m²)" });
+            foreach (var sItem in _sel)
+            {
+                var polys = ExportService.ToUtm(sItem.F, model.Zone);
+                if (polys.Count == 0) continue;
+                double kk = MapControl.ScalaUtm(polys[0].Bounds.MinX);
+                double area = polys.Sum(p => p.Area()) / (kk * kk);
+                model.TabellaSuperfici.Add(new[] { $"Fg. {sItem.F.Ref?.FoglioLabel} part. {sItem.F.Label}", area.ToString("N2", it) });
+            }
+            if (_ultimoFraz is { } fz)
+                foreach (var (n, a) in fz.Parti) model.TabellaSuperfici.Add(new[] { $"Part. {fz.Particella} – parte {n}", a.ToString("N2", it) });
+        }
         if (S.MostraOriginali)
         {
             model.OpacitaOriginali = S.OpacitaOriginaliPercento / 100.0;
@@ -1407,6 +1734,911 @@ public sealed class MainWindow : Window
 
     // ------------------------------------------------------------------ misura, visura, copia sul computer
 
+    /// <summary>Pulsante "?" che apre la guida al capitolo indicato.</summary>
+    private Button BottoneAiuto(string capitolo)
+    {
+        var b = new Button { Content = "?", FontWeight = FontWeight.Bold, MinWidth = 28, Padding = new Thickness(6, 2), HorizontalContentAlignment = HorizontalAlignment.Center };
+        ToolTip.SetTip(b, "Guida: " + capitolo);
+        b.Click += (_, _) => new GuidaWindow(capitolo).Show(this);
+        return b;
+    }
+
+    /// <summary>Il controllo con accanto il pulsante "?" della guida.</summary>
+    private Control ConAiuto(Control c, string capitolo)
+    {
+        var g = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        var b = BottoneAiuto(capitolo);
+        b.Margin = new Thickness(4, 0, 0, 0);
+        Grid.SetColumn(b, 1);
+        g.Children.Add(c); g.Children.Add(b);
+        return g;
+    }
+
+    /// <summary>Contorni della riga 7 portati in gradi con le posizioni dei punti già calcolate (i vertici mancanti si saltano).</summary>
+    private static List<(List<(double Lat, double Lon)> Punti, string Linea)> ContorniSullaMappa(List<Pregeo.Contorno> contorni, Dictionary<string, (double Lat, double Lon)> pos)
+    {
+        var l = new List<(List<(double Lat, double Lon)>, string)>();
+        foreach (var c in contorni)
+        {
+            var pts = c.Vertici.Where(pos.ContainsKey).Select(v => pos[v]).ToList();
+            if (pts.Count >= 2) l.Add((pts, c.Linea));
+        }
+        return l;
+    }
+
+    // ======================================================================= DEM (Miglioria proposta da Claude)
+
+    private Dem? _dem2;
+
+    private void MenuDem(Control dove)
+    {
+        var voci = new List<Control>();
+        var carica = new MenuItem { Header = "Carica un DEM (TINITALY, Copernicus, SRTM, .asc/.tif/.hgt/.zip)…" };
+        carica.Click += async (_, _) => { var d = await ScegliDem("Modello digitale del terreno"); if (d != null) { _map.Dem = d; _map.InvalidaDem(); _searchStatus.Text = DescriviDem(d); } };
+        voci.Add(carica);
+        if (_map.Dem is { } dem)
+        {
+            var ombra = new MenuItem { Header = "Ombreggiatura", ToggleType = MenuItemToggleType.CheckBox, IsChecked = _map.DemOmbra };
+            ombra.Click += (_, _) => { _map.DemOmbra = !_map.DemOmbra; _map.InvalidaDem(); };
+            var curve = new MenuItem { Header = $"Curve di livello (ogni {_map.EquidistanzaEffettiva():0.#} m, marcate ogni {_map.EquidistanzaEffettiva() * 5:0.#} m)", ToggleType = MenuItemToggleType.CheckBox, IsChecked = _map.DemCurve };
+            curve.Click += (_, _) => { _map.DemCurve = !_map.DemCurve; _map.InvalidaDem(); };
+            var eqm = new MenuItem { Header = "Equidistanza" };
+            var eqv = new List<Control>();
+            foreach (var v in new[] { 0.0, 1, 2, 5, 10, 25, 50, 100 })
+            {
+                var mi = new MenuItem { Header = v == 0 ? "Automatica secondo la scala" : $"{v} m", ToggleType = MenuItemToggleType.Radio, IsChecked = _map.DemEquidistanza == v };
+                mi.Click += (_, _) => { _map.DemEquidistanza = v; _map.InvalidaDem(); };
+                eqv.Add(mi);
+            }
+            eqm.ItemsSource = eqv;
+            var opac = new MenuItem { Header = "Intensità dell'ombreggiatura" };
+            opac.ItemsSource = new[] { 0.3, 0.55, 0.8 }.Select(v => { var mi = new MenuItem { Header = $"{v * 100:0}%", ToggleType = MenuItemToggleType.Radio, IsChecked = Math.Abs(_map.OpacitaDem - v) < 0.01 }; mi.Click += (_, _) => { _map.OpacitaDem = v; _map.InvalidaDem(); }; return mi; }).ToList();
+            var prof = new MenuItem { Header = "Profilo lungo l'ultima linea misurata", IsEnabled = _map.MisureSalvate.Any(m => !m.Area) };
+            prof.Click += (_, _) => _ = ProfiloDem(false);
+            var conf = new MenuItem { Header = _dem2 == null ? "Confronta con un secondo DEM…" : $"Confronta con {_dem2.Nome}" };
+            conf.Click += (_, _) => _ = ConfrontaDem();
+            var info = new MenuItem { Header = "Informazioni sul DEM…" };
+            info.Click += (_, _) => _ = Dialogs.Info(this, "DEM", DescriviDem(dem) + (_dem2 != null ? "\n\nSecondo DEM: " + DescriviDem(_dem2) : "") + "\n\n" + CitazioniDem);
+            var togli = new MenuItem { Header = "Togli il DEM" };
+            togli.Click += (_, _) => { _map.Dem = null; _dem2 = null; _map.InvalidaDem(); };
+            voci.AddRange(new Control[] { new Separator(), ombra, curve, eqm, opac, new Separator(), prof, conf, new Separator(), info, togli });
+        }
+        new ContextMenu { ItemsSource = voci, Placement = PlacementMode.Bottom }.Open(dove);
+    }
+
+    private const string CitazioniDem =
+        "Citazioni: TINITALY – Tarquini S. et al. (2023), TINITALY, a digital elevation model of Italy with a 10 meters cell size (Version 1.1), INGV, " +
+        "https://doi.org/10.13127/tinitaly/1.1 (CC BY 4.0). Copernicus DEM GLO-30 – © DLR e.V. 2010-2014 e © Airbus Defence and Space GmbH 2014-2018, " +
+        "fornito nell'ambito del programma COPERNICUS dall'Unione europea e dall'ESA. SRTM – NASA/USGS. Geoidi EGM96 ed EGM2008 – NGA, griglie di GeographicLib.";
+
+    private static string DescriviDem(Dem d)
+    {
+        var (lo0, la0, lo1, la1) = d.Ingombro();
+        var inv = CultureInfo.InvariantCulture;
+        int validi = d.Z.Count(v => !float.IsNaN(v));
+        return $"{d.Nome}: {d.Nx}×{d.Ny} celle da {d.PassoMetri:0.#} m, " + (d.ZonaUtm > 0 ? $"UTM {d.ZonaUtm}N" : "coordinate geografiche") +
+               $", {Dem.NomeRiferimento(d.Riferimento)}; da {la0.ToString("0.000", inv)},{lo0.ToString("0.000", inv)} a {la1.ToString("0.000", inv)},{lo1.ToString("0.000", inv)}" +
+               (validi > 0 ? $"; quote da {d.Z.Where(v => !float.IsNaN(v)).Min():0.#} a {d.Z.Where(v => !float.IsNaN(v)).Max():0.#} m" : "; nessuna quota valida");
+    }
+
+    private async Task<Dem?> ScegliDem(string titolo)
+    {
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = titolo,
+            FileTypeFilter = new[] { new FilePickerFileType("DEM (GeoTIFF, ESRI ASCII, SRTM .hgt, zip)") { Patterns = new[] { "*.tif", "*.tiff", "*.asc", "*.hgt", "*.zip" } } },
+        });
+        var path = files.FirstOrDefault()?.TryGetLocalPath();
+        if (path == null) return null;
+        Dem d;
+        try { d = await Task.Run(() => Dem.Leggi(path, 32)); }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or FormatException or ArgumentException or IndexOutOfRangeException)
+        { await Dialogs.Info(this, "DEM", "File non letto: " + ex.Message); return null; }
+        // riferimento delle quote: proposto dal tipo di file, modificabile
+        var nomi = new[] { RiferimentoQuote.OrtometricaItalia, RiferimentoQuote.Egm2008, RiferimentoQuote.Egm96, RiferimentoQuote.Ellissoidica, RiferimentoQuote.Sconosciuto };
+        var sc = await Dialogs.Scelte(this, "DEM", DescriviDem(d) + "\n\nA cosa sono riferite le quote? (TINITALY: ortometriche italiane; Copernicus: EGM2008; SRTM: EGM96)",
+            Array.Empty<(string, bool, bool)>(), "Quote riferite a:", nomi.Select(Dem.NomeRiferimento).ToList(), Array.IndexOf(nomi, d.Riferimento));
+        if (sc is not { } s) return null;
+        d.Riferimento = nomi[Math.Max(0, s.Voce)];
+        return d;
+    }
+
+    /// <summary>Quota ellissoidica (h = H + N del geoide del modello), o null se manca il geoide che serve.</summary>
+    private static double? Ellissoidica(Dem d, double lat, double lon, double z)
+    {
+        string? mod = d.Riferimento switch
+        {
+            RiferimentoQuote.Egm96 => "egm96",
+            RiferimentoQuote.Egm2008 or RiferimentoQuote.OrtometricaItalia => "egm2008",
+            _ => null,
+        };
+        if (d.Riferimento == RiferimentoQuote.Ellissoidica) return z;
+        if (mod == null) return null;
+        return GeoideService.Modello(mod)?.Ondulazione(lat, lon) is double n ? z + n : null;
+    }
+
+    private async Task<bool> GeoidiPer(params Dem[] dem)
+    {
+        var servono = dem.Select(d => d.Riferimento switch { RiferimentoQuote.Egm96 => "egm96", RiferimentoQuote.Egm2008 or RiferimentoQuote.OrtometricaItalia => "egm2008", _ => null })
+            .Where(m => m != null).Distinct().Where(m => GeoideService.Modello(m!) == null).ToList();
+        if (servono.Count == 0) return true;
+        if (!await Dialogs.Confirm(this, "Geoide", $"Per confrontare quote con riferimenti diversi servono i geoidi {string.Join(" e ", servono.Select(m => m!.ToUpperInvariant()))} (GeographicLib, da scaricare una volta). Scaricarli ora?", "Scarica", "Confronta senza correzione"))
+            return false;
+        foreach (var m in servono)
+        {
+            try { await GeoideService.ScaricaAsync(m!, new Progress<string>(x => _searchStatus.Text = x), CancellationToken.None); }
+            catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or IOException or InvalidDataException or TaskCanceledException)
+            { await Dialogs.Info(this, "Geoide", $"Download di {m} non riuscito: {ex.Message}"); return false; }
+        }
+        _searchStatus.Text = "Geoidi pronti.";
+        return true;
+    }
+
+    private async Task ProfiloDem(bool conSecondo)
+    {
+        if (_map.Dem is not { } dem) return;
+        var linea = _map.MisureSalvate.LastOrDefault(m => !m.Area).Punti;
+        if (linea == null || linea.Count < 2) { await Dialogs.Info(this, "Profilo", "Misura prima una linea (clic destro sulla mappa → Misura lunghezza) e salvala."); return; }
+        double passo = Math.Max(1, dem.PassoMetri / 2);
+        var p1 = dem.Profilo(linea, passo);
+        var serie = new List<(string, Color, List<(double, double?)>)> { (dem.Nome, Color.FromRgb(0x10, 0x5E, 0xD0), p1.Select(p => (p.Distanza, p.Quota)).ToList()) };
+        string nota = $"Profilo lungo {p1[^1].Distanza:0.0} m, un punto ogni {passo:0.#} m. Quote di {dem.Nome}: {Dem.NomeRiferimento(dem.Riferimento)}.";
+        if (conSecondo && _dem2 is { } d2)
+        {
+            bool corr = d2.Riferimento != dem.Riferimento && await GeoidiPer(dem, d2);
+            var p2 = d2.Profilo(linea, passo).Select(p =>
+            {
+                if (p.Quota is not double z) return (p.Distanza, (double?)null);
+                if (!corr) return (p.Distanza, (double?)z);
+                // porta la quota del secondo DEM nel riferimento del primo
+                var h = Ellissoidica(d2, p.Lat, p.Lon, z);
+                var n1 = Ellissoidica(dem, p.Lat, p.Lon, 0);
+                return (p.Distanza, h != null && n1 != null ? h - n1 : (double?)z);
+            }).ToList();
+            serie.Add((d2.Nome + (corr ? " (riportato al riferimento del primo)" : ""), Color.FromRgb(0xC8, 0x50, 0x00), p2));
+            var diff = p1.Zip(p2, (a, b) => a.Quota is double za && b.Item2 is double zb ? zb - za : (double?)null).Where(x => x != null).Select(x => x!.Value).ToList();
+            if (diff.Count > 0)
+                nota += $"\nDifferenza ({d2.Nome} − {dem.Nome}): media {diff.Average():0.00} m, scarto quadratico {Math.Sqrt(diff.Average(x => x * x)):0.00} m, da {diff.Min():0.00} a {diff.Max():0.00} m" +
+                        (corr ? "" : (d2.Riferimento != dem.Riferimento ? " (riferimenti diversi, senza correzione del geoide)" : "")) + ".";
+        }
+        new ProfiloWindow("Profilo altimetrico", nota, serie).Show(this);
+    }
+
+    private async Task ConfrontaDem()
+    {
+        if (_map.Dem is not { } dem) return;
+        if (_dem2 == null)
+        {
+            _dem2 = await ScegliDem("Secondo DEM da confrontare");
+            if (_dem2 == null) return;
+        }
+        var d2 = _dem2;
+        bool corr = d2.Riferimento != dem.Riferimento && await GeoidiPer(dem, d2);
+        // statistica delle differenze sulla vista (griglia di 120×120 punti)
+        var ext = _map.View.Extent; int z = _map.View.Zone;
+        var diff = new List<double>();
+        for (int j = 0; j < 120; j++)
+            for (int i = 0; i < 120; i++)
+            {
+                double e = ext.MinX + (i + 0.5) / 120 * ext.Width, n = ext.MinY + (j + 0.5) / 120 * ext.Height;
+                var (la, lo) = Crs.FromUtm(z, e, n);
+                if (dem.Quota(la, lo) is not double z1 || d2.Quota(la, lo) is not double z2) continue;
+                if (corr && Ellissoidica(dem, la, lo, z1) is double h1 && Ellissoidica(d2, la, lo, z2) is double h2) diff.Add(h2 - h1);
+                else diff.Add(z2 - z1);
+            }
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine("Primo: " + DescriviDem(dem));
+        sb.AppendLine("Secondo: " + DescriviDem(d2));
+        sb.AppendLine();
+        if (diff.Count == 0) sb.AppendLine("I due DEM non si sovrappongono nella vista.");
+        else
+        {
+            diff.Sort();
+            double media = diff.Average(), sqm = Math.Sqrt(diff.Average(x => (x - media) * (x - media)));
+            sb.AppendLine($"Differenze (secondo − primo) su {diff.Count} punti della vista" + (corr ? ", portate entrambe a quote ellissoidiche con i geoidi:" : (d2.Riferimento != dem.Riferimento ? ", SENZA correzione del geoide:" : ":")));
+            sb.AppendLine($"  media {media:0.00} m, deviazione standard {sqm:0.00} m, mediana {diff[diff.Count / 2]:0.00} m");
+            sb.AppendLine($"  5° percentile {diff[(int)(diff.Count * 0.05)]:0.00} m, 95° percentile {diff[(int)(diff.Count * 0.95)]:0.00} m, min {diff[0]:0.00}, max {diff[^1]:0.00} m");
+            sb.AppendLine("\nNei DSM (Copernicus, SRTM) le quote comprendono alberi ed edifici: le differenze positive grandi rispetto a un DTM come TINITALY sono quasi sempre vegetazione o costruzioni.");
+        }
+        var r = await Dialogs.Ask(this, "Confronto tra DEM", sb.ToString(), "Profilo sull'ultima linea misurata", "Cambia il secondo DEM…", "Chiudi");
+        if (r == "Profilo sull'ultima linea misurata") await ProfiloDem(true);
+        else if (r == "Cambia il secondo DEM…") { _dem2 = null; await ConfrontaDem(); }
+    }
+
+    // ======================================================================= file progetto
+
+    private string? _fileProgetto;
+    private static readonly System.Text.Json.JsonSerializerOptions OpzioniProgetto = new() { WriteIndented = true };
+
+    private void MenuProgetto(Control dove)
+    {
+        var nuovo = new MenuItem { Header = "Nuovo (svuota il lavoro)" };
+        nuovo.Click += (_, _) => NuovoProgetto();
+        var apri = new MenuItem { Header = "Apri progetto…" };
+        apri.Click += (_, _) => _ = ApriProgetto();
+        var salva = new MenuItem { Header = _fileProgetto != null ? $"Salva ({Path.GetFileName(_fileProgetto)})" : "Salva progetto…", InputGesture = new KeyGesture(Key.S, KeyModifiers.Control) };
+        salva.Click += (_, _) => _ = SalvaProgetto(false);
+        var salvaCome = new MenuItem { Header = "Salva con nome…" };
+        salvaCome.Click += (_, _) => _ = SalvaProgetto(true);
+        new ContextMenu { ItemsSource = new Control[] { nuovo, apri, new Separator(), salva, salvaCome }, Placement = PlacementMode.Bottom }.Open(dove);
+    }
+
+    private void NuovoProgetto()
+    {
+        _sel.Clear();
+        _map.MisureSalvate = new(); _map.Frazionamento = new(); _map.FrazionamentoEtichette = new(); _ultimoFraz = null;
+        FineAppoggio(annulla: true); _rilievo = null; _map.RilievoDxf = null; _map.Appoggi = new();
+        _fileProgetto = null;
+        _map.InvalidateVisual();
+        _searchStatus.Text = "Nuovo progetto.";
+    }
+
+    private ProgettoDati DatiProgetto()
+    {
+        var (lat, lon) = _map.View.CenterLatLon;
+        var d = new ProgettoDati
+        {
+            Comune = _comune?.Codice ?? "", Foglio = _foglioBox.Text ?? "", Lat = lat, Lon = lon, Mpp = _map.View.Mpp,
+            Selezione = _sel.Where(x => x.F.Ref != null).Select(x => $"{x.F.Ref!.CodiceComune}|{x.F.Ref.Sezione}|{x.F.Ref.FoglioLabel}|{x.F.Label}").ToList(),
+            Misure = _map.MisureSalvate.Select(m => new MisuraDati { Punti = m.Punti.Select(q => new[] { q.Lat, q.Lon }).ToList(), Area = m.Area, Testo = m.Testo }).ToList(),
+            Frazionamento = _map.Frazionamento.Select(f => new[] { f.A.Lat, f.A.Lon, f.B.Lat, f.B.Lon }).ToList(),
+            FrazionamentoTesti = _map.FrazionamentoEtichette.Select(t => new TestoDati { Testo = t.Testo, Lat = t.Lat, Lon = t.Lon }).ToList(),
+            FrazParticella = _ultimoFraz?.Particella ?? "",
+            FrazParti = _ultimoFraz?.Parti.Select(p => new[] { (double)p.Numero, p.Area }).ToList() ?? new(),
+        };
+        if (_rilievo is { } r)
+            d.Rilievo = new RilievoDati
+            {
+                Percorso = r.Percorso, Layer = r.Layer, SistemaFile = r.SistemaFile, LavoroCatastale = r.LavoroCatastale, Zona = r.Zona, ZonaFile = r.ZonaFile,
+                ComuneAggancio = r.ComuneAggancio, FoglioAggancio = r.FoglioAggancio, PreOx = r.PreOx, PreOy = r.PreOy, PreCx = r.PreCx, PreCy = r.PreCy, PreK = r.PreK,
+                ConScala = r.ConScala, Coppie = r.Coppie.Select(c => new[] { c.File.X, c.File.Y, c.Mappa.X, c.Mappa.Y }).ToList(),
+                Triplici = r.Coppie.Select(c => c.Triplice).ToList(), Nomi = r.NomiCoppie.ToList(),
+            };
+        return d;
+    }
+
+    private async Task SalvaProgetto(bool chiediNome)
+    {
+        string? path = chiediNome ? null : _fileProgetto;
+        if (path == null)
+        {
+            var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = "Salva progetto", SuggestedFileName = (_comune?.Nome ?? "progetto") + ".cmap", DefaultExtension = "cmap",
+                FileTypeChoices = new[] { new FilePickerFileType("Progetto CADASTRAL-MAP") { Patterns = new[] { "*.cmap" } } },
+            });
+            path = file?.TryGetLocalPath();
+            if (path == null) return;
+        }
+        await File.WriteAllTextAsync(path, System.Text.Json.JsonSerializer.Serialize(DatiProgetto(), OpzioniProgetto));
+        _fileProgetto = path;
+        _searchStatus.Text = $"Progetto salvato in {Path.GetFileName(path)}.";
+    }
+
+    private async Task ApriProgetto(string? path = null)
+    {
+        if (path == null)
+        {
+            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "Apri progetto",
+                FileTypeFilter = new[] { new FilePickerFileType("Progetto CADASTRAL-MAP") { Patterns = new[] { "*.cmap" } } },
+            });
+            path = files.FirstOrDefault()?.TryGetLocalPath();
+            if (path == null) return;
+        }
+        ProgettoDati? d;
+        try { d = System.Text.Json.JsonSerializer.Deserialize<ProgettoDati>(await File.ReadAllTextAsync(path)); }
+        catch (Exception ex) when (ex is System.Text.Json.JsonException or IOException) { await Dialogs.Info(this, "Progetto", "Progetto non leggibile: " + ex.Message); return; }
+        if (d == null) return;
+        NuovoProgetto();
+        _fileProgetto = path;
+        var avvisi = new List<string>();
+        var com = AppServices.Comuni.ByCode(d.Comune);
+        if (com != null) { SetComune(com); _comuneBox.Text = com.Nome; }
+        _foglioBox.Text = d.Foglio;
+        _map.View.SetCenterLatLon(d.Lat, d.Lon);
+        if (d.Mpp > 0) _map.View.SetMpp(d.Mpp);
+        _map.Refresh();
+        _map.MisureSalvate = d.Misure.Select(m => (m.Punti.Select(q => (q[0], q[1])).ToList(), m.Area, m.Testo)).ToList();
+        _map.Frazionamento = d.Frazionamento.Where(f => f.Length >= 4).Select(f => ((f[0], f[1]), (f[2], f[3]))).ToList();
+        _map.FrazionamentoEtichette = d.FrazionamentoTesti.Select(t => (t.Testo, t.Lat, t.Lon)).ToList();
+        if (d.FrazParti.Count > 0) _ultimoFraz = (d.FrazParticella, d.FrazParti.Select(p => ((int)p[0], p[1])).ToList());
+        if (d.Rilievo is { } rd)
+        {
+            if (!File.Exists(rd.Percorso)) avvisi.Add($"Rilievo non trovato: {rd.Percorso}");
+            else
+            {
+                try
+                {
+                    var dis = await Task.Run(() => rd.Percorso.EndsWith(".dwg", StringComparison.OrdinalIgnoreCase) ? DwgLettore.Leggi(rd.Percorso) : DxfLettore.Leggi(rd.Percorso));
+                    if (rd.Layer.Count > 0) { var tenuti = rd.Layer.ToHashSet(StringComparer.OrdinalIgnoreCase); dis = dis.Filtra(tenuti.Contains); }
+                    var r = new RilievoCaricato
+                    {
+                        Originale = dis, Nome = Path.GetFileName(rd.Percorso), Percorso = rd.Percorso, Layer = rd.Layer, SistemaFile = rd.SistemaFile,
+                        Zona = rd.Zona, ZonaFile = rd.ZonaFile, ComuneAggancio = rd.ComuneAggancio, FoglioAggancio = rd.FoglioAggancio,
+                        PreOx = rd.PreOx, PreOy = rd.PreOy, PreCx = rd.PreCx, PreCy = rd.PreCy, PreK = rd.PreK, ConScala = rd.ConScala,
+                    };
+                    bool ok = true;
+                    if (rd.LavoroCatastale)
+                    {
+                        var ag = AggancioPer(rd.ComuneAggancio, rd.FoglioAggancio, new());
+                        if (ag is { } a) { r.LavoroCatastale = true; r.H = a.H; r.Zona = a.Zona; }
+                        else { ok = false; avvisi.Add("Il rilievo era in coordinate catastali, ma l'aggancio del comune non c'è più."); }
+                    }
+                    if (ok)
+                    {
+                        r.ImpostaPre();
+                        for (int i = 0; i < rd.Coppie.Count; i++)
+                        {
+                            var c = rd.Coppie[i];
+                            r.Coppie.Add((new PointD(c[0], c[1]), new PointD(c[2], c[3]), i < rd.Triplici.Count && rd.Triplici[i]));
+                            r.NomiCoppie.Add(i < rd.Nomi.Count ? rd.Nomi[i] : "");
+                        }
+                        if (r.Coppie.Count >= 2) CalcolaAppoggio(r);
+                        _rilievo = r;
+                        AggiornaRilievoSullaMappa();
+                    }
+                }
+                catch (Exception ex) when (ex is InvalidDataException or IOException or FormatException) { avvisi.Add("Rilievo non letto: " + ex.Message); }
+            }
+        }
+        if (com != null && d.Selezione.Count > 0)
+        {
+            var ct = NewSearchCts();
+            foreach (var k in d.Selezione)
+            {
+                var c = k.Split('|');
+                if (c.Length < 4) continue;
+                var cm = AppServices.Comuni.ByCode(c[0]) ?? com;
+                _searchStatus.Text = $"Riapro la particella {c[3]} del foglio {c[2]}…";
+                try { var (p, _) = await Task.Run(() => AppServices.Catasto.TrovaParticellaAsync(cm, c[1], c[2], c[3], ct, null, false), ct); AddSelection(p); }
+                catch (OperationCanceledException) { break; }
+                catch (Exception ex) { avvisi.Add($"Particella {c[2]}/{c[3]}: {ex.Message}"); }
+            }
+        }
+        _map.InvalidateVisual();
+        _searchStatus.Text = $"Progetto {Path.GetFileName(path)} aperto.";
+        if (avvisi.Count > 0) await Dialogs.Info(this, "Progetto", string.Join("\n", avvisi));
+    }
+
+    // ======================================================================= rilievo DXF e punti di appoggio
+
+    /// <summary>
+    /// Rilievo DXF caricato: disegno originale, sistema di lavoro (catastale del comune se c'è l'aggancio, altrimenti UTM della vista)
+    /// e trasformazione dal file al sistema di lavoro.
+    /// </summary>
+    private sealed class RilievoCaricato
+    {
+        public DisegnoDxf Originale = new();
+        public string Nome = "";
+        public string SistemaFile = "";             // "locale", "catastale", "utm"
+        public bool LavoroCatastale;                 // sistema di lavoro catastale (Cassini-Soldner) o UTM
+        public int Zona;                             // fuso UTM (della vista o dell'aggancio)
+        public Helmert2D? H;                         // UTM(Zona) → catastale
+        public Func<PointD, PointD> Pre = p => p;    // dal file al sistema di lavoro, prima dell'appoggio
+        public string Percorso = "";
+        public List<string> Layer = new();
+        /// <summary>Posa provvisoria del rilievo locale: origine nel sistema di lavoro, centro del disegno, fattore di scala.</summary>
+        public double PreOx, PreOy, PreCx, PreCy, PreK = 1;
+        public int ZonaFile;
+        public string ComuneAggancio = "";
+        public int FoglioAggancio;
+
+        public void ImpostaPre()
+        {
+            if (SistemaFile == "locale") { double ox = PreOx, oy = PreOy, cx = PreCx, cy = PreCy, k = PreK; Pre = p => new PointD(ox + (p.X - cx) * k, oy + (p.Y - cy) * k); }
+            else if (SistemaFile == "utm" && LavoroCatastale) { int zf = ZonaFile; Pre = p => { var (la, lo) = Crs.FromUtm(zf, p.X, p.Y); return DaGradi(la, lo); }; }
+            else Pre = p => p;
+        }
+        public Rototraslazione.Esito? Appoggio;      // correzione stimata sui punti di appoggio
+        public List<(PointD File, PointD Mappa, bool Triplice)> Coppie = new();
+        /// <summary>Nome di ogni coppia (il fiduciale, o vuoto per i vertici di mappa), parallelo a <see cref="Coppie"/>.</summary>
+        public List<string> NomiCoppie = new();
+        public string NomeCoppia(int i) => i < NomiCoppie.Count && NomiCoppie[i].Length > 0 ? NomiCoppie[i] : Coppie[i].Triplice ? "triplice" : "vertice di mappa";
+        public bool ConScala;
+
+        public PointD InLavoro(PointD f)
+        {
+            if (SistemaFile == "locale")
+            {
+                if (Appoggio == null) return Pre(f);
+                var (e, n) = Rototraslazione.Applica(Appoggio, Pre(f).X, Pre(f).Y);
+                return new PointD(e, n);
+            }
+            var w = Pre(f);
+            if (Appoggio == null) return w;
+            var (e2, n2) = Rototraslazione.Applica(Appoggio, w.X, w.Y);
+            return new PointD(e2, n2);
+        }
+
+        public (double Lat, double Lon) Gradi(PointD w)
+        {
+            if (LavoroCatastale) { var (e, n) = H!.Inversa(w.X, w.Y); return Crs.FromUtm(Zona, e, n); }
+            return Crs.FromUtm(Zona, w.X, w.Y);
+        }
+
+        public PointD DaGradi(double lat, double lon)
+        {
+            var (e, n) = Crs.ToUtm(Zona, lat, lon);
+            if (!LavoroCatastale) return new PointD(e, n);
+            var (x, y) = H!.Applica(e, n);
+            return new PointD(x, y);
+        }
+
+        public string NomeSistema => LavoroCatastale ? "catastali (Cassini-Soldner del comune): Y = Est, X = Nord" : $"UTM fuso {Zona} (ETRF2000)";
+    }
+
+    private RilievoCaricato? _rilievo;
+    private bool _confrontoSuperfici;
+
+    private static bool Dentro(IReadOnlyList<PointD> r, PointD p)
+    {
+        bool d = false;
+        for (int i = 0, j = r.Count - 1; i < r.Count; j = i++)
+            if ((r[i].Y > p.Y) != (r[j].Y > p.Y) && p.X < (r[j].X - r[i].X) * (p.Y - r[i].Y) / (r[j].Y - r[i].Y) + r[i].X) d = !d;
+        return d;
+    }
+
+    /// <summary>
+    /// Superficie di un contorno chiuso del rilievo orientato confrontata con quella della particella sotto il clic
+    /// (dal CXF se caricato, altrimenti dalla mappa web).
+    /// </summary>
+    private async Task ConfrontaSuperfici(double e, double n)
+    {
+        if (_rilievo is not { } r) return;
+        var (lat, lon) = Crs.FromUtm(_map.View.Zone, e, n);
+        var pW = r.DaGradi(lat, lon);
+        double kR = r.LavoroCatastale ? 1 : MapControl.ScalaUtm(pW.X), k2R = kR * kR;
+        var chiusi = r.Originale.Linee
+            .Where(l => l.Punti.Count >= 3 && (l.Chiusa || Math.Abs(l.Punti[0].X - l.Punti[^1].X) + Math.Abs(l.Punti[0].Y - l.Punti[^1].Y) < 1e-6))
+            .Select(l => (Linea: l, W: l.Punti.Select(r.InLavoro).ToList()))
+            .Where(x => Dentro(x.W, pW))
+            .Select(x => (x.Linea, x.W, Area: Math.Abs(Frazionamento.Area(new List<PointD[]> { x.W.ToArray() })) / k2R))
+            .OrderBy(x => x.Area).ToList();
+        if (chiusi.Count == 0) { await Dialogs.Info(this, "Confronto superfici", "Nel punto cliccato non c'è un contorno chiuso del rilievo (serve una polilinea chiusa)."); return; }
+        var c = chiusi[0];
+        _searchStatus.Text = "Identifico la particella…";
+        var (p, _) = await Task.Run(() => AppServices.Ade.IdentifyAsync(lon, lat, CancellationToken.None));
+        _searchStatus.Text = "";
+        var it = CultureInfo.GetCultureInfo("it-IT");
+        var righe = new List<string[]> { new[] { $"Contorno del rilievo (layer {c.Linea.Layer})", c.Area.ToString("N2", it), "" } };
+        if (p != null)
+        {
+            string fonte;
+            double ap;
+            if (FrazionamentoDaCxf(p) is { } cx) { ap = Frazionamento.Area(cx.Anelli) / cx.K2; fonte = "CXF " + cx.Nome; }
+            else
+            {
+                int z = _map.View.Zone;
+                var polys = ExportService.ToUtm(p, z);
+                double kk = MapControl.ScalaUtm(polys[0].Bounds.MinX);
+                ap = polys.Sum(q => q.Area()) / (kk * kk); fonte = "mappa web";
+            }
+            righe.Add(new[] { $"Particella {p.Label} (foglio {p.Ref?.FoglioLabel}) – {fonte}", ap.ToString("N2", it), "" });
+            double d = c.Area - ap;
+            righe.Add(new[] { "Differenza rilievo − mappa", d.ToString("+#,##0.00;-#,##0.00;0,00", it), (ap > 0 ? d / ap * 100 : 0).ToString("+0.0;-0.0;0.0", it) + " %" });
+        }
+        else righe.Add(new[] { "Nessuna particella nel punto cliccato", "", "" });
+        new TabellaWindow("Confronto superfici",
+            $"Superfici sul terreno (m²), rilievo orientato in coordinate {r.NomeSistema}. La differenza misura l'accordo con la mappa, che ha la sua tolleranza grafica: è un aiuto alla lettura, non la superficie da dichiarare.",
+            new[] { "Elemento", "Superficie (m²)", "Differenza %" }, righe).Show(this);
+    }
+    /// <summary>Appoggio in corso: vertice del rilievo già scelto, in attesa del vertice di mappa.</summary>
+    private sealed class StatoAppoggio { public PointD? FileScelto; }
+    private StatoAppoggio? _appoggio;
+    private List<PuntiTriplici.Vertice> _verticiLavoro = new();
+
+    private async Task RilievoDxf()
+    {
+        if (_rilievo != null)
+        {
+            var r0 = await Dialogs.Ask(this, "Rilievo DXF", $"Rilievo caricato: {_rilievo.Nome}, in coordinate {_rilievo.NomeSistema}." +
+                (_rilievo.Appoggio is { } ap ? $"\nOrientato su {ap.PuntiDoppi} punti di appoggio, scarto quadratico medio {ap.Sqm.ToString("0.000", It)} m." : "\nNon ancora orientato su punti di appoggio."),
+                "Punti di appoggio…", "Scostamenti dalla mappa", "Confronto superfici", "Esporta DXF orientato…", "Togli il rilievo", "Carica un altro DXF…", "Chiudi");
+            switch (r0)
+            {
+                case "Confronto superfici":
+                    _confrontoSuperfici = true;
+                    _searchStatus.Text = "Confronto superfici: clic dentro un contorno chiuso del rilievo (una polilinea chiusa), sopra la particella da confrontare.";
+                    return;
+                case "Punti di appoggio…": await AvviaAppoggio(); return;
+                case "Scostamenti dalla mappa": await ScostamentiRilievo(); return;
+                case "Esporta DXF orientato…": await EsportaRilievoOrientato(); return;
+                case "Togli il rilievo": FineAppoggio(annulla: true); _rilievo = null; _map.RilievoDxf = null; _map.InvalidateVisual(); return;
+                case "Carica un altro DXF…": break;
+                default: return;
+            }
+        }
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Rilievo in DXF o DWG (piano quotato, rilievo planimetrico)",
+            FileTypeFilter = new[] { new FilePickerFileType("DXF o DWG") { Patterns = new[] { "*.dxf", "*.DXF", "*.dwg", "*.DWG" } } },
+        });
+        var path = files.FirstOrDefault()?.TryGetLocalPath();
+        if (path == null) return;
+        DisegnoDxf dis;
+        try { dis = await Task.Run(() => path.EndsWith(".dwg", StringComparison.OrdinalIgnoreCase) ? DwgLettore.Leggi(path) : DxfLettore.Leggi(path)); }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or FormatException) { await Dialogs.Info(this, "Rilievo DXF", "DXF non letto: " + ex.Message); return; }
+        if (dis.Linee.Count + dis.Punti.Count == 0) { await Dialogs.Info(this, "Rilievo DXF", "Nel disegno non ci sono linee né punti."); return; }
+        // Miglioria proposta da Claude: scelta dei layer. Molti disegni contengono anche la mappa (blocchi, originale d'impianto)
+        // in un'altra posizione: si propongono solo i layer che stanno attorno ai punti del rilievo.
+        var layer = dis.Layer();
+        if (layer.Count > 1)
+        {
+            var delRilievo = dis.LayerDelRilievo();
+            var sc = await Dialogs.Scelte(this, "Rilievo DXF – layer",
+                $"{Path.GetFileName(path)}: scegli i layer del rilievo. Quelli lontani dai punti del rilievo (di solito la mappa inserita nel disegno) sono già tolti.",
+                layer.Select(l => ($"{l.Layer}  ({l.Entita})", delRilievo.Contains(l.Layer), true)).ToList());
+            if (sc is not { } scelte) return;
+            var tenuti = layer.Where((l, i) => scelte.Scelte[i]).Select(l => l.Layer).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (tenuti.Count == 0) return;
+            dis = dis.Filtra(tenuti.Contains);
+            if (dis.Linee.Count + dis.Punti.Count == 0) { await Dialogs.Info(this, "Rilievo DXF", "Nei layer scelti non ci sono linee né punti."); return; }
+        }
+        var bb = dis.Ingombro;
+        double cx = (bb.MinX + bb.MaxX) / 2, cy = (bb.MinY + bb.MaxY) / 2;
+        // suggerimento sul sistema dalle coordinate
+        string ipotesi = cy > 3_000_000 && cx > 100_000 && cx < 900_000 ? "UTM" : Math.Abs(cx) < 100_000 && Math.Abs(cy) < 100_000 && (Math.Abs(cx) > 2000 || Math.Abs(cy) > 2000) ? "catastali" : "locali";
+        var sist = await Dialogs.Ask(this, "Rilievo DXF",
+            $"{Path.GetFileName(path)}: {dis.Linee.Count} linee, {dis.Punti.Count} punti, {dis.Testi.Count} testi; centro del disegno X {cx.ToString("0.00", It)}  Y {cy.ToString("0.00", It)} " +
+            $"(sembrano coordinate {ipotesi}).\n\nIn che coordinate è il disegno? In ogni caso poi lo orienti riconoscendo tre punti di appoggio sui confini delle particelle, " +
+            "meglio se punti triplici (dove si incontrano tre particelle).",
+            "Locali dello strumento", "Catastali del comune", "UTM ETRF2000", "Annulla");
+        if (sist is not ("Locali dello strumento" or "Catastali del comune" or "UTM ETRF2000")) return;
+
+        var ril = new RilievoCaricato { Originale = dis, Nome = Path.GetFileName(path), Zona = _map.View.Zone, Percorso = path, ZonaFile = _map.View.Zone,
+                                        Layer = dis.Layer().Select(l => l.Layer).ToList(), ComuneAggancio = _comune?.Codice ?? "" };
+        ril.SistemaFile = sist == "Locali dello strumento" ? "locale" : sist == "Catastali del comune" ? "catastale" : "utm";
+        // sistema di lavoro: catastale del comune scelto se c'è l'aggancio (sempre, se il file è catastale)
+        int.TryParse(_foglioBox.Text?.Trim(), out var fg);
+        var ag = _comune != null ? AggancioPer(_comune.Codice, fg, new()) : null;
+        if (ril.SistemaFile == "catastale" && ag == null)
+        {
+            await Dialogs.Info(this, "Rilievo DXF", _comune == null ? "Scegli prima il comune nella ricerca: serve il suo aggancio Cassini-Soldner."
+                : $"Per {_comune.Nome} manca l'aggancio Cassini-Soldner: carica un CXF del comune, crea l'aggancio dai punti fiduciali o agganciane un originale d'impianto.");
+            return;
+        }
+        ril.FoglioAggancio = fg;
+        if (ag is { } a)
+        {
+            ril.LavoroCatastale = true; ril.H = a.H; ril.Zona = a.Zona;
+        }
+        var (vlat, vlon) = _map.View.CenterLatLon;
+        if (ril.SistemaFile == "locale")
+        {
+            // posa provvisoria al centro della vista, senza rotazione (in UTM con il fattore di scala della proiezione)
+            var c = ril.DaGradi(vlat, vlon);
+            (ril.PreOx, ril.PreOy, ril.PreCx, ril.PreCy) = (c.X, c.Y, cx, cy);
+            ril.PreK = ril.LavoroCatastale ? 1 : MapControl.ScalaUtm(c.X);
+        }
+        else if (ril.SistemaFile == "utm" && !ril.LavoroCatastale) ril.Zona = _map.View.Zone;
+        ril.ImpostaPre();
+        _rilievo = ril;
+        // Miglioria proposta da Claude: se nel disegno ci sono i fiduciali scritti (PF24/0020/B696...) e c'è la TAF del comune,
+        // il rilievo si orienta subito sui fiduciali; poi si possono aggiungere i punti di appoggio sui confini.
+        if (ril.SistemaFile == "locale" && _comune != null)
+        {
+            var pfDis = dis.Fiduciali();
+            // fiduciali dalla TAF (coordinate catastali, servono l'aggancio) e dai CXF caricati del comune (coordinate del file)
+            var taf = ril.LavoroCatastale ? TafService.Punti(_comune.Codice).Where(p => p.Sistema == SistemaTaf.CassiniSoldner).ToList() : new();
+            var daTaf = new List<(string Nome, PointD File, PointD Mappa, string Info)>();
+            var daCxf = new List<(string Nome, PointD File, PointD Mappa, string Info)>();
+            var cacheCxf = new Dictionary<string, CxfFoglio?>();
+            foreach (var (nome, pf) in pfDis)
+            {
+                if (Rototraslazione.NomeFiduciale(nome) is not { } nf) continue;
+                int? fgp = nf.Foglio ?? (fg > 0 ? fg : null);
+                if (fgp == null) continue;
+                string all = nf.Allegato is null or "0" ? "" : nf.Allegato;
+                var t = taf.FirstOrDefault(x => x.Numero == nf.Numero && x.Foglio == fgp && (x.Allegato == all || (x.Allegato == "0" && all == "")));
+                if (t != null) daTaf.Add((nome, pf, new PointD(t.Est, t.Nord), $"attend. {t.Attendibilita}"));
+                foreach (var c in S.FogliCxf.Where(c => c.Usa && c.Comune == _comune.Codice && c.Foglio == fgp && c.Georef != null && c.FileSalvato != null && File.Exists(c.FileSalvato)))
+                {
+                    if (!cacheCxf.TryGetValue(c.FileSalvato!, out var cf))
+                    {
+                        try { cf = CxfFoglio.LeggiFile(c.FileSalvato!).FirstOrDefault(); } catch (Exception ex) { CrashLog.Write(ex); cf = null; }
+                        cacheCxf[c.FileSalvato!] = cf;
+                    }
+                    var fc = cf?.Fiduciali.FirstOrDefault(x => int.TryParse(x.Numero.Trim(), out var nx) && nx == nf.Numero);
+                    if (fc == null || c.Georef!.Sistema == SistemaCxf.Geografico) continue;
+                    var g = c.Georef;
+                    var (la, lo) = g.ToLatLon(fc.X, fc.Y);
+                    daCxf.Add((nome, pf, ril.DaGradi(la, lo), "CXF " + c.NomeMappa));
+                    break;
+                }
+            }
+            if (daTaf.Count >= 2 || daCxf.Count >= 2)
+            {
+                var testo = $"Nel disegno ci sono {pfDis.Count} punti fiduciali scritti.\n" +
+                            (daTaf.Count > 0 ? $"Nella TAF di {_comune.Nome}: " + string.Join(", ", daTaf.Select(x => $"{x.Nome} ({x.Info})")) + ".\n" : "") +
+                            (daCxf.Count > 0 ? "Nei CXF caricati (posizione disegnata sulla mappa): " + string.Join(", ", daCxf.Select(x => x.Nome)) + ".\n" : "") +
+                            "\nOriento il rilievo sui fiduciali? Poi potrai aggiungere i punti di appoggio sui confini (punti triplici) e togliere i fiduciali con scarti grandi.";
+                var bottoni = new List<string>();
+                if (daTaf.Count >= 2) bottoni.Add("Fiduciali della TAF");
+                if (daCxf.Count >= 2) bottoni.Add("Fiduciali dei CXF");
+                bottoni.Add("Solo punti di appoggio");
+                var ra = await Dialogs.Ask(this, "Rilievo DXF", testo, bottoni.ToArray());
+                var scelti = ra == "Fiduciali della TAF" ? daTaf : ra == "Fiduciali dei CXF" ? daCxf : null;
+                if (scelti != null)
+                {
+                    foreach (var x in scelti) { ril.Coppie.Add((x.File, x.Mappa, false)); ril.NomiCoppie.Add(x.Nome + (ra == "Fiduciali dei CXF" ? " (CXF)" : " (TAF)")); }
+                    CalcolaAppoggio(ril);
+                    AggiornaRilievoSullaMappa();
+                    if (ril.Appoggio != null)
+                    {
+                        var g0 = ril.Gradi(ril.InLavoro(new PointD(cx, cy)));
+                        _map.View.SetCenterLatLon(g0.Lat, g0.Lon);
+                        _appoggio = new StatoAppoggio();
+                        await CaricaVerticiMappa();
+                        AggiornaRilievoSullaMappa();
+                        await RiepilogoAppoggio(ril);
+                        return;
+                    }
+                }
+            }
+            else if (pfDis.Count >= 2)
+                _searchStatus.Text = $"Nel disegno ci sono {pfDis.Count} fiduciali scritti, ma non li trovo né nella TAF né nei CXF caricati di {_comune.Nome}: scarica la TAF o carica i CXF dei fogli.";
+        }
+        AggiornaRilievoSullaMappa();
+        if (ril.SistemaFile != "locale")
+        {
+            var g = ril.Gradi(ril.InLavoro(new PointD(cx, cy)));
+            _map.View.SetCenterLatLon(g.Lat, g.Lon);
+        }
+        _map.InvalidateVisual();
+        await AvviaAppoggio();
+    }
+
+    private void AggiornaRilievoSullaMappa()
+    {
+        if (_rilievo is not { } r) { _map.RilievoDxf = null; return; }
+        _map.RilievoDxf = r.Originale.Trasforma(p => { var g = r.Gradi(r.InLavoro(p)); return new PointD(g.Lon, g.Lat); });
+        _map.Appoggi = r.Coppie.Select((c, i) => (i + 1, r.Gradi(r.InLavoro(c.File)), ((double, double)?)r.Gradi(c.Mappa))).ToList();
+        _map.InvalidateVisual();
+    }
+
+    private async Task AvviaAppoggio()
+    {
+        if (_rilievo is not { } r) return;
+        var scelta = await Dialogs.Ask(this, "Punti di appoggio",
+            "Riconosci almeno tre punti di appoggio sui confini delle particelle:\n" +
+            "1) clic su un vertice del rilievo (in viola);\n2) clic sul vertice corrispondente della mappa.\n\n" +
+            "Meglio i punti triplici, dove si incontrano tre particelle (cerchi verdi): sono univoci e di solito materializzati. " +
+            "Dopo tre punti il programma orienta il rilievo e mostra gli scarti; puoi aggiungerne altri. Esc per interrompere." +
+            (r.SistemaFile == "locale" ? "\n\nIl disegno è provvisoriamente al centro della vista: spostati prima sulla zona del rilievo." : ""),
+            "Inizia", "Ricomincia da capo", "Annulla");
+        if (scelta == "Ricomincia da capo") { r.Coppie.Clear(); r.NomiCoppie.Clear(); r.Appoggio = null; }
+        else if (scelta != "Inizia") return;
+        _appoggio = new StatoAppoggio();
+        await CaricaVerticiMappa();
+        AggiornaRilievoSullaMappa();
+        TestoAppoggio();
+    }
+
+    private void TestoAppoggio()
+    {
+        if (_rilievo is not { } r || _appoggio == null) return;
+        int n = r.Coppie.Count + 1;
+        _searchStatus.Text = _appoggio.FileScelto == null
+            ? $"Punto di appoggio {n}: clic su un vertice del rilievo (viola). " + (r.Coppie.Count >= 3 ? "Oppure Esc per finire." : "Esc per interrompere.")
+            : $"Punto di appoggio {n}: ora clic sul vertice corrispondente della mappa (meglio un punto triplice, cerchio verde).";
+    }
+
+    /// <summary>Vertici dei confini nella vista, dal servizio dell'Agenzia, con i punti triplici.</summary>
+    private async Task CaricaVerticiMappa()
+    {
+        _verticiLavoro = new();
+        _map.VerticiMappa = new();
+        if (_rilievo is not { } r) return;
+        if (_map.ScalaVideo > 5000) { _searchStatus.Text = "Avvicinati (sotto 1:5.000) per vedere i punti triplici della mappa."; return; }
+        try
+        {
+            _searchStatus.Text = "Scarico i confini delle particelle nella vista…";
+            var vb = _map.View.ExtentLonLat;
+            double mx = vb.Width * 0.2, my = vb.Height * 0.2;
+            var feats = await AppServices.Ade.GetFeaturesAsync("CP:CadastralParcel", new BBox(vb.MinX - mx, vb.MinY - my, vb.MaxX + mx, vb.MaxY + my), CancellationToken.None);
+            var parts = feats.Select(f => (f.RefText.Length > 0 ? f.RefText : f.Label, f.Polygons.SelectMany(p => p.Rings).Select(ring => ring.Select(q => r.DaGradi(q.Y, q.X)).ToArray())));
+            // strade e acque non sono particelle: il vuoto attorno a un vertice conta come una particella in più
+            _verticiLavoro = (await Task.Run(() => PuntiTriplici.Calcola(parts, 0.05)))
+                .Where(v => { var g = r.Gradi(v.P); return g.Lon >= vb.MinX && g.Lon <= vb.MaxX && g.Lat >= vb.MinY && g.Lat <= vb.MaxY; }).ToList();
+            _map.VerticiMappa = _verticiLavoro.Select(v => { var g = r.Gradi(v.P); return (g.Lat, g.Lon, v.Triplice); }).ToList();
+        }
+        catch (Exception ex) when (ex is IOException or System.Net.Http.HttpRequestException or TaskCanceledException or GmlParser.WfsException)
+        {
+            CrashLog.Write(ex);
+            _searchStatus.Text = "Confini non scaricati: i vertici si cercano al clic.";
+        }
+        _map.InvalidateVisual();
+    }
+
+    private async Task ClicAppoggio(double e, double n)
+    {
+        if (_rilievo is not { } r || _appoggio is not { } st) return;
+        var clic = _map.SchermoDaUtm(e, n);
+        double Dist(double lat, double lon) { var s = _map.LonLatToScreen(lat, lon); return Math.Sqrt(Math.Pow(s.X - clic.X, 2) + Math.Pow(s.Y - clic.Y, 2)); }
+        if (st.FileScelto == null)
+        {
+            // vertice del rilievo più vicino al clic (entro 15 pixel)
+            PointD? best = null; double bd = 15;
+            foreach (var v in r.Originale.Vertici())
+            {
+                var g = r.Gradi(r.InLavoro(v));
+                double d = Dist(g.Lat, g.Lon);
+                if (d < bd) { bd = d; best = v; }
+            }
+            if (best == null) { _searchStatus.Text = "Nessun vertice del rilievo vicino al clic: clicca su uno spigolo o un punto viola."; return; }
+            st.FileScelto = best;
+            var gs = r.Gradi(r.InLavoro(best.Value));
+            _map.Appoggi = _map.Appoggi.Append((r.Coppie.Count + 1, gs, ((double, double)?)null)).ToList();
+            _map.InvalidateVisual();
+            TestoAppoggio();
+            return;
+        }
+        // vertice di mappa: prima i triplici entro 15 pixel, poi gli altri entro 10, poi lo spigolo della particella cliccata
+        PuntiTriplici.Vertice? vb = null; double vd = 15;
+        foreach (var v in _verticiLavoro.Where(v => v.Triplice))
+        {
+            var g = r.Gradi(v.P); double d = Dist(g.Lat, g.Lon);
+            if (d < vd) { vd = d; vb = v; }
+        }
+        if (vb == null)
+        {
+            vd = 10;
+            foreach (var v in _verticiLavoro)
+            {
+                var g = r.Gradi(v.P); double d = Dist(g.Lat, g.Lon);
+                if (d < vd) { vd = d; vb = v; }
+            }
+        }
+        PointD mappa; bool triplice; string nota;
+        if (vb != null) { mappa = vb.P; triplice = vb.Triplice; nota = (vb.Triplice ? "punto triplice" : "vertice") + " tra " + string.Join(", ", vb.Etichette.Select(x => x.Split('.').Last())); }
+        else
+        {
+            var (lat, lon) = Crs.FromUtm(_map.View.Zone, e, n);
+            var (p, _) = await Task.Run(() => AppServices.Ade.IdentifyAsync(lon, lat, CancellationToken.None));
+            PointD? pb = null; double pd = 12;
+            if (p != null)
+                foreach (var ring in p.Polygons.SelectMany(q => q.Rings))
+                    foreach (var q in ring) { double d = Dist(q.Y, q.X); if (d < pd) { pd = d; pb = r.DaGradi(q.Y, q.X); } }
+            if (pb == null) { _searchStatus.Text = "Nessun vertice di mappa vicino al clic: clicca su uno spigolo di particella."; return; }
+            mappa = pb.Value; triplice = false; nota = $"spigolo della particella {p!.Label}";
+        }
+        r.Coppie.Add((st.FileScelto.Value, mappa, triplice));
+        while (r.NomiCoppie.Count < r.Coppie.Count - 1) r.NomiCoppie.Add("");
+        r.NomiCoppie.Add("");
+        st.FileScelto = null;
+        if (r.Coppie.Count >= 2) CalcolaAppoggio(r);
+        AggiornaRilievoSullaMappa();
+        if (r.Coppie.Count < 3) { TestoAppoggio(); _searchStatus.Text = $"Punto {r.Coppie.Count} ({nota}). " + _searchStatus.Text; return; }
+        await RiepilogoAppoggio(r);
+    }
+
+    /// <summary>Stima la rototraslazione (rigida o con scala) dai punti di appoggio, nel sistema di lavoro.</summary>
+    private static void CalcolaAppoggio(RilievoCaricato r)
+    {
+        var pts = r.Coppie.Select((c, i) => { var w = r.Pre(c.File); return new PuntoRilievo { Nome = (i + 1).ToString(), X = w.X, Y = w.Y }; }).ToList();
+        var doppi = r.Coppie.Select((c, i) => ((i + 1).ToString(), (c.Mappa.X, c.Mappa.Y))).ToDictionary(x => x.Item1, x => x.Item2);
+        r.Appoggio = Rototraslazione.Calcola(pts, doppi, r.ConScala && r.Coppie.Count >= 3);
+    }
+
+    private async Task RiepilogoAppoggio(RilievoCaricato r)
+    {
+        var ap = r.Appoggio!;
+        var it = CultureInfo.GetCultureInfo("it-IT");
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine($"Rilievo orientato su {r.Coppie.Count} punti di appoggio ({r.Coppie.Count(c => c.Triplice)} triplici, {r.NomiCoppie.Count(n => n.Length > 0)} fiduciali), in coordinate {r.NomeSistema}.");
+        sb.AppendLine($"Rotazione {ap.Rotazione.ToString("0.0000", It)}°, scala {(r.ConScala ? ap.Scala.ToString("0.000000", It) : "1 (rigida)")}, scarto quadratico medio {ap.Sqm.ToString("0.000", It)} m.");
+        sb.AppendLine("\nScarti sui punti di appoggio (distanza tra il punto del rilievo orientato e il vertice di mappa o le coordinate TAF del fiduciale):");
+        for (int i = 0; i < r.Coppie.Count; i++)
+        {
+            var w = r.InLavoro(r.Coppie[i].File); var m = r.Coppie[i].Mappa;
+            double d = Math.Sqrt(Math.Pow(w.X - m.X, 2) + Math.Pow(w.Y - m.Y, 2));
+            sb.AppendLine($"  {i + 1} ({r.NomeCoppia(i)}): {d.ToString("N2", it)} m");
+        }
+        sb.AppendLine("\nGli scarti misurano l'accordo tra rilievo e mappa: la mappa ha la sua tolleranza grafica (di solito decimetri o metri), " +
+                      "quindi scarti grandi su un solo punto indicano più spesso un punto sbagliato che un rilievo sbagliato. " +
+                      "È un aiuto alla lettura: l'inquadramento valido resta quello sui punti fiduciali in Pregeo.");
+        var r1 = await Dialogs.Ask(this, "Punti di appoggio", sb.ToString(),
+            "Aggiungi un punto", r.ConScala ? "Rototraslazione rigida" : "Con fattore di scala", "Togli un punto…", "Tabella…", "Accetta", "Ricomincia");
+        switch (r1)
+        {
+            case "Tabella…":
+            {
+                var righeA = r.Coppie.Select((c, i) =>
+                {
+                    var w = r.InLavoro(c.File);
+                    double d = Math.Sqrt(Math.Pow(w.X - c.Mappa.X, 2) + Math.Pow(w.Y - c.Mappa.Y, 2));
+                    return new[] { (i + 1).ToString(), r.NomeCoppia(i), c.Mappa.X.ToString("0.000", It), c.Mappa.Y.ToString("0.000", It), w.X.ToString("0.000", It), w.Y.ToString("0.000", It), d.ToString("0.000", it) };
+                }).ToList();
+                new TabellaWindow("Punti di appoggio", $"Coordinate {r.NomeSistema}; scarto quadratico medio {ap.Sqm.ToString("0.000", It)} m.",
+                    new[] { "N.", "Punto", "Mappa X", "Mappa Y", "Rilievo X", "Rilievo Y", "Scarto (m)" }, righeA).Show(this);
+                await RiepilogoAppoggio(r);
+                return;
+            }
+            case "Aggiungi un punto": TestoAppoggio(); return;
+            case "Rototraslazione rigida": r.ConScala = false; CalcolaAppoggio(r); AggiornaRilievoSullaMappa(); await RiepilogoAppoggio(r); return;
+            case "Con fattore di scala": r.ConScala = true; CalcolaAppoggio(r); AggiornaRilievoSullaMappa(); await RiepilogoAppoggio(r); return;
+            case "Togli un punto…":
+            {
+                var tn = await Dialogs.Input(this, "Punti di appoggio", "Numero del punto da togliere:", r.Coppie.Count.ToString());
+                if (!int.TryParse(tn?.Trim(), out var ix) || ix < 1 || ix > r.Coppie.Count) { await RiepilogoAppoggio(r); return; }
+                r.Coppie.RemoveAt(ix - 1);
+                if (ix - 1 < r.NomiCoppie.Count) r.NomiCoppie.RemoveAt(ix - 1);
+                if (r.Coppie.Count >= 2) CalcolaAppoggio(r); else r.Appoggio = null;
+                AggiornaRilievoSullaMappa();
+                if (r.Coppie.Count >= 3) { await RiepilogoAppoggio(r); return; }
+                TestoAppoggio(); return;
+            }
+            case "Ricomincia": r.Coppie.Clear(); r.NomiCoppie.Clear(); r.Appoggio = null; AggiornaRilievoSullaMappa(); TestoAppoggio(); return;
+            case "Accetta":
+                FineAppoggio(annulla: false);
+                _searchStatus.Text = $"Rilievo orientato su {r.Coppie.Count} punti, sqm {ap.Sqm.ToString("0.000", It)} m. \"Rilievo DXF…\" per scostamenti ed esportazione.";
+                return;
+            default: TestoAppoggio(); return;
+        }
+    }
+
+    private void FineAppoggio(bool annulla)
+    {
+        if (_appoggio == null) return;
+        _appoggio = null;
+        _map.VerticiMappa = new();
+        if (annulla) _searchStatus.Text = "Punti di appoggio interrotti.";
+        AggiornaRilievoSullaMappa();
+    }
+
+    // Miglioria proposta da Claude: scostamenti tra i vertici del rilievo orientato e i vertici di mappa vicini,
+    // per vedere dove il rilievo e la mappa non concordano (aiuto alla lettura, non un controllo di Pregeo).
+    private async Task ScostamentiRilievo()
+    {
+        if (_rilievo is not { } r) return;
+        if (_verticiLavoro.Count == 0) await CaricaVerticiMappa();
+        if (_verticiLavoro.Count == 0) { await Dialogs.Info(this, "Scostamenti", "Vertici di mappa non disponibili: avvicinati alla zona del rilievo (sotto 1:5.000) e riprova."); return; }
+        var ver = r.Originale.Vertici().Select(v => r.InLavoro(v)).ToList();
+        var righe = new List<(double D, PuntiTriplici.Vertice V)>();
+        foreach (var v in _verticiLavoro)
+        {
+            double best = double.MaxValue;
+            foreach (var w in ver) { double d = Math.Sqrt(Math.Pow(w.X - v.P.X, 2) + Math.Pow(w.Y - v.P.Y, 2)); if (d < best) best = d; }
+            if (best <= 3) righe.Add((best, v));
+        }
+        var it = CultureInfo.GetCultureInfo("it-IT");
+        string nota = $"Vertici di mappa con un vertice del rilievo entro 3 m: {righe.Count} (di {_verticiLavoro.Count} nella vista)" +
+                      (righe.Count > 0 ? $"; scostamento medio {righe.Average(x => x.D).ToString("N2", it)} m, massimo {righe.Max(x => x.D).ToString("N2", it)} m." : ".") +
+                      " La mappa catastale ha una sua tolleranza: i numeri servono a capire dove rilievo e mappa divergono, non a validare l'atto.";
+        var tab = righe.OrderByDescending(x => x.D).Select(x =>
+        {
+            var g = r.Gradi(x.V.P);
+            return new[] { x.D.ToString("0.00", it), x.V.Triplice ? "triplice" : "vertice", string.Join(", ", x.V.Etichette.Select(q => q.Split('.').Last())),
+                           x.V.P.X.ToString("0.00", It), x.V.P.Y.ToString("0.00", It) };
+        }).ToList();
+        new TabellaWindow("Scostamenti rilievo – mappa", nota, new[] { "Scostamento (m)", "Tipo", "Particelle", r.LavoroCatastale ? "Y (Est)" : "E", r.LavoroCatastale ? "X (Nord)" : "N" }, tab).Show(this);
+    }
+
+    // Miglioria proposta da Claude: esportazione del rilievo orientato in DXF, nel sistema di lavoro, con i punti di appoggio.
+    private async Task EsportaRilievoOrientato()
+    {
+        if (_rilievo is not { } r) return;
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Rilievo orientato in DXF", SuggestedFileName = Path.GetFileNameWithoutExtension(r.Nome) + (r.LavoroCatastale ? "_catastale.dxf" : "_utm.dxf"), DefaultExtension = "dxf",
+            FileTypeChoices = new[] { new FilePickerFileType("DXF") { Patterns = new[] { "*.dxf" } } },
+        });
+        var path = file?.TryGetLocalPath();
+        if (path == null) return;
+        var w = new DxfWriter(S.DxfVersione);
+        var layers = r.Originale.Linee.Select(l => l.Layer).Concat(r.Originale.Punti.Select(p => p.Layer)).Concat(r.Originale.Testi.Select(t => t.Layer)).Distinct().ToList();
+        foreach (var l in layers) w.AddLayer(l, "#C000C0", 0.18, false);
+        w.AddLayer("APPOGGI", "#008822", 0.35, false);
+        foreach (var l in r.Originale.Linee) w.AddPolyline(l.Layer, l.Punti.Select(p => { var q = r.InLavoro(p); return (q.X, q.Y); }).ToList(), l.Chiusa);
+        foreach (var p in r.Originale.Punti) { var q = r.InLavoro(p.P); w.AddLine(p.Layer, q.X - 0.15, q.Y, q.X + 0.15, q.Y); w.AddLine(p.Layer, q.X, q.Y - 0.15, q.X, q.Y + 0.15); }
+        foreach (var t in r.Originale.Testi) { var q = r.InLavoro(t.P); w.AddText(t.Layer, q.X, q.Y, t.Altezza, t.Valore, 0, 0, t.Rotazione + (r.Appoggio?.Rotazione ?? 0)); }
+        for (int i = 0; i < r.Coppie.Count; i++) w.AddText("APPOGGI", r.Coppie[i].Mappa.X + 0.3, r.Coppie[i].Mappa.Y + 0.3, 0.8, $"A{i + 1}{(r.Coppie[i].Triplice ? " triplice" : "")}");
+        using (var fs = File.Create(path)) w.Save(fs);
+        _searchStatus.Text = $"Rilievo orientato salvato in {Path.GetFileName(path)}, coordinate {r.NomeSistema}.";
+    }
+
     /// <summary>Azione da eseguire quando la misura ha 2 punti (direzione del frazionamento).</summary>
     private Func<Task>? _dopoMisura;
 
@@ -1417,23 +2649,74 @@ public sealed class MainWindow : Window
     {
         var s = ParticellaScelta();
         if (s == null) { await Dialogs.Info(this, "Frazionamento", "Scegli nella lista la particella da frazionare (cercala, oppure Ctrl+clic sulla mappa)."); return; }
+        var modo = await Dialogs.Ask(this, "Frazionamento",
+            $"Particella {s.F.Label}: come vuoi tracciare le dividenti?\n\n" +
+            "• Parallele a una direzione: 2 clic sulla mappa per la direzione; parti uguali o superfici assegnate.\n" +
+            "• Per un punto fisso: 1° clic sul punto (es. uno spigolo), 2° clic verso dove va la dividente; superficie da staccare.\n" +
+            "• Fascia di larghezza data: 1 clic vicino al lato (es. lungo la strada); larghezza della fascia.\n" +
+            "• Perpendicolari a un lato: 1 clic vicino al lato; parti uguali o superfici a partire dal primo vertice del lato.",
+            "Parallele a una direzione", "Per un punto fisso", "Fascia di larghezza data", "Perpendicolari a un lato", "Annulla");
+        int clic = modo switch { "Parallele a una direzione" or "Per un punto fisso" => 2, "Fascia di larghezza data" or "Perpendicolari a un lato" => 1, _ => 0 };
+        if (clic == 0) return;
         _map.Frazionamento = new(); _map.FrazionamentoEtichette = new();
         _map.Misura.Clear();
+        _map.ModoMisura = MapControl.TipoMisura.Linea;
+        _map.AgganciaMappa = false;
         _map.MisuraAttiva = true;
         _btnMisura.Content = "Annulla";
-        _dopoMisura = () => CalcolaFrazionamento(s);
-        _searchStatus.Text = $"Frazionamento della particella {s.F.Label}: fai 2 clic sulla mappa per la direzione delle linee di taglio. " +
-                             "La prima parte è quella dal lato della linea tracciata. Esc per annullare.";
+        _puntiDopoMisura = clic;
+        _dopoMisura = () => CalcolaFrazionamento(s, modo!);
+        _searchStatus.Text = $"Frazionamento della particella {s.F.Label} – " + modo switch
+        {
+            "Per un punto fisso" => "clic sul punto fisso (si aggancia allo spigolo vicino), poi clic verso dove deve andare la dividente.",
+            "Fascia di larghezza data" => "clic vicino al lato lungo cui staccare la fascia.",
+            "Perpendicolari a un lato" => "clic vicino al lato a cui le dividenti devono essere perpendicolari.",
+            _ => "2 clic sulla mappa per la direzione delle dividenti; la prima parte è dal lato della linea tracciata.",
+        } + " Esc per annullare.";
         _map.InvalidateVisual();
     }
 
-    private async Task CalcolaFrazionamento(SelItem s)
+    /// <summary>Clic richiesti prima di eseguire <see cref="_dopoMisura"/>.</summary>
+    private int _puntiDopoMisura = 2;
+    /// <summary>Ultimo frazionamento: particella e superfici delle parti (per la tabella del PDF).</summary>
+    private (string Particella, List<(int Numero, double Area)> Parti)? _ultimoFraz;
+
+    private async Task<List<double>?> ChiediAreeFrazionamento(List<PointD[]> anelli, double k2, string daDove)
+    {
+        var modo = await Dialogs.Ask(this, "Frazionamento", "Come la divido?", "Parti uguali", "Superfici assegnate", "Annulla");
+        try
+        {
+            if (modo == "Parti uguali")
+            {
+                var t = await Dialogs.Input(this, "Frazionamento", "Numero di parti uguali:", "2");
+                if (!int.TryParse(t?.Trim(), out var np) || np < 2 || np > 100) return null;
+                return Frazionamento.PartiUguali(anelli, np);
+            }
+            if (modo == "Superfici assegnate")
+            {
+                var t = await Dialogs.Input(this, "Frazionamento",
+                    $"Superfici delle parti in m², separate da punto e virgola, a partire {daDove} (es. 500; 320,5). L'ultima parte prende il resto:", "");
+                if (string.IsNullOrWhiteSpace(t)) return null;
+                return t.Split(new[] { ';', '\n' }, StringSplitOptions.RemoveEmptyEntries).Select(x => NumeroItaliano(x) * k2).ToList();
+            }
+        }
+        catch (FormatException) { await Dialogs.Info(this, "Frazionamento", "Valori non validi: scrivi numeri separati da punto e virgola (es. 500; 320,5)."); }
+        return null;
+    }
+
+    private static double NumeroItaliano(string x)
+    {
+        var v = x.Trim().Replace(" ", "").Replace("m²", "").Replace("mq", "").Replace("m", "");
+        if (v.Contains(',')) v = v.Replace(".", "").Replace(',', '.');
+        return double.Parse(v, NumberStyles.Float, CultureInfo.InvariantCulture);
+    }
+
+    private async Task CalcolaFrazionamento(SelItem s, string modoTaglio)
     {
         var f = s.F;
         var it = CultureInfo.GetCultureInfo("it-IT");
         int zv = _map.View.Zone;
-        var (la0, lo0) = Crs.FromUtm(zv, _map.Misura[0].E, _map.Misura[0].N);
-        var (la1, lo1) = Crs.FromUtm(zv, _map.Misura[1].E, _map.Misura[1].N);
+        var clicGradi = _map.Misura.Select(m => Crs.FromUtm(zv, m.E, m.N)).ToList();
         _map.Misura.Clear();
         // coordinate di calcolo: catastali se c'è l'aggancio del comune, altrimenti UTM con il fattore di scala tolto dalle aree
         var ag = f.Ref is { } rf ? AggancioPer(rf.CodiceComune, rf.Foglio, new()) : null;
@@ -1459,35 +2742,68 @@ public sealed class MainWindow : Window
             fonte = "dal CXF " + cx.Nome;
         }
         double totale = Frazionamento.Area(anelli) / k2;
-
-        var modo = await Dialogs.Ask(this, "Frazionamento",
-            $"Particella {f.Label} (foglio {f.Ref?.FoglioLabel}): superficie {fonte} {totale.ToString("N2", it)} m².\n\nCome la divido?",
-            "Parti uguali", "Superfici assegnate", "Annulla");
-        List<double> aree;
-        try
-        {
-            if (modo == "Parti uguali")
-            {
-                var t = await Dialogs.Input(this, "Frazionamento", "Numero di parti uguali:", "2");
-                if (!int.TryParse(t?.Trim(), out var np) || np < 2 || np > 100) return;
-                aree = Frazionamento.PartiUguali(anelli, np);
-            }
-            else if (modo == "Superfici assegnate")
-            {
-                var t = await Dialogs.Input(this, "Frazionamento",
-                    "Superfici delle parti in m², separate da punto e virgola, a partire dal lato della linea tracciata (es. 500; 320,5). L'ultima parte prende il resto:", "");
-                if (string.IsNullOrWhiteSpace(t)) return;
-                aree = t.Split(new[] { ';', '\n' }, StringSplitOptions.RemoveEmptyEntries)
-                        .Select(x => { var v = x.Trim().Replace(" ", "").Replace("m²", "").Replace("mq", ""); if (v.Contains(',')) v = v.Replace(".", "").Replace(',', '.');
-                                     return double.Parse(v, NumberStyles.Float, CultureInfo.InvariantCulture) * k2; }).ToList();
-            }
-            else return;
-        }
-        catch (FormatException) { await Dialogs.Info(this, "Frazionamento", "Superfici non valide: scrivi numeri separati da punto e virgola (es. 500; 320,5)."); return; }
+        var clicW = clicGradi.Select(g => daGradi(g.Lat, g.Lon)).ToList();
+        if (clicW.Count == 0) return;
+        double k = Math.Sqrt(k2);
+        string intestazione = $"Particella {f.Label} (foglio {f.Ref?.FoglioLabel}): superficie {fonte} {totale.ToString("N2", it)} m².\n\n";
 
         Frazionamento.Esito es;
-        try { es = Frazionamento.Calcola(anelli, daGradi(la0, lo0), daGradi(la1, lo1), aree); }
+        string descrizione;
+        try
+        {
+            switch (modoTaglio)
+            {
+                case "Per un punto fisso":
+                {
+                    // il punto fisso si aggancia al vertice più vicino entro 12 pixel
+                    var p0 = clicW[0];
+                    double tol = _map.View.Mpp * 12 * k;
+                    var vv = anelli.SelectMany(r => r).OrderBy(v => Math.Pow(v.X - p0.X, 2) + Math.Pow(v.Y - p0.Y, 2)).First();
+                    bool spigolo = Math.Sqrt(Math.Pow(vv.X - p0.X, 2) + Math.Pow(vv.Y - p0.Y, 2)) <= tol;
+                    if (spigolo) p0 = vv;
+                    if (clicW.Count < 2) return;
+                    var t = await Dialogs.Input(this, "Frazionamento", intestazione + "Superficie da staccare con la dividente per il punto fisso (m²):", "");
+                    if (string.IsNullOrWhiteSpace(t)) return;
+                    double area;
+                    try { area = NumeroItaliano(t); } catch (FormatException) { await Dialogs.Info(this, "Frazionamento", "Superficie non valida."); return; }
+                    es = Frazionamento.PerPunto(anelli, p0, clicW[1], area * k2);
+                    descrizione = $"Dividente per {(spigolo ? "lo spigolo" : "il punto")} cliccato; la parte 1 è quella di {area.ToString("N2", it)} m².";
+                    break;
+                }
+                case "Fascia di larghezza data":
+                {
+                    var (la, lb) = Frazionamento.LatoVicino(anelli, clicW[0]);
+                    var t = await Dialogs.Input(this, "Frazionamento", intestazione + $"Lato scelto lungo {(Math.Sqrt(Math.Pow(lb.X - la.X, 2) + Math.Pow(lb.Y - la.Y, 2)) / k).ToString("N2", it)} m. Larghezza della fascia (m):", "");
+                    if (string.IsNullOrWhiteSpace(t)) return;
+                    double larg;
+                    try { larg = NumeroItaliano(t); } catch (FormatException) { await Dialogs.Info(this, "Frazionamento", "Larghezza non valida."); return; }
+                    es = Frazionamento.Fascia(anelli, la, lb, larg * k);
+                    descrizione = $"Fascia di {larg.ToString("N2", it)} m lungo il lato scelto (parte 1).";
+                    break;
+                }
+                case "Perpendicolari a un lato":
+                {
+                    var (la, lb) = Frazionamento.LatoVicino(anelli, clicW[0]);
+                    var aree = await ChiediAreeFrazionamento(anelli, k2, "dal primo vertice del lato");
+                    if (aree == null) return;
+                    var perp = new PointD(la.X - (lb.Y - la.Y), la.Y + (lb.X - la.X));
+                    es = Frazionamento.Calcola(anelli, la, perp, aree);
+                    descrizione = "Dividenti perpendicolari al lato scelto, a partire dal suo primo vertice.";
+                    break;
+                }
+                default:
+                {
+                    if (clicW.Count < 2) return;
+                    var aree = await ChiediAreeFrazionamento(anelli, k2, "dal lato della linea tracciata");
+                    if (aree == null) return;
+                    es = Frazionamento.Calcola(anelli, clicW[0], clicW[1], aree);
+                    descrizione = "Dividenti parallele alla direzione tracciata; la prima parte è dal lato della linea.";
+                    break;
+                }
+            }
+        }
         catch (ArgumentException ex) { await Dialogs.Info(this, "Frazionamento", ex.Message.Replace("m²", "m² (coordinate di calcolo)")); return; }
+        _ultimoFraz = (f.Label, es.Parti.Select(p => (p.Numero, p.Area / k2)).ToList());
 
         _map.Frazionamento = es.Tagli.SelectMany(t => t.Segmenti).Select(g => (inGradi(g.A), inGradi(g.B))).ToList();
         _map.FrazionamentoEtichette = es.Parti.Select(p => { var g = inGradi(p.Baricentro); return ($"{p.Numero}: {(p.Area / k2).ToString("N2", it)} m²", g.Lat, g.Lon); }).ToList();
@@ -1495,6 +2811,7 @@ public sealed class MainWindow : Window
 
         var sb = new System.Text.StringBuilder();
         sb.AppendLine($"Particella {f.Label} (foglio {f.Ref?.FoglioLabel}), superficie {fonte} {totale.ToString("N2", it)} m².");
+        sb.AppendLine(descrizione);
         foreach (var p in es.Parti) sb.AppendLine($"  Parte {p.Numero}: {(p.Area / k2).ToString("N2", it)} m²");
         sb.AppendLine($"\nLinee di taglio ({sist}):");
         int nt = 0;
@@ -1510,8 +2827,21 @@ public sealed class MainWindow : Window
         sb.AppendLine((fonte.StartsWith("dal CXF") ? "\nForma della particella dal CXF caricato (vertici della mappa catastale vettoriale)." :
                        "\nForma della particella dalla mappa dell'Agenzia: carica il CXF del foglio per usare i vertici della mappa vettoriale.") +
                       " Non è il rilievo: per l'atto di aggiornamento il frazionamento va rifatto in Pregeo sulle misure. Calcolo ispirato al plugin \"Cadastral Divisions\" di Giulio Fattori (CC BY 4.0).");
-        var r = await Dialogs.Ask(this, "Frazionamento", sb.ToString(), "Salva DXF…", "Copia il testo", "Togli le linee", "Chiudi");
-        if (r == "Copia il testo") { var cb = TopLevel.GetTopLevel(this)?.Clipboard; if (cb != null) await cb.SetTextAsync(sb.ToString()); }
+        var r = await Dialogs.Ask(this, "Frazionamento", sb.ToString(), "Tabella…", "Salva DXF…", "Copia il testo", "Togli le linee", "Chiudi");
+        if (r == "Tabella…")
+        {
+            var righeF = es.Parti.Select(p => new[] { $"Parte {p.Numero}", (p.Area / k2).ToString("N2", it), "", "", "", "" }).ToList();
+            int ntab = 0;
+            foreach (var t in es.Tagli)
+            {
+                ntab++;
+                foreach (var (a1, b1) in t.Segmenti)
+                    righeF.Add(new[] { $"Dividente {ntab}", "", a1.X.ToString("0.000", It), a1.Y.ToString("0.000", It), b1.X.ToString("0.000", It), b1.Y.ToString("0.000", It) });
+            }
+            new TabellaWindow("Frazionamento " + f.Label, $"{descrizione} Coordinate {sist}. Studio, da rifare in Pregeo sulle misure.",
+                new[] { "Elemento", "Superficie (m²)", "Da X", "Da Y", "A X", "A Y" }, righeF).Show(this);
+        }
+        else if (r == "Copia il testo") { var cb = TopLevel.GetTopLevel(this)?.Clipboard; if (cb != null) await cb.SetTextAsync(sb.ToString()); }
         else if (r == "Togli le linee") { _map.Frazionamento = new(); _map.FrazionamentoEtichette = new(); _map.InvalidateVisual(); }
         else if (r == "Salva DXF…")
         {
@@ -1653,14 +2983,138 @@ public sealed class MainWindow : Window
         }
     }
 
-    private void AvviaMisura()
+    private void AvviaMisura() => AvviaMisura(MapControl.TipoMisura.Libera);
+
+    private void AvviaMisura(MapControl.TipoMisura tipo)
     {
         if (_map.MisuraAttiva) { FineMisura(); return; }
         _map.Misura.Clear();
+        _map.ModoMisura = tipo;
+        _map.AgganciaMappa = S.AgganciaMappa;
         _map.MisuraAttiva = true;
         _btnMisura.Content = "Fine misura";
-        _searchStatus.Text = "Misura: fai clic sui punti; clic destro o \"Fine misura\" per finire, Esc per cancellare. Con 3 o più punti si calcola anche l'area.";
+        _searchStatus.Text = tipo switch
+        {
+            MapControl.TipoMisura.Linea => "Misura lunghezza: clic sui punti; clic destro o \"Fine misura\" per finire, Esc per cancellare.",
+            MapControl.TipoMisura.Area => "Misura area: clic sui vertici; clic sul primo punto (cerchio blu) o clic destro per chiudere, Esc per cancellare.",
+            _ => "Misura: fai clic sui punti; clic destro o \"Fine misura\" per finire, Esc per cancellare. Con 3 o più punti si calcola anche l'area.",
+        } + (S.AgganciaMappa ? " Aggancio ai vertici della mappa attivo (quadrato verde)." : "");
+        if (S.AgganciaMappa) _ = AggiornaVerticiAggancio(true);
         _map.InvalidateVisual();
+    }
+
+    /// <summary>La misura appena finita resta sulla mappa con il suo valore, finché non si tolgono le misure.</summary>
+    private void SalvaMisuraCorrente()
+    {
+        var m = _map.Misura.ToList();
+        if (m.Count < 2) return;
+        var it = CultureInfo.GetCultureInfo("it-IT");
+        var (lung, _, area, perim) = MapControl.CalcolaMisura(m);
+        bool comeArea = _map.ModoMisura == MapControl.TipoMisura.Area && area != null;
+        string testo = comeArea ? $"{area!.Value.ToString("N2", it)} m² (perim. {perim!.Value.ToString("N2", it)} m)" : $"{lung.ToString("N2", it)} m";
+        int z = _map.View.Zone;
+        _map.MisureSalvate.Add((m.Select(q => Crs.FromUtm(z, q.E, q.N)).ToList(), comeArea, testo));
+        _map.Misura.Clear();
+        _map.InvalidateVisual();
+    }
+
+    /// <summary>Esporta le misure in DXF: in coordinate catastali se il comune ha l'aggancio, altrimenti in UTM.</summary>
+    private async Task EsportaMisure()
+    {
+        if (_map.MisureSalvate.Count == 0) return;
+        int.TryParse(_foglioBox.Text?.Trim(), out var fg);
+        var ag = _comune != null ? AggancioPer(_comune.Codice, fg, new()) : null;
+        bool catastali = false;
+        if (ag != null)
+        {
+            var r = await Dialogs.Ask(this, "Misure in DXF", $"In che coordinate scrivo le misure?", "Catastali di " + _comune!.Nome, "UTM", "Annulla");
+            if (r == "Annulla" || r == null) return;
+            catastali = r != "UTM";
+        }
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Misure in DXF", SuggestedFileName = "misure.dxf", DefaultExtension = "dxf",
+            FileTypeChoices = new[] { new FilePickerFileType("DXF") { Patterns = new[] { "*.dxf" } } },
+        });
+        var path = file?.TryGetLocalPath();
+        if (path == null) return;
+        int zona = catastali ? ag!.Value.Zona : _map.View.Zone;
+        (double X, double Y) C((double Lat, double Lon) g)
+        {
+            var (e, n) = Crs.ToUtm(zona, g.Lat, g.Lon);
+            return catastali ? ag!.Value.H.Applica(e, n) : (e, n);
+        }
+        var w = new DxfWriter(S.DxfVersione);
+        w.AddLayer("MISURE_LINEE", "#C85000", 0.25, false);
+        w.AddLayer("MISURE_AREE", "#C85000", 0.35, false);
+        w.AddLayer("MISURE_TESTI", "#000000", 0.18, false);
+        foreach (var (punti, area, testo) in _map.MisureSalvate)
+        {
+            var pts = punti.Select(C).ToList();
+            w.AddPolyline(area ? "MISURE_AREE" : "MISURE_LINEE", pts, area);
+            var pos = area ? (pts.Average(q => q.X), pts.Average(q => q.Y)) : pts[^1];
+            w.AddText("MISURE_TESTI", pos.Item1, pos.Item2, 1.0, testo.Replace("²", "2"), area ? 1 : 0, area ? 2 : 0);
+        }
+        using (var fs = File.Create(path)) w.Save(fs);
+        _searchStatus.Text = $"Misure salvate in {Path.GetFileName(path)} ({(catastali ? "coordinate catastali" : $"UTM fuso {zona}")}).";
+    }
+
+    /// <summary>Menu del clic destro sulla mappa: misure, aggancio ai vertici, coordinate.</summary>
+    private void MenuMappa(double e, double n)
+    {
+        var mLinea = new MenuItem { Header = "Misura lunghezza" };
+        mLinea.Click += (_, _) => AvviaMisura(MapControl.TipoMisura.Linea);
+        var mArea = new MenuItem { Header = "Misura area" };
+        mArea.Click += (_, _) => AvviaMisura(MapControl.TipoMisura.Area);
+        var mSnap = new MenuItem { Header = "Aggancia ai vertici della mappa catastale", ToggleType = MenuItemToggleType.CheckBox, IsChecked = S.AgganciaMappa };
+        mSnap.Click += (_, _) => { S.AgganciaMappa = !S.AgganciaMappa; S.Save(); };
+        var mCoord = new MenuItem { Header = "Copia le coordinate di questo punto" };
+        mCoord.Click += (_, _) => _ = CopyCoords(e, n);
+        var mInfo = new MenuItem { Header = "Coordinate di questo punto (gradi, UTM, MGRS, geoide)…" };
+        mInfo.Click += (_, _) => _ = InfoPunto(e, n);
+        var mDxf = new MenuItem { Header = $"Esporta le misure in DXF… ({_map.MisureSalvate.Count})", IsEnabled = _map.MisureSalvate.Count > 0 };
+        mDxf.Click += (_, _) => _ = EsportaMisure();
+        var mTogli = new MenuItem { Header = "Togli le misure dalla mappa", IsEnabled = _map.MisureSalvate.Count > 0 };
+        mTogli.Click += (_, _) => { _map.MisureSalvate = new(); _map.InvalidateVisual(); };
+        var menu = new ContextMenu { ItemsSource = new Control[] { mLinea, mArea, new Separator(), mSnap, new Separator(), mDxf, mTogli, new Separator(), mInfo, mCoord } };
+        menu.Open(_map);
+    }
+
+    private BBox? _bboxAggancio;
+
+    /// <summary>
+    /// Vertici per l'aggancio: confini delle particelle nella vista (servizio dell'Agenzia), bordi dei CXF caricati
+    /// (anche fabbricati) e vertici del rilievo DXF. Si ricaricano quando la vista esce dall'area già scaricata.
+    /// </summary>
+    private async Task AggiornaVerticiAggancio(bool forza)
+    {
+        var vb = _map.View.ExtentLonLat;
+        if (!forza && _bboxAggancio is { } gia && vb.MinX >= gia.MinX && vb.MaxX <= gia.MaxX && vb.MinY >= gia.MinY && vb.MaxY <= gia.MaxY) return;
+        int zona = _map.View.Zone;
+        var vert = new HashSet<(long, long)>();
+        var lista = new List<(double E, double N)>();
+        void Add(double lat, double lon)
+        {
+            var (ee, nn) = Crs.ToUtm(zona, lat, lon);
+            if (vert.Add(((long)Math.Round(ee * 100), (long)Math.Round(nn * 100)))) lista.Add((ee, nn));
+        }
+        double mx = vb.Width * 0.3, my = vb.Height * 0.3;
+        var area = new BBox(vb.MinX - mx, vb.MinY - my, vb.MaxX + mx, vb.MaxY + my);
+        foreach (var g in _map.Cxf)
+            if (g.Ingombro.Intersects(area))
+                foreach (var r in g.Bordi) foreach (var q in r) if (q.X >= area.MinX && q.X <= area.MaxX && q.Y >= area.MinY && q.Y <= area.MaxY) Add(q.Y, q.X);
+        if (_map.RilievoDxf is { } rd) foreach (var v in rd.Vertici()) Add(v.Y, v.X);
+        if (_map.ScalaVideo <= 5000)
+        {
+            try
+            {
+                var feats = await AppServices.Ade.GetFeaturesAsync("CP:CadastralParcel", area, CancellationToken.None);
+                foreach (var f in feats) foreach (var poly in f.Polygons) foreach (var r in poly.Rings) foreach (var q in r) Add(q.Y, q.X);
+            }
+            catch (Exception ex) when (ex is IOException or System.Net.Http.HttpRequestException or TaskCanceledException or GmlParser.WfsException) { CrashLog.Write(ex); }
+        }
+        _bboxAggancio = area;
+        _map.VerticiAggancio = lista;
     }
 
     private void FineMisura(bool cancella = false)
@@ -1671,7 +3125,11 @@ public sealed class MainWindow : Window
         if (frazionamento) { _map.Misura.Clear(); _btnMisura.Content = "Misura"; _searchStatus.Text = "Frazionamento annullato."; _map.InvalidateVisual(); return; }
         if (cancella) _map.Misura.Clear();
         _btnMisura.Content = "Misura";
-        if (!cancella) AggiornaTestoMisura();
+        if (!cancella)
+        {
+            AggiornaTestoMisura();
+            SalvaMisuraCorrente();
+        }
         else _searchStatus.Text = "";
         _map.InvalidateVisual();
     }
@@ -1681,8 +3139,10 @@ public sealed class MainWindow : Window
         if (_map.Misura.Count == 0) { _searchStatus.Text = ""; return; }
         var (lung, ultimo, area, perim) = MapControl.CalcolaMisura(_map.Misura);
         var it = CultureInfo.GetCultureInfo("it-IT");
-        string t = $"Misura: {_map.Misura.Count} punti, lunghezza {lung.ToString("N2", it)} m (ultimo tratto {ultimo.ToString("N2", it)} m)";
-        if (area is double a) t += $"; area {a.ToString("N1", it)} m² ({(a / 10000).ToString("N4", it)} ha), perimetro {perim!.Value.ToString("N2", it)} m";
+        string t = _map.ModoMisura == MapControl.TipoMisura.Area
+            ? (area is double aa ? $"Area: {aa.ToString("N2", it)} m² ({(aa / 10000).ToString("N4", it)} ha), perimetro {perim!.Value.ToString("N2", it)} m, {_map.Misura.Count} vertici" : $"Area: servono almeno 3 vertici ({_map.Misura.Count})")
+            : $"Misura: {_map.Misura.Count} punti, lunghezza {lung.ToString("N2", it)} m (ultimo tratto {ultimo.ToString("N2", it)} m)";
+        if (_map.ModoMisura == MapControl.TipoMisura.Libera && area is double a) t += $"; area {a.ToString("N1", it)} m² ({(a / 10000).ToString("N4", it)} ha), perimetro {perim!.Value.ToString("N2", it)} m";
         _searchStatus.Text = t + ". Distanze sul terreno (fattore di scala UTM tolto).";
     }
 
@@ -1913,7 +3373,6 @@ public sealed class MainWindow : Window
         string? com = _comune?.Codice;
         if (com == null) { await Dialogs.Info(this, "Rilievo", "Scegli prima il comune nella ricerca."); return; }
         var taf = TafService.Punti(com).Where(p => p.Sistema == SistemaTaf.CassiniSoldner).ToList();
-        if (taf.Count == 0) { await Dialogs.Info(this, "Rilievo", "Serve la TAF del comune: scaricala con \"Punti fiduciali TAF (Agenzia)…\"."); return; }
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
             Title = "Rilievo (CSV nome;x;y;z;note, o libretto Pregeo .dat / PDF)",
@@ -1928,12 +3387,16 @@ public sealed class MainWindow : Window
         var dati = await File.ReadAllBytesAsync(path);
         List<PuntoRilievo> punti;
         string avvisiLibretto = "";
+        List<Pregeo.Contorno> contorni = new();
+        Dictionary<string, (double Lat, double Lon, double H)> geografiche = new();
         var righe = Pregeo.Righe(dati);
         bool libretto = righe != null && righe.Any(r => r.StartsWith("1|") || r.StartsWith("0|"));
         if (libretto)
         {
             var lp = Pregeo.Calcola(righe!);
             punti = lp.Punti;
+            contorni = Pregeo.Contorni(righe!);
+            geografiche = lp.Geografiche;
             avvisiLibretto = $"Libretto Pregeo: {lp.Stazioni} stazioni collegate." + (lp.Avvisi.Count > 0 ? "\n" + string.Join("\n", lp.Avvisi.Take(8)) : "") + "\n\n";
         }
         else if (dati.Length > 4 && System.Text.Encoding.ASCII.GetString(dati, 0, 4) == "%PDF")
@@ -1943,6 +3406,56 @@ public sealed class MainWindow : Window
         }
         else punti = Rototraslazione.LeggiCsv(System.Text.Encoding.UTF8.GetString(dati));
         if (punti.Count == 0) { await Dialogs.Info(this, "Rilievo", "Nessun punto letto: il file deve avere righe nome;x;y[;z;note] oppure essere un libretto Pregeo."); return; }
+        // Miglioria proposta da Claude: rilievo GNSS posizionato direttamente con le coordinate geografiche del libretto
+        if (geografiche.Count >= 1)
+        {
+            var gq = GeoideService.Corrente;
+            var quote = gq == null ? "" : "Quote sul geoide EGM2008 (h − N): " + string.Join(", ", geografiche.Take(6).Select(kv => gq.Ondulazione(kv.Value.Lat, kv.Value.Lon) is double ng
+                ? $"{kv.Key} {(kv.Value.H - ng).ToString("0.00", It)} m" : $"{kv.Key} –")) + (geografiche.Count > 6 ? "…" : "") + "\n\n";
+            var sg = await Dialogs.Ask(this, "Rilievo GNSS", avvisiLibretto + $"Il libretto ha {geografiche.Count} punti GNSS con coordinate geografiche (ETRF2000).\n" + quote + "\n" +
+                "Posizionarlo direttamente con quelle coordinate, o inquadrarlo sui fiduciali come al solito?", "Posiziona con il GNSS", "Inquadra sui fiduciali", "Annulla");
+            if (sg == "Annulla" || sg == null) return;
+            if (sg == "Posiziona con il GNSS")
+            {
+                _map.Rilievo = geografiche.Select(kv => (kv.Key, kv.Value.Lat, kv.Value.Lon)).ToList();
+                // i punti celerimetrici (non GNSS) si portano sul GNSS con i punti in comune
+                int zg = _map.View.Zone;
+                var utmG = geografiche.ToDictionary(kv => kv.Key, kv => { var (e, n) = Crs.ToUtm(zg, kv.Value.Lat, kv.Value.Lon); return (Est: e, Nord: n); }, StringComparer.OrdinalIgnoreCase);
+                var esG = utmG.Count >= 2 ? Rototraslazione.Calcola(punti, utmG, false) : null;
+                if (esG != null)
+                {
+                    _map.Rilievo = esG.Punti.Where(p => p.Est != null).Select(p => { var (la, lo) = Crs.FromUtm(zg, p.Est!.Value, p.Nord!.Value); return (p.Nome, la, lo); }).ToList();
+                    var perNome = esG.Punti.Where(p => p.Est != null).ToDictionary(p => p.Nome, p => Crs.FromUtm(zg, p.Est!.Value, p.Nord!.Value), StringComparer.OrdinalIgnoreCase);
+                    _map.RilievoContorni = ContorniSullaMappa(contorni, perNome);
+                }
+                _map.InvalidateVisual();
+                if (_map.Rilievo.Count > 0) { _map.View.SetCenterLatLon(_map.Rilievo.Average(x => x.Lat), _map.Rilievo.Average(x => x.Lon)); _map.Refresh(); }
+                await Dialogs.Info(this, "Rilievo GNSS", $"Rilievo posizionato con le coordinate GNSS: {_map.Rilievo.Count} punti" + (contorni.Count > 0 ? $", {contorni.Count} contorni" : "") +
+                    (esG != null ? $".\nScarto del collegamento dei punti non GNSS: {esG.Sqm.ToString("0.000", It)} m." : ".") +
+                    "\n\nÈ un aiuto alla lettura: le coordinate sono ellissoidiche ETRF2000 senza correzioni; l'inquadramento valido resta quello sui fiduciali in Pregeo.");
+                return;
+            }
+        }
+        // Miglioria proposta da Claude: coordinate dei fiduciali dalla TAF o dall'estratto di mappa digitale (.emp)
+        var fonte = await Dialogs.Ask(this, "Rilievo", "Coordinate dei punti fiduciali da:", taf.Count > 0 ? "TAF del comune" : "TAF del comune (non scaricata)", "Estratto di mappa (.emp)…", "Annulla");
+        if (fonte is null or "Annulla") return;
+        if (fonte == "Estratto di mappa (.emp)…")
+        {
+            var fe = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "Estratto di mappa digitale",
+                FileTypeFilter = new[] { new FilePickerFileType("Estratto di mappa (.emp)") { Patterns = new[] { "*.emp", "*.edm", "*.txt" } } },
+            });
+            var pe = fe.FirstOrDefault()?.TryGetLocalPath();
+            if (pe == null) return;
+            var est = Pregeo.LeggiEstratto((await File.ReadAllTextAsync(pe, System.Text.Encoding.Latin1)).Split('\n').Select(x => x.TrimEnd('\r')));
+            if (est.Fiduciali.Count == 0) { await Dialogs.Info(this, "Rilievo", "Nell'estratto non ci sono righe 8 con punti fiduciali."); return; }
+            taf = est.Fiduciali.Select(f => (f, nf: Rototraslazione.NomeFiduciale(f.Nome))).Where(x => x.nf != null)
+                .Select(x => new PuntoTaf { Comune = com, Foglio = x.nf!.Value.Foglio ?? 0, Allegato = x.nf.Value.Allegato ?? "", Numero = x.nf.Value.Numero, Est = x.f.Est, Nord = x.f.Nord }).ToList();
+            var zona = est.Righe6.FirstOrDefault(x => x.Contains("ZONA", StringComparison.OrdinalIgnoreCase) || x.Contains("TOLLERANZ", StringComparison.OrdinalIgnoreCase));
+            avvisiLibretto += $"Estratto di mappa: {est.Fiduciali.Count} fiduciali, {est.Vertici.Count} vertici" + (zona != null ? $"; {zona}" : "") + ".\n\n";
+        }
+        else if (taf.Count == 0) { await Dialogs.Info(this, "Rilievo", "Serve la TAF del comune: scaricala con \"Punti fiduciali TAF (Agenzia)…\", oppure usa l'estratto di mappa."); return; }
         int? foglioDefault = null;
         if (punti.Any(p => Rototraslazione.NomeFiduciale(p.Nome) is { Foglio: null }))
         {
@@ -1970,13 +3483,28 @@ public sealed class MainWindow : Window
         _map.Rilievo = ag is { } a
             ? es.Punti.Where(p => p.Est != null).Select(p => { var (e, n) = a.H.Inversa(p.Est!.Value, p.Nord!.Value); var (la, lo) = Crs.FromUtm(a.Zona, e, n); return (p.Nome, la, lo); }).ToList()
             : new();
+        _map.RilievoContorni = ContorniSullaMappa(contorni, _map.Rilievo.ToDictionary(x => x.Nome, x => (x.Lat, x.Lon), StringComparer.OrdinalIgnoreCase));
         _map.InvalidateVisual();
         var sb = new System.Text.StringBuilder();
         sb.AppendLine($"Rotazione {es.Rotazione.ToString("0.00000", It)}°, scala {es.Scala.ToString("0.000000", It)}, traslazione Est {es.Tx.ToString("0.000", It)} Nord {es.Ty.ToString("0.000", It)}");
         sb.AppendLine($"Scarto quadratico medio sui {es.PuntiDoppi} fiduciali: {es.Sqm.ToString("0.000", It)} m");
         foreach (var p in es.Punti.Where(p => p.Scarto != null)) sb.AppendLine($"  {p.Nome}: scarto {p.Scarto!.Value.ToString("0.000", It)} m");
         if (ag == null) sb.AppendLine("\nPer vedere il rilievo sulla mappa serve l'aggancio Cassini-Soldner del comune.");
-        var r = await Dialogs.Ask(this, "Rilievo rototraslato", sb.ToString(), "Salva CSV…", "Salva DXF…", "Salva libretto Pregeo (.dat)…", "Chiudi");
+        // controllo dei fiduciali: distanze misurate confrontate con la TAF e con le mutue distanze (DIS)
+        var dis = MonografieService.Distanze(com);
+        var cf = ControlloFiduciali.Confronta(punti, taf, dis, com, foglioDefault);
+        sb.AppendLine("\n" + RiepilogoFiduciali(cf, dis.Count > 0));
+        var r = await Dialogs.Ask(this, "Rilievo rototraslato", sb.ToString(), "Tabella dei punti…", "Distanze tra fiduciali…", "Salva CSV…", "Salva DXF…", "Salva libretto Pregeo (.dat)…", "Chiudi");
+        if (r == "Tabella dei punti…")
+        {
+            var itp = CultureInfo.GetCultureInfo("it-IT");
+            new TabellaWindow("Rilievo rototraslato", $"Rotazione {es.Rotazione.ToString("0.00000", It)}°, scala {es.Scala.ToString("0.000000", It)}, sqm {es.Sqm.ToString("0.000", It)} m. Y = Est, X = Nord catastali.",
+                new[] { "Punto", "x rilievo", "y rilievo", "Y (Est)", "X (Nord)", "Quota", "Scarto (m)", "Note" },
+                es.Punti.Select(p => new[] { p.Nome, p.X.ToString("0.000", It), p.Y.ToString("0.000", It), p.Est?.ToString("0.000", It) ?? "", p.Nord?.ToString("0.000", It) ?? "",
+                                             p.Z?.ToString("0.000", It) ?? "", p.Scarto?.ToString("0.000", itp) ?? "", p.Note }).ToList()).Show(this);
+            return;
+        }
+        if (r == "Distanze tra fiduciali…") { MostraTabellaFiduciali(cf, dis.Count > 0); return; }
         if (r == "Salva libretto Pregeo (.dat)…") { await SalvaLibrettoPregeo(punti, path, com); return; }
         if (r is "Salva CSV…" or "Salva DXF…")
         {
@@ -2012,6 +3540,40 @@ public sealed class MainWindow : Window
             }
             _searchStatus.Text = $"Rilievo salvato in {Path.GetFileName(op)}.";
         }
+    }
+
+    private static string F3(double? v) => v is double d ? d.ToString("+0.000;-0.000;0.000", CultureInfo.GetCultureInfo("it-IT")) : "";
+
+    /// <summary>Sintesi del controllo dei fiduciali: le coppie con le differenze maggiori.</summary>
+    private static string RiepilogoFiduciali(ControlloFiduciali.Esito cf, bool conDis)
+    {
+        var it = CultureInfo.GetCultureInfo("it-IT");
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine($"Distanze tra i {cf.Fiduciali.Count} fiduciali misurati ({cf.Coppie.Count} coppie): misurata, differenza dalla TAF" + (conDis ? " e dalle mutue distanze DIS:" : ":"));
+        foreach (var c in cf.Coppie.OrderByDescending(c => Math.Max(Math.Abs(c.DiffTaf ?? 0), Math.Abs(c.DiffDis ?? 0))).Take(8))
+            sb.AppendLine($"  {c.Pf1} – {c.Pf2}: {c.Misurata.ToString("N3", it)} m" + (c.DiffTaf is double t ? $", TAF {F3(t)}" : ", non in TAF") +
+                          (c.DiffDis is double d ? $", DIS {F3(d)}" + (c.SqmDis is double q ? $" (sqm {q.ToString("0.000", it)})" : "") : conDis ? ", nessuna mutua distanza" : ""));
+        if (cf.NonInTaf.Count > 0) sb.AppendLine("Fiduciali non trovati nella TAF: " + string.Join(", ", cf.NonInTaf));
+        if (!conDis) sb.AppendLine("Mutue distanze non caricate: \"Punti fiduciali TAF (Agenzia)…\" → \"Mutue distanze (DIS)…\".");
+        sb.Append("Una coppia con differenza grande indica di solito un fiduciale sbagliato, spostato o confuso: è un aiuto prima di Pregeo, non il suo controllo di accettazione.");
+        return sb.ToString();
+    }
+
+    private void MostraTabellaFiduciali(ControlloFiduciali.Esito cf, bool conDis)
+    {
+        var it = CultureInfo.GetCultureInfo("it-IT");
+        var righe = cf.Coppie.Select(c => new[]
+        {
+            c.Pf1, c.Pf2, c.Misurata.ToString("0.000", it),
+            c.Taf?.ToString("0.000", it) ?? "", F3(c.DiffTaf),
+            c.Dis?.ToString("0.000", it) ?? "", F3(c.DiffDis), c.SqmDis?.ToString("0.000", it) ?? "",
+        }).ToList();
+        var w = new TabellaWindow("Distanze tra fiduciali",
+            "Per ogni coppia di fiduciali misurati: distanza del rilievo, distanza dalle coordinate TAF e mutua distanza del file DIS, con le differenze (misurata − riferimento). " +
+            (conDis ? "" : "Le mutue distanze DIS non sono caricate. ") + (cf.NonInTaf.Count > 0 ? "Non in TAF: " + string.Join(", ", cf.NonInTaf) + ". " : "") +
+            "Aiuto alla verifica prima di Pregeo; non sostituisce i suoi controlli.",
+            new[] { "Fiduciale 1", "Fiduciale 2", "Misurata (m)", "TAF (m)", "Diff. TAF", "DIS (m)", "Diff. DIS", "Sqm DIS" }, righe);
+        w.Show(this);
     }
 
     /// <summary>

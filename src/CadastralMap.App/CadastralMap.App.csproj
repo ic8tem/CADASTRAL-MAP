@@ -18,8 +18,8 @@
     <Description>Mappa catastale italiana con export PDF in scala e DXF per AutoCAD</Description>
     <Authors>Costantino Cerrotta</Authors>
     <Copyright>© 2026 Costantino Cerrotta</Copyright>
-    <Version>1.0.24</Version>
-    <FileVersion>1.0.24.0</FileVersion>
+    <Version>1.1.0</Version>
+    <FileVersion>1.1.0.0</FileVersion>
     <ApplicationIcon>Assets\cadastral-map.ico</ApplicationIcon>
     <SelfContained>true</SelfContained>
     <PublishSingleFile>false</PublishSingleFile>
@@ -55,6 +55,8 @@
 
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="11.3.*" />
+    <!-- lettura dei DWG (MIT): il DWG si converte in DXF di testo e passa dal lettore DXF del programma -->
+    <PackageReference Include="ACadSharp" Version="3.8.60" />
     <PackageReference Include="Avalonia.Desktop" Version="11.3.*" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.*" />
     <PackageReference Include="Avalonia.Fonts.Inter" Version="11.3.*" />
@@ -66,6 +68,8 @@
 
   <ItemGroup>
     <AvaloniaResource Include="Assets\cadastral-map.ico" />
+    <EmbeddedResource Include="Assets\guida\*.md" LogicalName="guida.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Assets\guida\*.png" LogicalName="guida.%(Filename)%(Extension)" />
   </ItemGroup>
 
   <!-- originali d'impianto incorporati (Capri): copiati accanto al programma -->

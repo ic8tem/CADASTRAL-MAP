@@ -22,7 +22,7 @@ internal sealed class PlacedBitmap
 }
 
 /// <summary>Mappa a tutta finestra: fondo (foto/OSM), cartografia catastale WMS, particelle selezionate.</summary>
-public sealed class MapControl : Control
+public sealed partial class MapControl : Control
 {
     public MapView View { get; } = new();
 
@@ -63,14 +63,56 @@ public sealed class MapControl : Control
 
     /// <summary>Punti di un rilievo rototraslato sui fiduciali (croci blu).</summary>
     public List<(string Nome, double Lat, double Lon)> Rilievo { get; set; } = new();
+    /// <summary>Miglioria proposta da Claude: contorni della riga 7 del libretto (tipo di linea NC, NT, RC, RT, NP, RP).</summary>
+    public List<(List<(double Lat, double Lon)> Punti, string Linea)> RilievoContorni { get; set; } = new();
     /// <summary>Linee di frazionamento (estremi in gradi) e numeri delle parti con la superficie.</summary>
     public List<((double Lat, double Lon) A, (double Lat, double Lon) B)> Frazionamento { get; set; } = new();
     public List<(string Testo, double Lat, double Lon)> FrazionamentoEtichette { get; set; } = new();
+    /// <summary>Rilievo DXF sovrapposto, già trasformato in gradi (X = longitudine, Y = latitudine).</summary>
+    public CadastralMap.Core.Export.DisegnoDxf? RilievoDxf { get; set; }
+    /// <summary>Punti di appoggio: vertice del rilievo e vertice della mappa (gradi), con il numero.</summary>
+    public List<(int N, (double Lat, double Lon) Rilievo, (double Lat, double Lon)? Mappa)> Appoggi { get; set; } = new();
+    /// <summary>Vertici dei confini nella vista durante l'appoggio (triplici evidenziati).</summary>
+    public List<(double Lat, double Lon, bool Triplice)> VerticiMappa { get; set; } = new();
 
     /// <summary>Misura in corso: vertici in UTM del fuso della vista.</summary>
     public bool MisuraAttiva { get; set; }
     public List<(double E, double N)> Misura { get; } = new();
     private Point? _cursoreMisura;
+
+    public enum TipoMisura { Libera, Linea, Area }
+    /// <summary>Misure finite che restano sulla mappa (gradi), con il loro testo.</summary>
+    public List<(List<(double Lat, double Lon)> Punti, bool Area, string Testo)> MisureSalvate { get; set; } = new();
+    public bool MostraMisure { get; set; } = true;
+    /// <summary>Linea: solo lunghezze. Area: poligono con superficie e perimetro, chiusura agganciata al primo punto.</summary>
+    public TipoMisura ModoMisura { get; set; } = TipoMisura.Libera;
+    /// <summary>Aggancio facoltativo ai vertici della mappa catastale (e del rilievo, se c'è), in UTM del fuso della vista.</summary>
+    public bool AgganciaMappa { get; set; }
+    public List<(double E, double N)> VerticiAggancio { get; set; } = new();
+    /// <summary>Aggancio sotto il cursore: 1 = primo punto (chiude l'area), 2 = vertice della mappa.</summary>
+    private (double E, double N, int Tipo)? _aggancio;
+
+    /// <summary>Punto agganciato vicino al punto dello schermo (entro 12 pixel), se c'è.</summary>
+    public (double E, double N, int Tipo)? Aggancio(Point pos)
+    {
+        if (ModoMisura == TipoMisura.Area && Misura.Count >= 3)
+        {
+            var (x0, y0) = View.ToScreen(Misura[0].E, Misura[0].N);
+            if (Math.Abs(x0 - pos.X) <= 12 && Math.Abs(y0 - pos.Y) <= 12) return (Misura[0].E, Misura[0].N, 1);
+        }
+        if (!AgganciaMappa || VerticiAggancio.Count == 0) return null;
+        var (ge, gn) = View.ToGround(pos.X, pos.Y);
+        double tol = 12 * View.Mpp, best = tol * tol;
+        (double E, double N)? b = null;
+        foreach (var v in VerticiAggancio)
+        {
+            double dx = v.E - ge, dy = v.N - gn;
+            if (Math.Abs(dx) > tol || Math.Abs(dy) > tol) continue;
+            double d = dx * dx + dy * dy;
+            if (d < best) { best = d; b = v; }
+        }
+        return b is { } q ? (q.E, q.N, 2) : null;
+    }
 
     public Point SchermoDaUtm(double e, double n)
     {
@@ -167,12 +209,15 @@ public sealed class MapControl : Control
                 else if (_wmsFondo != null) DrawPlaced(ctx, _wmsFondo, 1.0);
             }
             DrawOriginali(ctx);
+            DrawDem(ctx);
             if (MostraCatasto && _catasto != null) DrawPlaced(ctx, _catasto, OpacitaCatasto);
             DrawCxf(ctx);
             DrawSelezione(ctx);
             DrawFiduciali(ctx);
             DrawRilievo(ctx);
+            DrawRilievoDxf(ctx);
             DrawFrazionamento(ctx);
+            DrawMisureSalvate(ctx);
             DrawMisura(ctx);
         }
     }
@@ -268,6 +313,77 @@ public sealed class MapControl : Control
         return (lung, ultimo, Math.Abs(a) / 2 / (k2 * k2), lung + chiusura);
     }
 
+    private void DrawRilievoDxf(DrawingContext ctx)
+    {
+        var d = RilievoDxf;
+        if (d != null)
+        {
+            var pen = new Pen(new SolidColorBrush(Color.FromRgb(0xC0, 0x00, 0xC0)), 1.3);
+            foreach (var l in d.Linee)
+            {
+                if (l.Punti.Count < 2) continue;
+                var g = new StreamGeometry();
+                using (var gc = g.Open())
+                {
+                    gc.BeginFigure(LonLatToScreen(l.Punti[0].Y, l.Punti[0].X), false);
+                    foreach (var q in l.Punti.Skip(1)) gc.LineTo(LonLatToScreen(q.Y, q.X));
+                    gc.EndFigure(l.Chiusa);
+                }
+                ctx.DrawGeometry(null, pen, g);
+            }
+            foreach (var p in d.Punti)
+            {
+                var s = LonLatToScreen(p.P.Y, p.P.X);
+                ctx.DrawLine(pen, new Point(s.X - 3, s.Y), new Point(s.X + 3, s.Y));
+                ctx.DrawLine(pen, new Point(s.X, s.Y - 3), new Point(s.X, s.Y + 3));
+            }
+            if (ScalaVideo <= 1000 && d.Testi.Count < 4000)
+            {
+                var tf = new Typeface(FontFamily.Default);
+                var br = new SolidColorBrush(Color.FromRgb(0x90, 0x00, 0x90));
+                foreach (var t in d.Testi)
+                {
+                    double px = Math.Clamp(t.Altezza / View.Mpp, 6, 18);
+                    var ft = new FormattedText(t.Valore, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, tf, px, br);
+                    var s = LonLatToScreen(t.P.Y, t.P.X);
+                    using (ctx.PushTransform(Matrix.CreateTranslation(-s.X, -s.Y) * Matrix.CreateRotation(-t.Rotazione * Math.PI / 180) * Matrix.CreateTranslation(s.X, s.Y)))
+                        ctx.DrawText(ft, new Point(s.X, s.Y - ft.Height));
+                }
+            }
+        }
+        if (VerticiMappa.Count > 0 && ScalaVideo <= 5000)
+        {
+            var verde = new Pen(new SolidColorBrush(Color.FromRgb(0x00, 0x99, 0x33)), 2);
+            var grigio = new Pen(new SolidColorBrush(Color.FromArgb(0xA0, 0x60, 0x60, 0x60)), 1);
+            foreach (var (lat, lon, tri) in VerticiMappa)
+            {
+                var s = LonLatToScreen(lat, lon);
+                if (tri) ctx.DrawEllipse(new SolidColorBrush(Color.FromArgb(0x60, 0x00, 0xCC, 0x44)), verde, s, 6, 6);
+                else ctx.DrawEllipse(null, grigio, s, 3, 3);
+            }
+        }
+        if (Appoggi.Count > 0)
+        {
+            var rosso = new Pen(new SolidColorBrush(Color.FromRgb(0xE0, 0x10, 0x10)), 2);
+            var verde = new Pen(new SolidColorBrush(Color.FromRgb(0x00, 0x88, 0x22)), 2);
+            var tf = new Typeface(FontFamily.Default, FontStyle.Normal, FontWeight.Bold);
+            foreach (var (n, r, m) in Appoggi)
+            {
+                var sr = LonLatToScreen(r.Lat, r.Lon);
+                ctx.DrawEllipse(null, rosso, sr, 7, 7);
+                if (m is { } mm)
+                {
+                    var sm = LonLatToScreen(mm.Lat, mm.Lon);
+                    ctx.DrawLine(new Pen(Brushes.Black, 1, new DashStyle(new double[] { 3, 3 }, 0)), sr, sm);
+                    ctx.DrawRectangle(null, verde, new Rect(sm.X - 6, sm.Y - 6, 12, 12));
+                }
+                var ft = new FormattedText(n.ToString(), CultureInfo.CurrentCulture, FlowDirection.LeftToRight, tf, 13, Brushes.Black);
+                ctx.FillRectangle(new SolidColorBrush(Color.FromArgb(0xE0, 0xFF, 0xFF, 0xFF)), new Rect(sr.X + 8, sr.Y - 20, ft.Width + 6, ft.Height + 2), 3);
+                ctx.DrawText(ft, new Point(sr.X + 11, sr.Y - 19));
+            }
+        }
+    }
+
     private void DrawFrazionamento(DrawingContext ctx)
     {
         if (Frazionamento.Count == 0 && FrazionamentoEtichette.Count == 0) return;
@@ -291,6 +407,16 @@ public sealed class MapControl : Control
         var pen = new Pen(new SolidColorBrush(Color.FromRgb(0x10, 0x5E, 0xD0)), 1.6);
         bool etichette = ScalaVideo <= 2000;
         var tf = new Typeface(FontFamily.Default);
+        foreach (var (punti, linea) in RilievoContorni)
+        {
+            bool rosso = linea.StartsWith('R');
+            var pc = new Pen(rosso ? Brushes.Red : new SolidColorBrush(Color.FromRgb(0x10, 0x10, 0x10)), 1.4)
+            {
+                DashStyle = linea.EndsWith('T') ? new DashStyle(new double[] { 6, 4 }, 0) : linea.EndsWith('P') ? new DashStyle(new double[] { 1.5, 3 }, 0) : null,
+            };
+            for (int i = 1; i < punti.Count; i++)
+                ctx.DrawLine(pc, LonLatToScreen(punti[i - 1].Lat, punti[i - 1].Lon), LonLatToScreen(punti[i].Lat, punti[i].Lon));
+        }
         foreach (var (nome, lat, lon) in Rilievo)
         {
             var p = LonLatToScreen(lat, lon);
@@ -302,14 +428,45 @@ public sealed class MapControl : Control
         }
     }
 
+    private void DrawMisureSalvate(DrawingContext ctx)
+    {
+        if (!MostraMisure || MisureSalvate.Count == 0) return;
+        var col = new SolidColorBrush(Color.FromRgb(0xC8, 0x50, 0x00));
+        var pen = new Pen(col, 1.8);
+        var tf = new Typeface(FontFamily.Default, FontStyle.Normal, FontWeight.SemiBold);
+        foreach (var (punti, area, testo) in MisureSalvate)
+        {
+            var pts = punti.Select(q => LonLatToScreen(q.Lat, q.Lon)).ToList();
+            if (pts.Count < 2) continue;
+            var g = new StreamGeometry();
+            using (var gc = g.Open()) { gc.BeginFigure(pts[0], area); foreach (var q in pts.Skip(1)) gc.LineTo(q); gc.EndFigure(area); }
+            ctx.DrawGeometry(area ? new SolidColorBrush(Color.FromArgb(0x28, 0xC8, 0x50, 0x00)) : null, pen, g);
+            foreach (var q in pts) ctx.DrawEllipse(Brushes.White, pen, q, 3, 3);
+            var pos = area ? new Point(pts.Average(q => q.X), pts.Average(q => q.Y)) : pts[^1];
+            var ft = new FormattedText(testo, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, tf, 12, Brushes.Black);
+            var tp = new Point(pos.X + (area ? -ft.Width / 2 : 8), pos.Y - (area ? ft.Height / 2 : 20));
+            ctx.FillRectangle(new SolidColorBrush(Color.FromArgb(0xD8, 0xFF, 0xFF, 0xFF)), new Rect(tp.X - 3, tp.Y - 1, ft.Width + 6, ft.Height + 2), 3);
+            ctx.DrawText(ft, tp);
+        }
+    }
+
     private void DrawMisura(DrawingContext ctx)
     {
+        // segno di aggancio (osnap): quadrato verde sul vertice di mappa, cerchio blu sul primo punto per chiudere l'area
+        if (MisuraAttiva && _aggancio is { } ag)
+        {
+            var (ax, ay) = View.ToScreen(ag.E, ag.N);
+            if (ag.Tipo == 1) ctx.DrawEllipse(null, new Pen(new SolidColorBrush(Color.FromRgb(0x00, 0x60, 0xE0)), 2.5), new Point(ax, ay), 9, 9);
+            else ctx.DrawRectangle(null, new Pen(new SolidColorBrush(Color.FromRgb(0x00, 0xA0, 0x30)), 2.5), new Rect(ax - 7, ay - 7, 14, 14));
+        }
         if (Misura.Count == 0) return;
         var col = new SolidColorBrush(Color.FromRgb(0xFF, 0x6A, 0x00));
         var pen = new Pen(col, 2);
         var pts = Misura.Select(q => { var (x, y) = View.ToScreen(q.E, q.N); return new Point(x, y); }).ToList();
         if (MisuraAttiva && _cursoreMisura is Point c) pts.Add(c);
-        if (pts.Count >= 3)
+        if (ModoMisura == TipoMisura.Area && pts.Count >= 3)
+            ctx.DrawLine(new Pen(col, 1.2, new DashStyle(new double[] { 4, 4 }, 0)), pts[^1], pts[0]);
+        if (pts.Count >= 3 && ModoMisura != TipoMisura.Linea)
         {
             var g = new StreamGeometry();
             using (var gc = g.Open()) { gc.BeginFigure(pts[0], true); foreach (var q in pts.Skip(1)) gc.LineTo(q); gc.EndFigure(true); }
@@ -321,7 +478,9 @@ public sealed class MapControl : Control
         var tutti = Misura.ToList();
         if (MisuraAttiva && _cursoreMisura is Point cc) { var (ge, gn) = View.ToGround(cc.X, cc.Y); tutti.Add((ge, gn)); }
         var (lung, ultimo, area, _) = CalcolaMisura(tutti);
-        string t = $"{lung.ToString("N2", CultureInfo.GetCultureInfo("it-IT"))} m" + (area is double ar ? $"  ·  {ar.ToString("N1", CultureInfo.GetCultureInfo("it-IT"))} m²" : "");
+        string t = ModoMisura == TipoMisura.Area
+            ? (area is double ar2 ? $"{ar2.ToString("N2", CultureInfo.GetCultureInfo("it-IT"))} m²  ·  perimetro {(lung + Math.Sqrt(Math.Pow(tutti[0].E - tutti[^1].E, 2) + Math.Pow(tutti[0].N - tutti[^1].N, 2)) / ScalaUtm(tutti[0].E)).ToString("N2", CultureInfo.GetCultureInfo("it-IT"))} m" : $"{lung.ToString("N2", CultureInfo.GetCultureInfo("it-IT"))} m")
+            : $"{lung.ToString("N2", CultureInfo.GetCultureInfo("it-IT"))} m" + (ModoMisura == TipoMisura.Libera && area is double ar ? $"  ·  {ar.ToString("N1", CultureInfo.GetCultureInfo("it-IT"))} m²" : "");
         var ft = new FormattedText(t, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, new Typeface(FontFamily.Default, FontStyle.Normal, FontWeight.SemiBold), 13, Brushes.Black);
         var pos = new Point(pts[^1].X + 10, pts[^1].Y - 22);
         ctx.FillRectangle(new SolidColorBrush(Color.FromArgb(0xE0, 0xFF, 0xFF, 0xFF)), new Rect(pos.X - 4, pos.Y - 2, ft.Width + 8, ft.Height + 4), 3);
@@ -429,7 +588,7 @@ public sealed class MapControl : Control
         return new Point(x, y);
     }
 
-    private Point LonLatToScreen(double lat, double lon)
+    public Point LonLatToScreen(double lat, double lon)
     {
         var (e, n) = Crs.ToUtm(View.Zone, lat, lon);
         var (x, y) = View.ToScreen(e, n);
@@ -642,6 +801,7 @@ public sealed class MapControl : Control
     private void OnSettled()
     {
         NotifyFonte();
+        AggiornaDem();
         ViewSettled?.Invoke();
         _wmsCts?.Cancel();
         _wmsCts = new CancellationTokenSource();
@@ -765,7 +925,12 @@ public sealed class MapControl : Control
         }
         var (ge, gn) = View.ToGround(pos.X, pos.Y);
         PointerGround?.Invoke(ge, gn);
-        if (MisuraAttiva && Misura.Count > 0) { _cursoreMisura = pos; InvalidateVisual(); }
+        if (MisuraAttiva)
+        {
+            _aggancio = Aggancio(pos);
+            _cursoreMisura = _aggancio is { } a ? new Point(View.ToScreen(a.E, a.N).X, View.ToScreen(a.E, a.N).Y) : pos;
+            InvalidateVisual();
+        }
     }
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)

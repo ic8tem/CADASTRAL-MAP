@@ -51,6 +51,48 @@ public static class Dialogs
         return result;
     }
 
+    /// <summary>
+    /// Opzioni da spuntare (con un elenco a tendina facoltativo). Null se annullato; altrimenti lo stato delle caselle
+    /// e la voce scelta nell'elenco (-1 se non c'è).
+    /// </summary>
+    public static async Task<(bool[] Scelte, int Voce)?> Scelte(Window owner, string title, string message,
+        IReadOnlyList<(string Testo, bool Spuntata, bool Attiva)> caselle, string? etichettaElenco = null, IReadOnlyList<string>? voci = null, int voce = 0)
+    {
+        var w = new Window
+        {
+            Title = title, Width = 500, SizeToContent = SizeToContent.Height, CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false,
+        };
+        bool ok = false;
+        var panel = new StackPanel { Margin = new Thickness(18), Spacing = 10 };
+        panel.Children.Add(new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, FontSize = 14 });
+        var cb = caselle.Select(c => new CheckBox { Content = c.Testo, IsChecked = c.Spuntata && c.Attiva, IsEnabled = c.Attiva }).ToList();
+        var elenco = new StackPanel { Spacing = 2 };
+        foreach (var c in cb) elenco.Children.Add(c);
+        panel.Children.Add(new ScrollViewer { Content = elenco, MaxHeight = 420 });
+        ComboBox? combo = null;
+        if (voci is { Count: > 0 })
+        {
+            combo = new ComboBox { ItemsSource = voci, SelectedIndex = Math.Clamp(voce, 0, voci.Count - 1), MinWidth = 260 };
+            var riga = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            if (etichettaElenco != null) riga.Children.Add(new TextBlock { Text = etichettaElenco, VerticalAlignment = VerticalAlignment.Center });
+            riga.Children.Add(combo);
+            panel.Children.Add(riga);
+        }
+        var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 6 };
+        var bOk = new Button { Content = "OK", MinWidth = 90, IsDefault = true, HorizontalContentAlignment = HorizontalAlignment.Center };
+        bOk.Classes.Add("accent");
+        var bNo = new Button { Content = "Annulla", MinWidth = 90, IsCancel = true, HorizontalContentAlignment = HorizontalAlignment.Center };
+        bOk.Click += (_, _) => { ok = true; w.Close(); };
+        bNo.Click += (_, _) => w.Close();
+        row.Children.Add(bOk); row.Children.Add(bNo);
+        panel.Children.Add(row);
+        w.Content = panel;
+        await w.ShowDialog(owner);
+        if (!ok) return null;
+        return (cb.Select(c => c.IsChecked == true).ToArray(), combo?.SelectedIndex ?? -1);
+    }
+
     /// <summary>Chiede un testo (anche su più righe). Null se annullato.</summary>
     public static async Task<string?> Input(Window owner, string title, string message, string iniziale = "", bool multiriga = false)
     {

@@ -125,12 +125,18 @@ if (oiJpg != null)
 }
 model.Frazionamento.Add((new PointD(ext.MinX + 20, ext.MinY + 10), new PointD(ext.MinX + 20, ext.MaxY - 10)));
 model.FrazionamentoTesti.Add((new PointD(ext.MinX + 30, ext.MinY + 40), "1: 523,40 m²"));
+model.RilievoLinee.Add((new List<PointD> { new(ext.MinX + 25, ext.MinY + 25), new(ext.MinX + 60, ext.MinY + 30), new(ext.MinX + 55, ext.MinY + 60) }, true));
+model.RilievoTesti.Add((new PointD(ext.MinX + 26, ext.MinY + 26), "12.34"));
+model.Appoggi.Add((new PointD(ext.MinX + 60, ext.MinY + 30), "A1"));
+model.TabellaSuperfici.Add(new[] { "Particella", "Superficie m²" });
+model.TabellaSuperfici.Add(new[] { "Fg. 7 part. 100", "1.523,40" });
+model.TabellaSuperfici.Add(new[] { "Parte 1", "523,40" });
 string pdfPath = Path.Combine(outDir, "prova.pdf");
 using (var fs = File.Create(pdfPath)) PdfExporter.Export(model, fs);
 Check("PDF scritto", new FileInfo(pdfPath).Length > 1000, $"{new FileInfo(pdfPath).Length} byte, {model.PaperWidthMm:0.0}×{model.PaperHeightMm:0.0} mm");
 {
     var testoPdf = System.Text.Encoding.Latin1.GetString(File.ReadAllBytes(pdfPath));
-    Check("PDF: originale, frazionamento, scala e Nord", (oiJpg == null || testoPdf.Contains("/DCTDecode")) && testoPdf.Contains("Frazionamento") && testoPdf.Contains("Scala e Nord"), oiJpg == null ? "senza originale" : Path.GetFileName(oiJpg));
+    Check("PDF: originale, frazionamento, scala e Nord", (oiJpg == null || testoPdf.Contains("/DCTDecode")) && testoPdf.Contains("Frazionamento") && testoPdf.Contains("Scala e Nord") && testoPdf.Contains("Rilievo") && testoPdf.Contains("Tabella superfici"), oiJpg == null ? "senza originale" : Path.GetFileName(oiJpg));
 }
 
 var bar = Polygon.Centroid(model.Particelle.Where(p => p.Selezionata).SelectMany(p => p.Polygons));
@@ -624,6 +630,16 @@ Console.WriteLine("== Frazionamento");
     // taglio orizzontale y≈ 25.6 nella L: un solo tratto da x=0 a 20
     bool errore = false; try { Frazionamento.Calcola(ret, new PointD(0, 0), new PointD(0, 50), new[] { 6000.0 }); } catch (ArgumentException) { errore = true; }
     Check("Frazionamento: superficie troppo grande rifiutata", errore);
+    // dividente per lo spigolo (0,0) che stacca 1000 m² dal rettangolo 100x50: retta verso (40,50) (triangolo 0,0-40,50-0,50 = 1000)
+    var fp = Frazionamento.PerPunto(ret, new PointD(0, 0), new PointD(45, 50), 1000);
+    var sg = fp.Tagli[0].Segmenti[0];
+    var fine = Math.Abs(sg.A.X) + Math.Abs(sg.A.Y) < 1e-6 ? sg.B : sg.A;
+    Check("Frazionamento per un punto", fp.Parti.Any(p => Math.Abs(p.Area - 1000) < 0.01) && Math.Abs(fine.X - 40) < 0.01 && Math.Abs(fine.Y - 50) < 0.01, $"{fine.X:0.000} {fine.Y:0.000} " + string.Join("/", fp.Parti.Select(p => p.Area.ToString("0.00"))));
+    // fascia di 4 m lungo il lato in basso
+    var ff = Frazionamento.Fascia(ret, new PointD(0, 0), new PointD(100, 0), 4);
+    Check("Frazionamento: fascia lungo un lato", Math.Abs(ff.Parti[0].Area - 400) < 1e-6 && Math.Abs(ff.Tagli[0].Segmenti[0].A.Y - 4) < 1e-9);
+    var lato = Frazionamento.LatoVicino(ret, new PointD(101, 20));
+    Check("Frazionamento: lato più vicino", Math.Abs(lato.A.X - 100) < 1e-9 && Math.Abs(lato.B.X - 100) < 1e-9);
 }
 
 Console.WriteLine("== Aggancio automatico degli originali");
@@ -668,6 +684,254 @@ Console.WriteLine("== Aggancio automatico degli originali");
     var acaso = Enumerable.Range(0, 20000).Select(_ => new PointD(rnd.NextDouble() * 1200, rnd.NextDouble() * 1000)).ToList();
     var esN = RegistrazioneOi.Allinea(acaso, latiUtm);
     Check("Aggancio OI: nessun falso positivo", esN == null || !esN.Affidabile, esN == null ? "null" : $"coincidenti {esN.Coincidenti:P0}, contrasto {esN.Contrasto:0.00}");
+}
+
+Console.WriteLine("== Rilievo DXF e punti triplici");
+{
+    // DXF scritto a mano: polilinea chiusa con un arco, linea, punto, testo, blocco con attributo
+    string dxf = string.Join("\n", new[]
+    {
+        "0","SECTION","2","BLOCKS",
+        "0","BLOCK","8","0","2","PUNTO","70","2","10","0","20","0",
+        "0","LINE","8","0","10","-0.5","20","0","11","0.5","21","0",
+        "0","ENDBLK",
+        "0","ENDSEC",
+        "0","SECTION","2","ENTITIES",
+        "0","LWPOLYLINE","8","CONFINI","90","4","70","1",
+        "10","0","20","0","10","10","20","0","42","1","10","10","20","10","10","0","20","10",
+        "0","LINE","8","DIVIDENTE","10","5","20","0","11","5","21","10",
+        "0","POINT","8","PUNTI","10","2.5","20","2.5","30","12.34",
+        "0","TEXT","8","QUOTE","10","3","20","3","40","0.5","1","12.34","50","0",
+        "0","INSERT","8","PUNTI","2","PUNTO","66","1","10","7","20","7","41","1","42","1","50","90",
+        "0","ATTRIB","8","PUNTI","10","7.2","20","7.2","40","0.4","1","P101","2","NOME",
+        "0","SEQEND",
+        "0","ENDSEC","0","EOF", ""
+    });
+    var dis = DxfLettore.Leggi(System.Text.Encoding.ASCII.GetBytes(dxf));
+    var poly = dis.Linee.FirstOrDefault(l => l.Layer == "CONFINI");
+    // l'arco (semicerchio, bulge 1) tra (10,0) e (10,10) sporge fino a x = 15
+    Check("DXF: polilinea con arco", poly != null && poly.Chiusa && poly.Punti.Count > 6 && Math.Abs(poly.Punti.Max(p => p.X) - 15) < 0.1, poly == null ? "null" : $"{poly.Punti.Count} vertici, x max {poly.Punti.Max(p => p.X):0.00}");
+    var ins = dis.Punti.FirstOrDefault(p => p.Nome == "P101");
+    var simbolo = dis.Linee.FirstOrDefault(l => l.Layer == "PUNTI");
+    Check("DXF: blocco con attributo esploso e ruotato", ins != null && Math.Abs(ins.P.X - 7) < 1e-9 && simbolo != null && Math.Abs(simbolo.Punti[0].X - 7) < 1e-9 && Math.Abs(simbolo.Punti[0].Y - 6.5) < 1e-9,
+        simbolo == null ? "senza simbolo" : $"{simbolo.Punti[0].X:0.00} {simbolo.Punti[0].Y:0.00}");
+    Check("DXF: punti, testi e linee", dis.Punti.Any(p => p.Layer == "PUNTI" && Math.Abs(p.Z - 12.34) < 1e-9) && dis.Testi.Any(t => t.Valore == "12.34") && dis.Testi.Any(t => t.Valore == "P101")
+        && dis.Linee.Any(l => l.Layer == "DIVIDENTE"), $"{dis.Linee.Count} linee, {dis.Punti.Count} punti, {dis.Testi.Count} testi");
+    // DXF scritto dal programma (versioni diverse) e riletto
+    foreach (var v in DxfWriter.Versioni.Take(2))
+    {
+        var wd = new DxfWriter(v.Id);
+        wd.AddLayer("PROVA", "#FF0000", 0.25, false);
+        wd.AddPolyline("PROVA", new List<(double, double)> { (100, 200), (130, 200), (130, 240) }, true);
+        wd.AddText("PROVA", 110, 210, 1, "ciao");
+        var ms = new MemoryStream(); wd.Save(ms);
+        var r = DxfLettore.Leggi(ms.ToArray());
+        Check($"DXF {v.Id} riletto", r.Linee.Any(l => l.Chiusa && l.Punti.Count == 3 && l.Punti[2].Y == 240) && r.Testi.Any(t => t.Valore == "ciao"), $"{r.Linee.Count} linee, {r.Testi.Count} testi");
+    }
+    // disegno con rilievo locale e mappa altrove: i layer della mappa restano fuori; fiduciali riconosciuti dai testi
+    var mix = new DisegnoDxf();
+    for (int i = 0; i < 20; i++) mix.Punti.Add(new("PUNTI", new PointD(i * 5, i * 3), 0, ""));
+    mix.Linee.Add(new("STAZ-PF", new() { new PointD(0, 0), new PointD(-7.63, -68.09) }, false));
+    mix.Testi.Add(new("SF100", new PointD(-7.6, -68.07), 1, "PF24/0020/B696", 0));
+    mix.Testi.Add(new("SF100", new PointD(66.26, 127.69), 1, "PF12/0020/B696", 0));
+    mix.Linee.Add(new("PARTICELLE", new() { new PointD(1800, -200), new PointD(3300, 500) }, false));
+    var lr = mix.LayerDelRilievo();
+    var fid = mix.Fiduciali();
+    Check("DXF: layer del rilievo e fiduciali nei testi", lr.Contains("PUNTI") && lr.Contains("STAZ-PF") && !lr.Contains("PARTICELLE") && fid.Count == 2
+        && Math.Abs(fid[0].P.X + 7.63) < 1e-9 && Math.Abs(fid[0].P.Y + 68.09) < 1e-9 && mix.Filtra(lr.Contains).Linee.Count == 1,
+        string.Join(",", lr) + " / " + string.Join(",", fid.Select(f => f.Nome)));
+    bool dwg = false; try { DxfLettore.Leggi(System.Text.Encoding.ASCII.GetBytes("AC1027xxxxxxxx")); } catch (InvalidDataException) { dwg = true; }
+    Check("DXF: DWG riconosciuto e rifiutato", dwg);
+
+    // quattro particelle a griglia 2x2: il centro è un punto quadruplo, i medi dei lati esterni sono doppi
+    PointD[] Q(double x, double y) => new[] { new PointD(x, y), new PointD(x + 10, y), new PointD(x + 10, y + 10), new PointD(x, y + 10) };
+    var parts = new List<(string, IEnumerable<PointD[]>)> { ("1", new[] { Q(0, 0) }), ("2", new[] { Q(10, 0) }), ("3", new[] { Q(0, 10.01) }), ("4", new[] { Q(10, 10) }) };
+    var vt = PuntiTriplici.Calcola(parts);
+    var centro = vt.OrderBy(v => Math.Abs(v.P.X - 10) + Math.Abs(v.P.Y - 10)).First();
+    var medio = vt.OrderBy(v => Math.Abs(v.P.X - 10) + Math.Abs(v.P.Y)).First();
+    // vertice tra due particelle e una strada: conta come triplice; spigolo esterno della griglia (una particella e il vuoto) no
+    var conStrada = PuntiTriplici.Calcola(new List<(string, IEnumerable<PointD[]>)> { ("1", new[] { Q(0, 0) }), ("2", new[] { Q(10, 0) }) });
+    var vs = conStrada.OrderBy(v => Math.Abs(v.P.X - 10) + Math.Abs(v.P.Y - 10)).First();
+    var angolo = conStrada.OrderBy(v => Math.Abs(v.P.X) + Math.Abs(v.P.Y)).First();
+    Check("Punti triplici con strada", vs.Particelle == 2 && vs.Vuoto && vs.Triplice && angolo.Vuoto && !angolo.Triplice && !centro.Vuoto, $"{vs.Particelle} {vs.Vuoto} / {angolo.Particelle} {angolo.Vuoto}");
+    Check("Punti triplici", centro.Particelle == 4 && centro.Triplice && medio.Particelle == 2 && medio.Vuoto, $"centro {centro.Particelle}, medio {medio.Particelle}, {vt.Count} vertici");
+
+    // orientamento con tre punti di appoggio
+    var appoggi = new List<PuntoRilievo> { new() { Nome = "1", X = 0, Y = 0 }, new() { Nome = "2", X = 50, Y = 0 }, new() { Nome = "3", X = 0, Y = 40 } };
+    double rr = 30 * Math.PI / 180;
+    var doppi = appoggi.ToDictionary(p => p.Nome, p => (Est: 1000 + p.X * Math.Cos(rr) - p.Y * Math.Sin(rr), Nord: 2000 + p.X * Math.Sin(rr) + p.Y * Math.Cos(rr)));
+    var esR = Rototraslazione.Calcola(appoggi, doppi, false)!;
+    var (ae, an) = Rototraslazione.Applica(esR, 20, 20);
+    Check("Orientamento su tre punti", Math.Abs(ae - (1000 + 20 * Math.Cos(rr) - 20 * Math.Sin(rr))) < 1e-6 && Math.Abs(an - (2000 + 20 * Math.Sin(rr) + 20 * Math.Cos(rr))) < 1e-6 && esR.Sqm < 1e-6);
+}
+
+Console.WriteLine("== Controllo fiduciali del rilievo");
+{
+    var tafC = new List<PuntoTaf>
+    {
+        new() { Comune = "B696", Foglio = 4, Allegato = "", Numero = 12, Est = 1000, Nord = 2000 },
+        new() { Comune = "B696", Foglio = 4, Allegato = "", Numero = 13, Est = 1300, Nord = 2400 },
+        new() { Comune = "B696", Foglio = 5, Allegato = "", Numero = 1, Est = 900, Nord = 2600 },
+    };
+    // rilievo in coordinate locali (ruotato): PF12-PF13 = 500 m; PF01/0050 spostato di 2 m rispetto alla TAF
+    double ang = 0.7, c0 = Math.Cos(ang), s0 = Math.Sin(ang);
+    PuntoRilievo R(string n, double e, double nn) => new() { Nome = n, X = c0 * e - s0 * nn, Y = s0 * e + c0 * nn };
+    var ril = new List<PuntoRilievo> { R("PF12/0040/B696", 0, 0), R("PF13", 300, 400), R("PF01/0050", -100 + 2, 600), R("PF99/0040", 5, 5), R("S1", 10, 10) };
+    var disC = new List<DistanzaDis> { new("B696", 4, "", 13, "B696", 4, "", 12, "X", 500.05, 0.03) };
+    var cf = ControlloFiduciali.Confronta(ril, tafC, disC, "B696", 4);
+    var c1213 = cf.Coppie.First(c => c.Pf1 == "PF12/0040" && c.Pf2 == "PF13/0040");
+    var c1201 = cf.Coppie.First(c => c.Pf2 == "PF01/0050" && c.Pf1 == "PF12/0040");
+    Check("Fiduciali: distanza misurata, TAF e DIS", Math.Abs(c1213.Misurata - 500) < 1e-6 && Math.Abs(c1213.DiffTaf!.Value) < 1e-6 && Math.Abs(c1213.DiffDis!.Value + 0.05) < 1e-6
+        && Math.Abs(c1201.DiffTaf!.Value) > 0.3 && c1201.Dis == null && cf.NonInTaf.Contains("PF99/0040") && cf.Fiduciali.Count == 4,
+        $"{c1213.DiffDis:0.000} {c1201.DiffTaf:0.000} non in TAF: {string.Join(",", cf.NonInTaf)}");
+}
+
+Console.WriteLine("== Pregeo: GNSS, contorni, estratto di mappa; UTM su valori noti");
+{
+    (double X, double Y, double Z) Geo(double la, double lo, double h)
+    {
+        double a = 6378137.0, f = 1 / 298.257222101, e2 = f * (2 - f), p1 = la * Math.PI / 180, l1 = lo * Math.PI / 180;
+        double nn = a / Math.Sqrt(1 - e2 * Math.Sin(p1) * Math.Sin(p1));
+        return ((nn + h) * Math.Cos(p1) * Math.Cos(l1), (nn + h) * Math.Cos(p1) * Math.Sin(l1), (nn * (1 - e2) + h) * Math.Sin(p1));
+    }
+    var g0 = Geo(40.55, 14.24, 150);
+    var (gla, glo, gh) = Pregeo.DaGeocentriche(g0.X, g0.Y, g0.Z);
+    Check("GNSS: da geocentriche a geografiche", Math.Abs(gla - 40.55) < 1e-9 && Math.Abs(glo - 14.24) < 1e-9 && Math.Abs(gh - 150) < 1e-4, $"{gla} {glo} {gh}");
+    // riferimento a qualche km; due punti a 100 m uno dall'altro sullo stesso parallelo (circa)
+    var rf = Geo(40.60, 14.30, 50); var pa = Geo(40.55, 14.24, 150); var pb = Geo(40.55, 14.24 + 100 / (111320 * Math.Cos(40.55 * Math.PI / 180)), 151.5);
+    string D((double X, double Y, double Z) p) => string.Create(CultureInfo.InvariantCulture, $"{p.X - rf.X:0.0000},{p.Y - rf.Y:0.0000},{p.Z - rf.Z:0.0000}");
+    var libG = new[]
+    {
+        string.Create(CultureInfo.InvariantCulture, $"1|10000|{rf.X:0.0000},{rf.Y:0.0000},{rf.Z:0.0000}|0|REF|"),
+        $"2|100|{D(pa)}|0.01|0.01|0|VRS|",
+        $"2|101|{D(pb)}|0.01|0.01|0|spigolo|",
+    };
+    var esG = Pregeo.Calcola(libG);
+    var q0 = esG.Punti.First(p => p.Nome == "100"); var q1 = esG.Punti.First(p => p.Nome == "101");
+    double dG = Math.Sqrt(Math.Pow(q1.X - q0.X, 2) + Math.Pow(q1.Y - q0.Y, 2));
+    Check("GNSS: libretto con baseline", esG.Punti.Count == 2 && Math.Abs(dG - 100) < 0.2 && Math.Abs(q1.X - q0.X) > 99 && esG.Geografiche.Count == 2
+        && Math.Abs(esG.Geografiche["100"].Lat - 40.55) < 1e-7 && Math.Abs((q1.Z - q0.Z)!.Value - 1.5) < 0.01, $"d {dG:0.000} {string.Join(";", esG.Avvisi)}");
+    var cont = Pregeo.Contorni(new[] { "7|5|1|2|3|NC|", "7|0|4|1|", "7|3|10|11|12|RT|212|" });
+    Check("Pregeo: contorni della riga 7", cont.Count == 2 && cont[0].Vertici.SequenceEqual(new[] { "1", "2", "3", "4", "1" }) && cont[0].Linea == "NC"
+        && cont[1].Linea == "RT" && cont[1].Altri.SequenceEqual(new[] { "212" }), string.Join(" / ", cont.Select(c => string.Join(",", c.Vertici) + " " + c.Linea)));
+    var emp = Pregeo.LeggiEstratto(new[] { "6|PFCART|PF01/0040/B696|1000.10|2000.20|", "6|ZONA DEL RILIEVO: B|", "8|PF01/0040/B696|1000.00|2000.00|", "8|12%|1010|2010|" });
+    Check("Pregeo: estratto di mappa", emp.Fiduciali.Count == 1 && emp.Fiduciali[0].Nord == 1000 && emp.Fiduciali[0].Est == 2000 && emp.Vertici.Count == 1
+        && emp.FiducialiCartografici.Count == 1 && emp.Righe6.Count == 2);
+    // valori noti (dai test della libreria Python "utm" di Tobias Bieniek, MIT), emisfero nord, tolleranza 1 m
+    var noti = new[] { (50.77535, 6.08389, 294409.0, 5628898.0, 32), (40.71435, -74.00597, 583960.0, 4507523.0, 18), (60.38952, 5.320675, 297264.0, 6700454.0, 32),
+        (64.83778, -147.71639, 466013.0, 7190568.0, 6), (56.79680, -5.00601, 377486.0, 6296562.0, 30) };
+    bool utmOk = noti.All(v => { var (e, n) = CadastralMap.Core.Geo.Crs.ToUtm(v.Item5, v.Item1, v.Item2); return Math.Abs(e - v.Item3) < 1 && Math.Abs(n - v.Item4) < 1; });
+    Check("UTM: valori noti", utmOk);
+}
+
+Console.WriteLine("== Geoide (PGM di GeographicLib)");
+{
+    // grigliato sintetico a 1°: N = lat + lon/10 (m), Offset -100, Scale 0.01
+    int gw = 360, gh0 = 181;
+    var ms = new MemoryStream();
+    var head = System.Text.Encoding.ASCII.GetBytes($"P5\n# Offset -100\n# Scale 0.01\n{gw} {gh0}\n65535\n");
+    ms.Write(head);
+    for (int r = 0; r < gh0; r++) for (int c = 0; c < gw; c++)
+    {
+        double lat = 90 - r, lon = c > 180 ? c - 360 : c, n = lat + lon / 10;
+        int v = (int)Math.Round((n + 100) / 0.01);
+        ms.WriteByte((byte)(v >> 8)); ms.WriteByte((byte)(v & 255));
+    }
+    ms.Position = 0;
+    var geo = Geoide.DaPgm(ms, "prova", Geoide.Italia);
+    var nIt = geo.Ondulazione(40.55, 14.24);
+    var salv = new MemoryStream(); geo.Salva(salv); salv.Position = 0; var geo2 = Geoide.Leggi(salv);
+    Check("Geoide: ritaglio e interpolazione", nIt != null && Math.Abs(nIt.Value - (40.55 + 1.424)) < 0.01 && geo.Ondulazione(10, 10) == null
+        && geo2.Ondulazione(40.55, 14.24) is double n2 && Math.Abs(n2 - nIt.Value) < 1e-5 && geo.Colonne < 30, $"{nIt} colonne {geo.Colonne}");
+}
+
+Console.WriteLine("== MGRS");
+{
+    // valori dei test di proj4js/mgrs (MIT)
+    var pm = Mgrs.Leggi("33UXP04");
+    var m1 = Mgrs.Da(48.24949, 16.41450); var m2 = Mgrs.Da(36.2361322, -115.0820944); var m3 = Mgrs.Da(83.62778, -32.66433, 3);
+    var mCapri = Mgrs.Da(40.5506, 14.2426); var back = Mgrs.Leggi(mCapri);
+    Check("MGRS: andata e ritorno", pm is { } q && Math.Abs(q.Lat - 48.24949) < 1e-4 && Math.Abs(q.Lon - 16.41450) < 1e-4 && m1 == "33UXP0500444997" && m2 == "11SPA7234911844"
+        && m3 == "25XEN041865" && Mgrs.Da(48.24949, 16.41450, 0) == "33UXP" && back is { } b && Math.Abs(b.Lat - 40.5506) < 2e-5 && Math.Abs(b.Lon - 14.2426) < 2e-5,
+        $"{pm} {m1} {m2} {m3} {mCapri}");
+}
+
+Console.WriteLine("== DEM (ASC, HGT, GeoTIFF), profilo e curve");
+{
+    // ASC in UTM 32: piano inclinato z = 100 + 0.1*(E - 400000)
+    var sbA = new System.Text.StringBuilder("ncols 5\nnrows 4\nxllcorner 400000\nyllcorner 4500000\ncellsize 10\nNODATA_value -9999\n");
+    for (int r = 0; r < 4; r++) { for (int c = 0; c < 5; c++) sbA.Append((r == 3 && c == 4 ? "-9999" : (100 + 0.1 * (c * 10 + 5)).ToString(CultureInfo.InvariantCulture)) + " "); sbA.Append('\n'); }
+    var asc = Dem.Leggi(System.Text.Encoding.ASCII.GetBytes(sbA.ToString()), "w50555_s10.asc");
+    var (laA, loA) = Crs.FromUtm(32, 400020, 4500020);
+    Check("DEM: ESRI ASCII (TINITALY)", asc.ZonaUtm == 32 && asc.Quota(laA, loA) is double qa && Math.Abs(qa - 102) < 1e-3 && asc.Riferimento == RiferimentoQuote.OrtometricaItalia, $"{asc.Quota(laA, loA)}");
+    // HGT 3x3 (passo 0.5°): z = riga*10 + colonna
+    var hb = new byte[18];
+    for (int i = 0; i < 9; i++) { short v = (short)((i / 3) * 10 + i % 3); hb[i * 2] = (byte)(v >> 8); hb[i * 2 + 1] = (byte)v; }
+    var hgt = Dem.Leggi(hb, "N40E014.hgt");
+    Check("DEM: SRTM .hgt", hgt.Quota(41, 14) is double q1 && Math.Abs(q1) < 1e-6 && hgt.Quota(40.25, 14.75) is double q2 && Math.Abs(q2 - 16.5) < 1e-6 && hgt.Riferimento == RiferimentoQuote.Egm96, $"{hgt.Quota(41, 14)} {hgt.Quota(40.25, 14.75)}");
+    // GeoTIFF scritto qui: float32, strisce, con e senza Deflate e predittore 3; geografico (EPSG 4326)
+    byte[] Tiff(int comp, int pred, int epsgGeo, int epsgProj, double x0, double y0, double px, float[] z, int w, int h)
+    {
+        byte[] dati = new byte[z.Length * 4];
+        for (int i = 0; i < z.Length; i++) System.Buffers.Binary.BinaryPrimitives.WriteSingleLittleEndian(dati.AsSpan(i * 4), z[i]);
+        if (pred == 3)
+        {
+            var o = new byte[dati.Length];
+            for (int r = 0; r < h; r++)
+            {
+                for (int c = 0; c < w; c++) for (int b = 0; b < 4; b++) o[r * w * 4 + b * w + c] = dati[r * w * 4 + c * 4 + (3 - b)];
+                for (int i = w * 4 - 1; i > 0; i--) o[r * w * 4 + i] = (byte)(o[r * w * 4 + i] - o[r * w * 4 + i - 1]);
+            }
+            dati = o;
+        }
+        if (comp == 8)
+        {
+            var ms2 = new MemoryStream();
+            using (var zz = new System.IO.Compression.ZLibStream(ms2, System.IO.Compression.CompressionLevel.Optimal, true)) zz.Write(dati);
+            dati = ms2.ToArray();
+        }
+        var f = new MemoryStream(); var bw = new BinaryWriter(f);
+        bw.Write((byte)'I'); bw.Write((byte)'I'); bw.Write((ushort)42); bw.Write(8u);
+        var tags = new List<(ushort Id, ushort Tipo, uint N, byte[] Val)>();
+        byte[] U16(params ushort[] v) { var b = new byte[v.Length * 2]; for (int i = 0; i < v.Length; i++) BitConverter.GetBytes(v[i]).CopyTo(b, i * 2); return b; }
+        byte[] U32(params uint[] v) { var b = new byte[v.Length * 4]; for (int i = 0; i < v.Length; i++) BitConverter.GetBytes(v[i]).CopyTo(b, i * 4); return b; }
+        byte[] D(params double[] v) { var b = new byte[v.Length * 8]; for (int i = 0; i < v.Length; i++) BitConverter.GetBytes(v[i]).CopyTo(b, i * 8); return b; }
+        var gk = epsgProj != 0 ? U16(1, 1, 0, 2, 1024, 0, 1, 1, 3072, 0, 1, (ushort)epsgProj) : U16(1, 1, 0, 2, 1024, 0, 1, 2, 2048, 0, 1, (ushort)epsgGeo);
+        tags.Add((256, 4, 1, U32((uint)w))); tags.Add((257, 4, 1, U32((uint)h))); tags.Add((258, 3, 1, U16(32))); tags.Add((259, 3, 1, U16((ushort)comp)));
+        tags.Add((273, 4, 1, U32(0))); tags.Add((277, 3, 1, U16(1))); tags.Add((278, 4, 1, U32((uint)h))); tags.Add((279, 4, 1, U32((uint)dati.Length)));
+        tags.Add((317, 3, 1, U16((ushort)pred))); tags.Add((339, 3, 1, U16(3)));
+        tags.Add((33550, 12, 3, D(px, px, 0))); tags.Add((33922, 12, 6, D(0, 0, 0, x0, y0, 0))); tags.Add((34735, 3, (uint)(gk.Length / 2), gk));
+        tags.Sort((a, b) => a.Id.CompareTo(b.Id));
+        long ifdLen = 2 + tags.Count * 12 + 4;
+        long extra = 8 + ifdLen; var extras = new MemoryStream();
+        var offStrip = 0L;
+        bw.Write((ushort)tags.Count);
+        var valOffsets = new List<long>();
+        foreach (var t in tags) { if (t.Val.Length > 4) { valOffsets.Add(extra + extras.Length); extras.Write(t.Val); } else valOffsets.Add(-1); }
+        offStrip = extra + extras.Length;
+        for (int i = 0; i < tags.Count; i++)
+        {
+            var t = tags[i];
+            bw.Write(t.Id); bw.Write(t.Tipo); bw.Write(t.N);
+            if (t.Id == 273) { bw.Write((uint)offStrip); continue; }
+            if (valOffsets[i] >= 0) bw.Write((uint)valOffsets[i]); else { var b = new byte[4]; t.Val.CopyTo(b, 0); bw.Write(b); }
+        }
+        bw.Write(0u); bw.Write(extras.ToArray()); bw.Write(dati);
+        return f.ToArray();
+    }
+    var zt = new float[4 * 3]; for (int i = 0; i < zt.Length; i++) zt[i] = 200 + i;
+    var t1 = Dem.Leggi(Tiff(1, 1, 4326, 0, 14.0, 41.0, 0.1, zt, 4, 3), "prova.tif");
+    var t2 = Dem.Leggi(Tiff(8, 3, 4326, 0, 14.0, 41.0, 0.1, zt, 4, 3), "Copernicus_DSM_COG_10_N40_00_E014_00_DEM.tif");
+    var t3 = Dem.Leggi(Tiff(8, 1, 0, 32633, 450000, 4490000, 10, zt, 4, 3), "dtm.tif");
+    var (la3, lo3) = Crs.FromUtm(33, 450015, 4489985);
+    Check("DEM: GeoTIFF (semplice, Deflate+predittore 3, UTM 33)", t1.Quota(40.95, 14.05) is double g1 && Math.Abs(g1 - 200) < 1e-4 && t2.Quota(40.85, 14.15) is double g2 && Math.Abs(g2 - 205) < 1e-4
+        && t2.Riferimento == RiferimentoQuote.Egm2008 && t3.ZonaUtm == 33 && t3.Quota(la3, lo3) is double g3 && Math.Abs(g3 - 205) < 1e-3, $"{t1.Quota(40.95, 14.05)} {t2.Quota(40.85, 14.15)} {t3.Quota(la3, lo3)}");
+    var prof = asc.Profilo(new[] { Crs.FromUtm(32, 400005, 4500020), Crs.FromUtm(32, 400045, 4500020) }, 10);
+    Check("DEM: profilo", prof.Count == 5 && Math.Abs(prof[^1].Distanza - 40) < 0.5 && prof[0].Quota is double pq0 && Math.Abs(pq0 - 100.5) < 0.01 && prof[^1].Quota is double pq1 && Math.Abs(pq1 - 104.5) < 0.01,
+        string.Join(" ", prof.Select(x => $"{x.Distanza:0.0}:{x.Quota:0.00}")));
+    var gr = new double?[3, 3]; for (int r = 0; r < 3; r++) for (int c = 0; c < 3; c++) gr[r, c] = c * 10;
+    var cv = Dem.Curve(gr, 5);
+    Check("DEM: curve di livello", cv.Count(x => x.Quota == 5) == 2 && cv.All(x => x.Quota is 5 or 10 or 15 or 20 || x.Quota == 0) && cv.Where(x => x.Quota == 5).All(x => Math.Abs(x.X1 - 0.5) < 1e-9 && Math.Abs(x.X2 - 0.5) < 1e-9), string.Join(";", cv.Select(x => $"{x.Quota}")));
 }
 
 Console.WriteLine($"\nEsito: {ok} OK, {fail} FALLITI");
