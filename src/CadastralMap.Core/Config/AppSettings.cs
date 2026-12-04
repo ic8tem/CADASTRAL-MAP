@@ -116,6 +116,10 @@ public sealed class AppSettings
     /// <summary>Fogli CXF caricati dall'utente (facoltativi) e loro uso nella visualizzazione.</summary>
     public List<CxfImportato> FogliCxf { get; set; } = new();
     public bool MostraCxf { get; set; } = true;
+    /// <summary>Ultime particelle cercate: "codice comune|sezione|foglio|particella" (le più recenti prima).</summary>
+    public List<string> UltimeRicerche { get; set; } = new();
+    /// <summary>Preferiti: particelle e zone di lavoro con un nome.</summary>
+    public List<Preferito> Preferiti { get; set; } = new();
     /// <summary>Misura: aggancio ai vertici della mappa catastale (facoltativo).</summary>
     public bool AgganciaMappa { get; set; }
     public bool DxfUsaCxf { get; set; } = true;
@@ -223,6 +227,18 @@ public sealed class AppSettings
 }
 
 /// <summary>TAF di una provincia salvata sul computer.</summary>
+/// <summary>Particelle o zona di lavoro salvate con un nome.</summary>
+public sealed class Preferito
+{
+    public string Nome { get; set; } = "";
+    public string Comune { get; set; } = "";
+    /// <summary>Particelle come "sezione|foglio|particella".</summary>
+    public List<string> Particelle { get; set; } = new();
+    public double Lat { get; set; }
+    public double Lon { get; set; }
+    public double Mpp { get; set; }
+}
+
 public sealed class TafProvinciale
 {
     /// <summary>Sigla della provincia del comune per cui è stata presa (es. NA).</summary>

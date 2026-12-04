@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -177,6 +178,7 @@ public sealed class MainWindow : Window
         KeyDown += (_, e) =>
         {
             if (e.Key == Key.F1) { new GuidaWindow().Show(this); e.Handled = true; }
+            else if (e.Key == Key.S && e.KeyModifiers.HasFlag(KeyModifiers.Control)) { _ = SalvaProgetto(false); e.Handled = true; }
             else if (e.Key == Key.Escape && _cattura != null) { AnnullaCattura(); e.Handled = true; }
             else if (e.Key == Key.Escape && _appoggio != null) { FineAppoggio(annulla: true); e.Handled = true; }
             else if (e.Key == Key.Escape && (_map.MisuraAttiva || _map.Misura.Count > 0)) { FineMisura(cancella: true); e.Handled = true; }
@@ -246,7 +248,10 @@ public sealed class MainWindow : Window
         var bGuida = new Button { Content = "Guida" };
         ToolTip.SetTip(bGuida, "Guida del programma, per capitoli (F1)");
         bGuida.Click += (_, _) => new GuidaWindow().Show(this);
-        row2.Children.Add(bOpt); row2.Children.Add(bSister); row2.Children.Add(bGuida); row2.Children.Add(bInfo);
+        var bProg = new Button { Content = "Progetto" };
+        ToolTip.SetTip(bProg, "Salva o riapri il lavoro: particelle, vista, rilievo orientato, frazionamento, misure (Ctrl+S salva)");
+        bProg.Click += (_, _) => MenuProgetto(bProg);
+        row2.Children.Add(bProg); row2.Children.Add(bOpt); row2.Children.Add(bSister); row2.Children.Add(bGuida); row2.Children.Add(bInfo);
         _btnMisura.Click += (_, _) => AvviaMisura();
         ToolTip.SetTip(_btnMisura, "Distanza, area e perimetro con clic sulla mappa");
         var bVisura = new Button { Content = "Visura online" };
@@ -341,6 +346,22 @@ public sealed class MainWindow : Window
         p.Children.Add(_comuneBox);
         p.Children.Add(fpRow);
         p.Children.Add(btnRow);
+        // elenco di particelle, indirizzo, ricerche recenti, preferiti
+        var bElenco = new Button { Content = "Elenco…", FontSize = 12 };
+        ToolTip.SetTip(bElenco, "Incolla un elenco di particelle (es. 4/123, 4/124, 7/12) e selezionale tutte");
+        bElenco.Click += (_, _) => _ = CercaElenco();
+        var bIndirizzo = new Button { Content = "Indirizzo…", FontSize = 12 };
+        ToolTip.SetTip(bIndirizzo, "Cerca una via e un civico e mostra la particella in quel punto (OpenStreetMap)");
+        bIndirizzo.Click += (_, _) => _ = CercaIndirizzo();
+        var bRecenti = new Button { Content = "Recenti", FontSize = 12 };
+        ToolTip.SetTip(bRecenti, "Ultime particelle cercate");
+        bRecenti.Click += (_, _) => MenuRecenti(bRecenti);
+        var bPref = new Button { Content = "Preferiti", FontSize = 12 };
+        ToolTip.SetTip(bPref, "Particelle e zone di lavoro salvate con un nome");
+        bPref.Click += (_, _) => MenuPreferiti(bPref);
+        var altriRow = new WrapPanel { Orientation = Orientation.Horizontal };
+        foreach (var b in new[] { bElenco, bIndirizzo, bRecenti, bPref }) { b.Margin = new Thickness(0, 0, 6, 0); altriRow.Children.Add(b); }
+        p.Children.Add(altriRow);
         p.Children.Add(_searchStatus);
         p.Children.Add(new Separator());
         p.Children.Add(Dialogs.Label("Particelle selezionate (Ctrl+clic sulla mappa per aggiungere o togliere)"));
@@ -702,12 +723,193 @@ public sealed class MainWindow : Window
             _map.Identificata = null;
             FitTo(new[] { p });
             _searchStatus.Text = $"Trovata: {c.Nome} Fg. {foglio.Ref!.FoglioLabel} part. {p.Label}";
+            RicordaRicerca(c.Codice, sez, foglioText, partText);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
             _searchStatus.Text = ex.Message;
         }
+    }
+
+    private void RicordaRicerca(string comune, string sez, string foglio, string part)
+    {
+        string k = $"{comune}|{sez}|{foglio.Trim()}|{part.Trim()}";
+        S.UltimeRicerche.RemoveAll(x => string.Equals(x, k, StringComparison.OrdinalIgnoreCase));
+        S.UltimeRicerche.Insert(0, k);
+        if (S.UltimeRicerche.Count > 20) S.UltimeRicerche.RemoveRange(20, S.UltimeRicerche.Count - 20);
+        S.Save();
+    }
+
+    /// <summary>Cerca più particelle dello stesso comune: "4/123, 4/124", una per riga o "foglio particella".</summary>
+    private async Task CercaElenco()
+    {
+        var c = _comune ?? AppServices.Comuni.Resolve(_comuneBox.Text ?? "");
+        if (c == null) { await Dialogs.Info(this, "Elenco di particelle", "Scegli prima il comune."); return; }
+        var t = await Dialogs.Input(this, "Elenco di particelle",
+            $"Particelle di {c.Nome}: foglio/particella separate da virgole o una per riga (es. 4/123, 4/124, 7/12). Per il foglio già scritto nella ricerca basta il numero di particella.",
+            "", multiriga: true);
+        if (string.IsNullOrWhiteSpace(t)) return;
+        string sez = _sezioneBox.IsVisible ? (_sezioneBox.SelectedItem as string ?? "") : "";
+        var voci = new List<(string F, string P)>();
+        foreach (var tok in t.Split(new[] { ',', ';', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(tok.Trim(), @"^(?:(\w+)\s*[/\- ]\s*)?(\w+)$");
+            if (!m.Success) continue;
+            string f = m.Groups[1].Success ? m.Groups[1].Value : (_foglioBox.Text ?? "").Trim();
+            if (f.Length == 0) continue;
+            voci.Add((f, m.Groups[2].Value));
+        }
+        if (voci.Count == 0) { await Dialogs.Info(this, "Elenco di particelle", "Nessuna particella riconosciuta (es. 4/123)."); return; }
+        var ct = NewSearchCts();
+        var trovate = new List<CadFeature>(); var errori = new List<string>();
+        int i = 0;
+        foreach (var (f, pa) in voci)
+        {
+            i++;
+            _searchStatus.Text = $"Cerco {i}/{voci.Count}: foglio {f} particella {pa}…";
+            try
+            {
+                var (p, _) = await Task.Run(() => AppServices.Catasto.TrovaParticellaAsync(c, sez, f, pa, ct, null, false), ct);
+                AddSelection(p); trovate.Add(p); RicordaRicerca(c.Codice, sez, f, pa);
+            }
+            catch (OperationCanceledException) { return; }
+            catch (Exception ex) { errori.Add($"{f}/{pa}: {ex.Message}"); }
+        }
+        if (trovate.Count > 0) FitTo(trovate);
+        _searchStatus.Text = $"Selezionate {trovate.Count} di {voci.Count} particelle.";
+        if (errori.Count > 0) await Dialogs.Info(this, "Elenco di particelle", "Non trovate:\n" + string.Join("\n", errori.Take(30)));
+    }
+
+    private static readonly System.Net.Http.HttpClient Geocoder = CreaGeocoder();
+    private static System.Net.Http.HttpClient CreaGeocoder()
+    {
+        var h = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+        h.DefaultRequestHeaders.UserAgent.ParseAdd("CADASTRAL-MAP/1.0 (+https://github.com/ic8tem/CADASTRAL-MAP)");
+        return h;
+    }
+
+    /// <summary>Indirizzo → punto (Nominatim di OpenStreetMap) → particella in quel punto.</summary>
+    private async Task CercaIndirizzo()
+    {
+        var c = _comune ?? AppServices.Comuni.Resolve(_comuneBox.Text ?? "");
+        var t = await Dialogs.Input(this, "Ricerca per indirizzo", "Via e numero civico" + (c != null ? $" (nel comune di {c.Nome})" : ", comune") + ":", "");
+        if (string.IsNullOrWhiteSpace(t)) return;
+        string q = c != null && !t.Contains(c.Nome, StringComparison.OrdinalIgnoreCase) ? $"{t}, {c.Nome}" : t;
+        _searchStatus.Text = "Cerco l'indirizzo (OpenStreetMap)…";
+        var ris = new List<(string Nome, double Lat, double Lon)>();
+        try
+        {
+            var url = "https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=it&limit=6&q=" + Uri.EscapeDataString(q);
+            using var doc = System.Text.Json.JsonDocument.Parse(await Geocoder.GetStringAsync(url));
+            foreach (var el in doc.RootElement.EnumerateArray())
+                ris.Add((el.GetProperty("display_name").GetString() ?? "",
+                         double.Parse(el.GetProperty("lat").GetString()!, CultureInfo.InvariantCulture), double.Parse(el.GetProperty("lon").GetString()!, CultureInfo.InvariantCulture)));
+        }
+        catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or TaskCanceledException or System.Text.Json.JsonException or FormatException)
+        {
+            _searchStatus.Text = "";
+            await Dialogs.Info(this, "Ricerca per indirizzo", "Il servizio di ricerca degli indirizzi non risponde: riprova più tardi.");
+            return;
+        }
+        _searchStatus.Text = "";
+        if (ris.Count == 0) { await Dialogs.Info(this, "Ricerca per indirizzo", "Indirizzo non trovato."); return; }
+        var scelta = ris[0];
+        if (ris.Count > 1)
+        {
+            var nomi = ris.Select((r, i) => $"{i + 1}. {r.Nome}").ToList();
+            var sc = await Dialogs.Scelte(this, "Ricerca per indirizzo", "Più risultati: scegli quello giusto.", Array.Empty<(string, bool, bool)>(), "Indirizzo:", nomi, 0);
+            if (sc is not { } s0) return;
+            scelta = ris[Math.Max(0, s0.Voce)];
+        }
+        _map.View.SetCenterLatLon(scelta.Lat, scelta.Lon);
+        _map.View.SetMpp(0.25);
+        _map.Refresh();
+        _searchStatus.Text = "Identifico la particella…";
+        var (p, _) = await Task.Run(() => AppServices.Ade.IdentifyAsync(scelta.Lon, scelta.Lat, CancellationToken.None));
+        if (p == null) { _searchStatus.Text = "Indirizzo trovato, ma nessuna particella nel punto (può essere sulla strada): clicca sulla particella."; return; }
+        _map.Identificata = p;
+        _map.InvalidateVisual();
+        _searchStatus.Text = $"{scelta.Nome}: Fg. {p.Ref?.FoglioLabel} part. {p.Label} (la posizione degli indirizzi è indicativa). Ctrl+clic per aggiungerla alla selezione.";
+    }
+
+    private void MenuRecenti(Control dove)
+    {
+        var voci = new List<Control>();
+        foreach (var k in S.UltimeRicerche)
+        {
+            var c = k.Split('|');
+            if (c.Length < 4) continue;
+            var com = AppServices.Comuni.ByCode(c[0]);
+            if (com == null) continue;
+            var mi = new MenuItem { Header = $"{com.Nome} – Fg. {c[2]} part. {c[3]}" };
+            mi.Click += (_, _) => { SetComune(com); _comuneBox.Text = com.Nome; _foglioBox.Text = c[2]; _partBox.Text = c[3]; _ = Search(add: false, bypass: false); };
+            voci.Add(mi);
+        }
+        if (voci.Count == 0) voci.Add(new MenuItem { Header = "Nessuna ricerca recente", IsEnabled = false });
+        else
+        {
+            var cancella = new MenuItem { Header = "Svuota l'elenco" };
+            cancella.Click += (_, _) => { S.UltimeRicerche.Clear(); S.Save(); };
+            voci.Add(new Separator()); voci.Add(cancella);
+        }
+        new ContextMenu { ItemsSource = voci, Placement = PlacementMode.Bottom }.Open(dove);
+    }
+
+    private void MenuPreferiti(Control dove)
+    {
+        var voci = new List<Control>();
+        var salva = new MenuItem { Header = "Salva la selezione e la vista come preferito…" };
+        salva.Click += async (_, _) =>
+        {
+            var nome = await Dialogs.Input(this, "Preferiti", "Nome del preferito (es. Pratica Rossi, Marina Grande):",
+                _sel.Count > 0 ? $"Fg. {_sel[0].F.Ref?.FoglioLabel} part. {string.Join("-", _sel.Select(x => x.F.Label))}" : "");
+            if (string.IsNullOrWhiteSpace(nome)) return;
+            var (lat, lon) = _map.View.CenterLatLon;
+            S.Preferiti.RemoveAll(x => string.Equals(x.Nome, nome.Trim(), StringComparison.OrdinalIgnoreCase));
+            S.Preferiti.Add(new Preferito
+            {
+                Nome = nome.Trim(), Comune = _comune?.Codice ?? _sel.FirstOrDefault()?.F.Ref?.CodiceComune ?? "",
+                Particelle = _sel.Select(x => $"{x.F.Ref?.Sezione}|{x.F.Ref?.FoglioLabel}|{x.F.Label}").ToList(),
+                Lat = lat, Lon = lon, Mpp = _map.View.Mpp,
+            });
+            S.Save();
+            _searchStatus.Text = $"Preferito \"{nome.Trim()}\" salvato.";
+        };
+        voci.Add(salva);
+        if (S.Preferiti.Count > 0) voci.Add(new Separator());
+        foreach (var pf in S.Preferiti.OrderBy(x => x.Nome, StringComparer.CurrentCulture).ToList())
+        {
+            var mi = new MenuItem { Header = pf.Nome + (pf.Particelle.Count > 0 ? $" ({pf.Particelle.Count} part.)" : "") };
+            var apri = new MenuItem { Header = "Apri" };
+            apri.Click += (_, _) => _ = ApriPreferito(pf);
+            var togli = new MenuItem { Header = "Elimina" };
+            togli.Click += (_, _) => { S.Preferiti.Remove(pf); S.Save(); };
+            mi.ItemsSource = new Control[] { apri, togli };
+            voci.Add(mi);
+        }
+        new ContextMenu { ItemsSource = voci, Placement = PlacementMode.Bottom }.Open(dove);
+    }
+
+    private async Task ApriPreferito(Preferito pf)
+    {
+        var com = AppServices.Comuni.ByCode(pf.Comune);
+        if (com != null) { SetComune(com); _comuneBox.Text = com.Nome; }
+        _map.View.SetCenterLatLon(pf.Lat, pf.Lon);
+        if (pf.Mpp > 0) _map.View.SetMpp(pf.Mpp);
+        _map.Refresh();
+        if (com == null || pf.Particelle.Count == 0) return;
+        _sel.Clear();
+        var ct = NewSearchCts();
+        foreach (var k in pf.Particelle)
+        {
+            var c = k.Split('|');
+            if (c.Length < 3) continue;
+            try { var (p, _) = await Task.Run(() => AppServices.Catasto.TrovaParticellaAsync(com, c[0], c[1], c[2], ct, null, false), ct); AddSelection(p); }
+            catch (OperationCanceledException) { return; }
+            catch (Exception ex) { CrashLog.Write(ex); }
+        }
+        _searchStatus.Text = $"Preferito \"{pf.Nome}\": {_sel.Count} particelle.";
     }
 
     private void AddSelection(CadFeature f)
@@ -1486,6 +1688,163 @@ public sealed class MainWindow : Window
         return g;
     }
 
+    // ======================================================================= file progetto
+
+    private string? _fileProgetto;
+    private static readonly System.Text.Json.JsonSerializerOptions OpzioniProgetto = new() { WriteIndented = true };
+
+    private void MenuProgetto(Control dove)
+    {
+        var nuovo = new MenuItem { Header = "Nuovo (svuota il lavoro)" };
+        nuovo.Click += (_, _) => NuovoProgetto();
+        var apri = new MenuItem { Header = "Apri progetto…" };
+        apri.Click += (_, _) => _ = ApriProgetto();
+        var salva = new MenuItem { Header = _fileProgetto != null ? $"Salva ({Path.GetFileName(_fileProgetto)})" : "Salva progetto…", InputGesture = new KeyGesture(Key.S, KeyModifiers.Control) };
+        salva.Click += (_, _) => _ = SalvaProgetto(false);
+        var salvaCome = new MenuItem { Header = "Salva con nome…" };
+        salvaCome.Click += (_, _) => _ = SalvaProgetto(true);
+        new ContextMenu { ItemsSource = new Control[] { nuovo, apri, new Separator(), salva, salvaCome }, Placement = PlacementMode.Bottom }.Open(dove);
+    }
+
+    private void NuovoProgetto()
+    {
+        _sel.Clear();
+        _map.MisureSalvate = new(); _map.Frazionamento = new(); _map.FrazionamentoEtichette = new(); _ultimoFraz = null;
+        FineAppoggio(annulla: true); _rilievo = null; _map.RilievoDxf = null; _map.Appoggi = new();
+        _fileProgetto = null;
+        _map.InvalidateVisual();
+        _searchStatus.Text = "Nuovo progetto.";
+    }
+
+    private ProgettoDati DatiProgetto()
+    {
+        var (lat, lon) = _map.View.CenterLatLon;
+        var d = new ProgettoDati
+        {
+            Comune = _comune?.Codice ?? "", Foglio = _foglioBox.Text ?? "", Lat = lat, Lon = lon, Mpp = _map.View.Mpp,
+            Selezione = _sel.Where(x => x.F.Ref != null).Select(x => $"{x.F.Ref!.CodiceComune}|{x.F.Ref.Sezione}|{x.F.Ref.FoglioLabel}|{x.F.Label}").ToList(),
+            Misure = _map.MisureSalvate.Select(m => new MisuraDati { Punti = m.Punti.Select(q => new[] { q.Lat, q.Lon }).ToList(), Area = m.Area, Testo = m.Testo }).ToList(),
+            Frazionamento = _map.Frazionamento.Select(f => new[] { f.A.Lat, f.A.Lon, f.B.Lat, f.B.Lon }).ToList(),
+            FrazionamentoTesti = _map.FrazionamentoEtichette.Select(t => new TestoDati { Testo = t.Testo, Lat = t.Lat, Lon = t.Lon }).ToList(),
+            FrazParticella = _ultimoFraz?.Particella ?? "",
+            FrazParti = _ultimoFraz?.Parti.Select(p => new[] { (double)p.Numero, p.Area }).ToList() ?? new(),
+        };
+        if (_rilievo is { } r)
+            d.Rilievo = new RilievoDati
+            {
+                Percorso = r.Percorso, Layer = r.Layer, SistemaFile = r.SistemaFile, LavoroCatastale = r.LavoroCatastale, Zona = r.Zona, ZonaFile = r.ZonaFile,
+                ComuneAggancio = r.ComuneAggancio, FoglioAggancio = r.FoglioAggancio, PreOx = r.PreOx, PreOy = r.PreOy, PreCx = r.PreCx, PreCy = r.PreCy, PreK = r.PreK,
+                ConScala = r.ConScala, Coppie = r.Coppie.Select(c => new[] { c.File.X, c.File.Y, c.Mappa.X, c.Mappa.Y }).ToList(),
+                Triplici = r.Coppie.Select(c => c.Triplice).ToList(), Nomi = r.NomiCoppie.ToList(),
+            };
+        return d;
+    }
+
+    private async Task SalvaProgetto(bool chiediNome)
+    {
+        string? path = chiediNome ? null : _fileProgetto;
+        if (path == null)
+        {
+            var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = "Salva progetto", SuggestedFileName = (_comune?.Nome ?? "progetto") + ".cmap", DefaultExtension = "cmap",
+                FileTypeChoices = new[] { new FilePickerFileType("Progetto CADASTRAL-MAP") { Patterns = new[] { "*.cmap" } } },
+            });
+            path = file?.TryGetLocalPath();
+            if (path == null) return;
+        }
+        await File.WriteAllTextAsync(path, System.Text.Json.JsonSerializer.Serialize(DatiProgetto(), OpzioniProgetto));
+        _fileProgetto = path;
+        _searchStatus.Text = $"Progetto salvato in {Path.GetFileName(path)}.";
+    }
+
+    private async Task ApriProgetto(string? path = null)
+    {
+        if (path == null)
+        {
+            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "Apri progetto",
+                FileTypeFilter = new[] { new FilePickerFileType("Progetto CADASTRAL-MAP") { Patterns = new[] { "*.cmap" } } },
+            });
+            path = files.FirstOrDefault()?.TryGetLocalPath();
+            if (path == null) return;
+        }
+        ProgettoDati? d;
+        try { d = System.Text.Json.JsonSerializer.Deserialize<ProgettoDati>(await File.ReadAllTextAsync(path)); }
+        catch (Exception ex) when (ex is System.Text.Json.JsonException or IOException) { await Dialogs.Info(this, "Progetto", "Progetto non leggibile: " + ex.Message); return; }
+        if (d == null) return;
+        NuovoProgetto();
+        _fileProgetto = path;
+        var avvisi = new List<string>();
+        var com = AppServices.Comuni.ByCode(d.Comune);
+        if (com != null) { SetComune(com); _comuneBox.Text = com.Nome; }
+        _foglioBox.Text = d.Foglio;
+        _map.View.SetCenterLatLon(d.Lat, d.Lon);
+        if (d.Mpp > 0) _map.View.SetMpp(d.Mpp);
+        _map.Refresh();
+        _map.MisureSalvate = d.Misure.Select(m => (m.Punti.Select(q => (q[0], q[1])).ToList(), m.Area, m.Testo)).ToList();
+        _map.Frazionamento = d.Frazionamento.Where(f => f.Length >= 4).Select(f => ((f[0], f[1]), (f[2], f[3]))).ToList();
+        _map.FrazionamentoEtichette = d.FrazionamentoTesti.Select(t => (t.Testo, t.Lat, t.Lon)).ToList();
+        if (d.FrazParti.Count > 0) _ultimoFraz = (d.FrazParticella, d.FrazParti.Select(p => ((int)p[0], p[1])).ToList());
+        if (d.Rilievo is { } rd)
+        {
+            if (!File.Exists(rd.Percorso)) avvisi.Add($"Rilievo non trovato: {rd.Percorso}");
+            else
+            {
+                try
+                {
+                    var dis = await Task.Run(() => rd.Percorso.EndsWith(".dwg", StringComparison.OrdinalIgnoreCase) ? DwgLettore.Leggi(rd.Percorso) : DxfLettore.Leggi(rd.Percorso));
+                    if (rd.Layer.Count > 0) { var tenuti = rd.Layer.ToHashSet(StringComparer.OrdinalIgnoreCase); dis = dis.Filtra(tenuti.Contains); }
+                    var r = new RilievoCaricato
+                    {
+                        Originale = dis, Nome = Path.GetFileName(rd.Percorso), Percorso = rd.Percorso, Layer = rd.Layer, SistemaFile = rd.SistemaFile,
+                        Zona = rd.Zona, ZonaFile = rd.ZonaFile, ComuneAggancio = rd.ComuneAggancio, FoglioAggancio = rd.FoglioAggancio,
+                        PreOx = rd.PreOx, PreOy = rd.PreOy, PreCx = rd.PreCx, PreCy = rd.PreCy, PreK = rd.PreK, ConScala = rd.ConScala,
+                    };
+                    bool ok = true;
+                    if (rd.LavoroCatastale)
+                    {
+                        var ag = AggancioPer(rd.ComuneAggancio, rd.FoglioAggancio, new());
+                        if (ag is { } a) { r.LavoroCatastale = true; r.H = a.H; r.Zona = a.Zona; }
+                        else { ok = false; avvisi.Add("Il rilievo era in coordinate catastali, ma l'aggancio del comune non c'è più."); }
+                    }
+                    if (ok)
+                    {
+                        r.ImpostaPre();
+                        for (int i = 0; i < rd.Coppie.Count; i++)
+                        {
+                            var c = rd.Coppie[i];
+                            r.Coppie.Add((new PointD(c[0], c[1]), new PointD(c[2], c[3]), i < rd.Triplici.Count && rd.Triplici[i]));
+                            r.NomiCoppie.Add(i < rd.Nomi.Count ? rd.Nomi[i] : "");
+                        }
+                        if (r.Coppie.Count >= 2) CalcolaAppoggio(r);
+                        _rilievo = r;
+                        AggiornaRilievoSullaMappa();
+                    }
+                }
+                catch (Exception ex) when (ex is InvalidDataException or IOException or FormatException) { avvisi.Add("Rilievo non letto: " + ex.Message); }
+            }
+        }
+        if (com != null && d.Selezione.Count > 0)
+        {
+            var ct = NewSearchCts();
+            foreach (var k in d.Selezione)
+            {
+                var c = k.Split('|');
+                if (c.Length < 4) continue;
+                var cm = AppServices.Comuni.ByCode(c[0]) ?? com;
+                _searchStatus.Text = $"Riapro la particella {c[3]} del foglio {c[2]}…";
+                try { var (p, _) = await Task.Run(() => AppServices.Catasto.TrovaParticellaAsync(cm, c[1], c[2], c[3], ct, null, false), ct); AddSelection(p); }
+                catch (OperationCanceledException) { break; }
+                catch (Exception ex) { avvisi.Add($"Particella {c[2]}/{c[3]}: {ex.Message}"); }
+            }
+        }
+        _map.InvalidateVisual();
+        _searchStatus.Text = $"Progetto {Path.GetFileName(path)} aperto.";
+        if (avvisi.Count > 0) await Dialogs.Info(this, "Progetto", string.Join("\n", avvisi));
+    }
+
     // ======================================================================= rilievo DXF e punti di appoggio
 
     /// <summary>
@@ -1501,6 +1860,20 @@ public sealed class MainWindow : Window
         public int Zona;                             // fuso UTM (della vista o dell'aggancio)
         public Helmert2D? H;                         // UTM(Zona) → catastale
         public Func<PointD, PointD> Pre = p => p;    // dal file al sistema di lavoro, prima dell'appoggio
+        public string Percorso = "";
+        public List<string> Layer = new();
+        /// <summary>Posa provvisoria del rilievo locale: origine nel sistema di lavoro, centro del disegno, fattore di scala.</summary>
+        public double PreOx, PreOy, PreCx, PreCy, PreK = 1;
+        public int ZonaFile;
+        public string ComuneAggancio = "";
+        public int FoglioAggancio;
+
+        public void ImpostaPre()
+        {
+            if (SistemaFile == "locale") { double ox = PreOx, oy = PreOy, cx = PreCx, cy = PreCy, k = PreK; Pre = p => new PointD(ox + (p.X - cx) * k, oy + (p.Y - cy) * k); }
+            else if (SistemaFile == "utm" && LavoroCatastale) { int zf = ZonaFile; Pre = p => { var (la, lo) = Crs.FromUtm(zf, p.X, p.Y); return DaGradi(la, lo); }; }
+            else Pre = p => p;
+        }
         public Rototraslazione.Esito? Appoggio;      // correzione stimata sui punti di appoggio
         public List<(PointD File, PointD Mappa, bool Triplice)> Coppie = new();
         /// <summary>Nome di ogni coppia (il fiduciale, o vuoto per i vertici di mappa), parallelo a <see cref="Coppie"/>.</summary>
@@ -1657,7 +2030,8 @@ public sealed class MainWindow : Window
             "Locali dello strumento", "Catastali del comune", "UTM ETRF2000", "Annulla");
         if (sist is not ("Locali dello strumento" or "Catastali del comune" or "UTM ETRF2000")) return;
 
-        var ril = new RilievoCaricato { Originale = dis, Nome = Path.GetFileName(path), Zona = _map.View.Zone };
+        var ril = new RilievoCaricato { Originale = dis, Nome = Path.GetFileName(path), Zona = _map.View.Zone, Percorso = path, ZonaFile = _map.View.Zone,
+                                        Layer = dis.Layer().Select(l => l.Layer).ToList(), ComuneAggancio = _comune?.Codice ?? "" };
         ril.SistemaFile = sist == "Locali dello strumento" ? "locale" : sist == "Catastali del comune" ? "catastale" : "utm";
         // sistema di lavoro: catastale del comune scelto se c'è l'aggancio (sempre, se il file è catastale)
         int.TryParse(_foglioBox.Text?.Trim(), out var fg);
@@ -1668,6 +2042,7 @@ public sealed class MainWindow : Window
                 : $"Per {_comune.Nome} manca l'aggancio Cassini-Soldner: carica un CXF del comune, crea l'aggancio dai punti fiduciali o agganciane un originale d'impianto.");
             return;
         }
+        ril.FoglioAggancio = fg;
         if (ag is { } a)
         {
             ril.LavoroCatastale = true; ril.H = a.H; ril.Zona = a.Zona;
@@ -1677,15 +2052,11 @@ public sealed class MainWindow : Window
         {
             // posa provvisoria al centro della vista, senza rotazione (in UTM con il fattore di scala della proiezione)
             var c = ril.DaGradi(vlat, vlon);
-            double k = ril.LavoroCatastale ? 1 : MapControl.ScalaUtm(c.X);
-            ril.Pre = p => new PointD(c.X + (p.X - cx) * k, c.Y + (p.Y - cy) * k);
+            (ril.PreOx, ril.PreOy, ril.PreCx, ril.PreCy) = (c.X, c.Y, cx, cy);
+            ril.PreK = ril.LavoroCatastale ? 1 : MapControl.ScalaUtm(c.X);
         }
-        else if (ril.SistemaFile == "utm")
-        {
-            var r = ril;
-            ril.Pre = ril.LavoroCatastale ? p => { var (la, lo) = Crs.FromUtm(_map.View.Zone, p.X, p.Y); return r.DaGradi(la, lo); } : p => p;
-            if (!ril.LavoroCatastale) ril.Zona = _map.View.Zone;
-        }
+        else if (ril.SistemaFile == "utm" && !ril.LavoroCatastale) ril.Zona = _map.View.Zone;
+        ril.ImpostaPre();
         _rilievo = ril;
         // Miglioria proposta da Claude: se nel disegno ci sono i fiduciali scritti (PF24/0020/B696...) e c'è la TAF del comune,
         // il rilievo si orienta subito sui fiduciali; poi si possono aggiungere i punti di appoggio sui confini.
