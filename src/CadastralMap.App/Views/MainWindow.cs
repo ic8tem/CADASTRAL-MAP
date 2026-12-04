@@ -176,7 +176,8 @@ public sealed class MainWindow : Window
         };
         KeyDown += (_, e) =>
         {
-            if (e.Key == Key.Escape && _cattura != null) { AnnullaCattura(); e.Handled = true; }
+            if (e.Key == Key.F1) { new GuidaWindow().Show(this); e.Handled = true; }
+            else if (e.Key == Key.Escape && _cattura != null) { AnnullaCattura(); e.Handled = true; }
             else if (e.Key == Key.Escape && _appoggio != null) { FineAppoggio(annulla: true); e.Handled = true; }
             else if (e.Key == Key.Escape && (_map.MisuraAttiva || _map.Misura.Count > 0)) { FineMisura(cancella: true); e.Handled = true; }
         };
@@ -242,7 +243,10 @@ public sealed class MainWindow : Window
         var row2 = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         row2.Children.Add(new TextBlock { Text = "Catasto:", VerticalAlignment = VerticalAlignment.Center, FontSize = 12 });
         row2.Children.Add(_opacity);
-        row2.Children.Add(bOpt); row2.Children.Add(bSister); row2.Children.Add(bInfo);
+        var bGuida = new Button { Content = "Guida" };
+        ToolTip.SetTip(bGuida, "Guida del programma, per capitoli (F1)");
+        bGuida.Click += (_, _) => new GuidaWindow().Show(this);
+        row2.Children.Add(bOpt); row2.Children.Add(bSister); row2.Children.Add(bGuida); row2.Children.Add(bInfo);
         _btnMisura.Click += (_, _) => AvviaMisura();
         ToolTip.SetTip(_btnMisura, "Distanza, area e perimetro con clic sulla mappa");
         var bVisura = new Button { Content = "Visura online" };
