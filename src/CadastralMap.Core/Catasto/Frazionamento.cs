@@ -145,6 +145,86 @@ public static class Frazionamento
         return new Esito(totale, tagli, parti);
     }
 
+    /// <summary>
+    /// Una dividente che passa per il punto fisso <paramref name="punto"/> (es. uno spigolo) e ruota fino a staccare
+    /// <paramref name="area"/> (la parte 1), da una parte o dall'altra della linea dal punto verso <paramref name="verso"/>.
+    /// Tra le soluzioni possibili sceglie quella con la direzione più vicina a quella indicata.
+    /// </summary>
+    public static Esito PerPunto(IReadOnlyList<PointD[]> anelli, PointD punto, PointD verso, double area)
+    {
+        double totale = Area(anelli);
+        if (area <= 0 || area >= totale) throw new ArgumentException($"La superficie deve stare tra 0 e {totale:0.00} m².");
+        double guida = Math.Atan2(verso.Y - punto.Y, verso.X - punto.X);
+        // parte a destra della retta di direzione θ per il punto: n = normale sinistra, parte con n·p ≤ n·P
+        PointD N(double th) => new(-Math.Sin(th), Math.Cos(th));
+        double margine = 1e6;
+        double A(double th)
+        {
+            var n = N(th); double t = n.X * punto.X + n.Y * punto.Y;
+            return Striscia(anelli, n, t - margine, t).Area;
+        }
+        var soluzioni = new List<double>();
+        const int passi = 720;
+        var valori = Enumerable.Range(0, passi + 1).Select(i => A(2 * Math.PI * i / passi)).ToArray();
+        foreach (var obiettivo in new[] { area, totale - area })
+            for (int i = 1; i <= passi; i++)
+            {
+                double prec = valori[i - 1] - obiettivo, v = valori[i] - obiettivo;
+                if (Math.Sign(v) == Math.Sign(prec) || prec == 0) continue;
+                double lo = 2 * Math.PI * (i - 1) / passi, hi = 2 * Math.PI * i / passi, flo = prec;
+                for (int it = 0; it < 80; it++)
+                {
+                    double mid = (lo + hi) / 2, fm = A(mid) - obiettivo;
+                    if (Math.Sign(fm) == Math.Sign(flo)) { lo = mid; flo = fm; } else hi = mid;
+                }
+                soluzioni.Add((lo + hi) / 2);
+            }
+        if (soluzioni.Count == 0) throw new ArgumentException("Nessuna dividente per quel punto stacca la superficie richiesta.");
+        double Diff(double th) { double d = Math.Abs(th - guida) % (2 * Math.PI); return d > Math.PI ? 2 * Math.PI - d : d; }
+        double best = soluzioni.OrderBy(Diff).First();
+        var nb = N(best); double tb = nb.X * punto.X + nb.Y * punto.Y;
+        var taglio = new Taglio(tb, Segmenti(anelli, nb, tb));
+        var p1 = Striscia(anelli, nb, tb - margine, tb); var p2 = Striscia(anelli, nb, tb, tb + margine);
+        if (Math.Abs(p2.Area - area) < Math.Abs(p1.Area - area)) (p1, p2) = (p2, p1);
+        return new Esito(totale, new() { taglio }, new() { new Parte(1, p1.Area, p1.Baricentro), new Parte(2, p2.Area, p2.Baricentro) });
+    }
+
+    /// <summary>
+    /// Fascia di larghezza <paramref name="larghezza"/> lungo il lato <paramref name="a"/>→<paramref name="b"/> (es. allargamento
+    /// stradale): una dividente parallela al lato, verso l'interno della particella. La parte 1 è la fascia.
+    /// </summary>
+    public static Esito Fascia(IReadOnlyList<PointD[]> anelli, PointD a, PointD b, double larghezza)
+    {
+        double lx = b.X - a.X, ly = b.Y - a.Y, l = Math.Sqrt(lx * lx + ly * ly);
+        if (l < 1e-9) throw new ArgumentException("Lato di lunghezza nulla.");
+        if (larghezza <= 0) throw new ArgumentException("La larghezza deve essere positiva.");
+        var n = new PointD(-ly / l, lx / l);
+        double s0 = n.X * a.X + n.Y * a.Y;
+        // verso l'interno: dalla parte del baricentro
+        var g = Striscia(anelli, n, -1e12, 1e12).Baricentro;
+        if (n.X * g.X + n.Y * g.Y < s0) { n = new PointD(-n.X, -n.Y); s0 = -s0; }
+        double t = s0 + larghezza, totale = Area(anelli);
+        var f = Striscia(anelli, n, s0 - 1e6, t); var r = Striscia(anelli, n, t, s0 + 1e6);
+        if (f.Area <= 0 || r.Area <= 1e-6) throw new ArgumentException("La fascia copre tutta la particella o non la tocca.");
+        return new Esito(totale, new() { new Taglio(t, Segmenti(anelli, n, t)) }, new() { new Parte(1, f.Area, f.Baricentro), new Parte(2, r.Area, r.Baricentro) });
+    }
+
+    /// <summary>Lato del poligono più vicino a un punto (estremi in ordine).</summary>
+    public static (PointD A, PointD B) LatoVicino(IReadOnlyList<PointD[]> anelli, PointD p)
+    {
+        double best = double.MaxValue; (PointD, PointD) res = default;
+        foreach (var r in anelli)
+            for (int i = 0, j = r.Length - 1; i < r.Length; j = i++)
+            {
+                var a = r[j]; var b = r[i];
+                double dx = b.X - a.X, dy = b.Y - a.Y, l2 = dx * dx + dy * dy;
+                double u = l2 > 0 ? Math.Clamp(((p.X - a.X) * dx + (p.Y - a.Y) * dy) / l2, 0, 1) : 0;
+                double d = Math.Pow(a.X + u * dx - p.X, 2) + Math.Pow(a.Y + u * dy - p.Y, 2);
+                if (d < best) { best = d; res = (a, b); }
+            }
+        return res;
+    }
+
     /// <summary>Superfici per dividere in <paramref name="n"/> parti uguali (le prime n-1).</summary>
     public static List<double> PartiUguali(IReadOnlyList<PointD[]> anelli, int n)
     {

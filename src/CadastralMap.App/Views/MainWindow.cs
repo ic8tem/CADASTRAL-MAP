@@ -254,7 +254,7 @@ public sealed class MainWindow : Window
         var row3 = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         row3.Children.Add(new TextBlock { Text = "Strumenti:", VerticalAlignment = VerticalAlignment.Center, FontSize = 12 });
         var bDxf = new Button { Content = "Rilievo DXF…" };
-        ToolTip.SetTip(bDxf, "Sovrappone alla mappa un rilievo in DXF (coordinate locali, catastali o UTM) orientandolo su tre punti di appoggio, meglio se punti triplici");
+        ToolTip.SetTip(bDxf, "Sovrappone alla mappa un rilievo in DXF o DWG (coordinate locali, catastali o UTM) orientandolo su tre punti di appoggio, meglio se punti triplici");
         bDxf.Click += (_, _) => _ = RilievoDxf();
         row3.Children.Add(_btnMisura); row3.Children.Add(bVisura); row3.Children.Add(bOffline); row3.Children.Add(bDxf);
         var panel = new StackPanel { Spacing = 6 };
@@ -750,7 +750,7 @@ public sealed class MainWindow : Window
         if (_map.MisuraAttiva)
         {
             _map.Misura.Add((e, n)); _map.InvalidateVisual();
-            if (_dopoMisura != null && _map.Misura.Count == 2) { var k = _dopoMisura; _dopoMisura = null; FineMisura(); await k(); return; }
+            if (_dopoMisura != null && _map.Misura.Count >= _puntiDopoMisura) { var k = _dopoMisura; _dopoMisura = null; FineMisura(); await k(); return; }
             AggiornaTestoMisura(); return;
         }
         if (_map.FiducialeVicino(_map.SchermoDaUtm(e, n)) is int ipf and >= 0) { await MostraFiduciale(ipf); return; }
@@ -826,13 +826,13 @@ public sealed class MainWindow : Window
 
     // ================================================================== esportazione
 
-    private ExportRequest? BuildRequest(int scala)
+    private ExportRequest? BuildRequest(int scala, BBox? estensione = null)
     {
         var src = _map.SorgenteFondo();
         return new ExportRequest
         {
             Zone = _map.View.Zone,
-            Extent = _map.View.Extent,
+            Extent = estensione ?? _map.View.Extent,
             Scala = scala,
             Stili = S.Stile,
             Selezione = _sel.Select(s => s.F).ToList(),
@@ -930,8 +930,25 @@ public sealed class MainWindow : Window
     {
         var scala = CurrentScale();
         if (scala == null) { await Dialogs.Info(this, "Scala", "Inserisci una scala valida (da 1 a 5.000)."); return; }
-        if (!await PreChecks(scala.Value, pdf: true)) return;
-        var req = BuildRequest(scala.Value)!;
+        // estratto di mappa: elementi da aggiungere a richiesta e formato fisso del foglio
+        var opz = await Dialogs.Scelte(this, "Estratto di mappa in PDF", "Cosa aggiungere alla tavola:", new[]
+        {
+            ("Rilievo DXF orientato e punti di appoggio", _pdfRilievo, _rilievo != null),
+            ("Tabella delle superfici (particelle selezionate e parti del frazionamento)", _pdfTabella, _sel.Count > 0 || _ultimoFraz != null),
+            ("Formato fisso: la tavola ha la misura del foglio, centrata sulla vista", _pdfFormato, true),
+        }, "Formato:", FormatiFissi, _pdfFormatoVoce);
+        if (opz is not { } o) return;
+        (_pdfRilievo, _pdfTabella, _pdfFormato, _pdfFormatoVoce) = (o.Scelte[0] && _rilievo != null, o.Scelte[1], o.Scelte[2], Math.Max(0, o.Voce));
+        BBox? estFisso = null;
+        if (_pdfFormato)
+        {
+            var (wmm, hmm) = _pdfFormatoVoce switch { 1 => (297.0, 210.0), 2 => (297.0, 420.0), 3 => (420.0, 297.0), _ => (210.0, 297.0) };
+            var ex = _map.View.Extent;
+            double cxm = (ex.MinX + ex.MaxX) / 2, cym = (ex.MinY + ex.MaxY) / 2, wm = wmm / 1000 * scala.Value, hm = hmm / 1000 * scala.Value;
+            estFisso = new BBox(cxm - wm / 2, cym - hm / 2, cxm + wm / 2, cym + hm / 2);
+        }
+        else if (!await PreChecks(scala.Value, pdf: true)) return;
+        var req = BuildRequest(scala.Value, estFisso)!;
         var path = await AskSavePath("Esporta PDF in scala", "pdf", ExportService.NomeSuggerito(req.Selezione, scala.Value));
         if (path == null) return;
         _exportCts = new CancellationTokenSource();
@@ -961,10 +978,35 @@ public sealed class MainWindow : Window
         }
     }
 
-    /// <summary>Estratto di mappa: originali d'impianto visibili sotto la mappa e linee di frazionamento sopra.</summary>
+    private static readonly string[] FormatiFissi = { "A4 verticale", "A4 orizzontale", "A3 verticale", "A3 orizzontale" };
+    private bool _pdfRilievo = true, _pdfTabella, _pdfFormato;
+    private int _pdfFormatoVoce;
+
+    /// <summary>Estratto di mappa: originali d'impianto visibili sotto la mappa e linee di frazionamento sopra, rilievo e tabella a richiesta.</summary>
     private void AggiungiAlModelloPdf(ExportModel model)
     {
         PointD U((double Lat, double Lon) g) { var (e, n) = Crs.ToUtm(model.Zone, g.Lat, g.Lon); return new PointD(e, n); }
+        var it = CultureInfo.GetCultureInfo("it-IT");
+        if (_pdfRilievo && _rilievo is { } ril && _map.RilievoDxf is { } rd)
+        {
+            foreach (var l in rd.Linee) model.RilievoLinee.Add((l.Punti.Select(q => U((q.Y, q.X))).ToList(), l.Chiusa));
+            foreach (var t in rd.Testi.Take(3000)) model.RilievoTesti.Add((U((t.P.Y, t.P.X)), t.Valore));
+            for (int i = 0; i < ril.Coppie.Count; i++) model.Appoggi.Add((U(ril.Gradi(ril.Coppie[i].Mappa)), $"A{i + 1}"));
+        }
+        if (_pdfTabella)
+        {
+            model.TabellaSuperfici.Add(new[] { "Particella", "Superficie dalla mappa (m²)" });
+            foreach (var sItem in _sel)
+            {
+                var polys = ExportService.ToUtm(sItem.F, model.Zone);
+                if (polys.Count == 0) continue;
+                double kk = MapControl.ScalaUtm(polys[0].Bounds.MinX);
+                double area = polys.Sum(p => p.Area()) / (kk * kk);
+                model.TabellaSuperfici.Add(new[] { $"Fg. {sItem.F.Ref?.FoglioLabel} part. {sItem.F.Label}", area.ToString("N2", it) });
+            }
+            if (_ultimoFraz is { } fz)
+                foreach (var (n, a) in fz.Parti) model.TabellaSuperfici.Add(new[] { $"Part. {fz.Particella} – parte {n}", a.ToString("N2", it) });
+        }
         if (S.MostraOriginali)
         {
             model.OpacitaOriginali = S.OpacitaOriginaliPercento / 100.0;
@@ -1487,15 +1529,15 @@ public sealed class MainWindow : Window
         }
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            Title = "Rilievo in DXF (piano quotato, rilievo planimetrico)",
-            FileTypeFilter = new[] { new FilePickerFileType("DXF") { Patterns = new[] { "*.dxf", "*.DXF" } } },
+            Title = "Rilievo in DXF o DWG (piano quotato, rilievo planimetrico)",
+            FileTypeFilter = new[] { new FilePickerFileType("DXF o DWG") { Patterns = new[] { "*.dxf", "*.DXF", "*.dwg", "*.DWG" } } },
         });
         var path = files.FirstOrDefault()?.TryGetLocalPath();
         if (path == null) return;
         DisegnoDxf dis;
-        try { dis = await Task.Run(() => DxfLettore.Leggi(path)); }
+        try { dis = await Task.Run(() => path.EndsWith(".dwg", StringComparison.OrdinalIgnoreCase) ? DwgLettore.Leggi(path) : DxfLettore.Leggi(path)); }
         catch (Exception ex) when (ex is InvalidDataException or IOException or FormatException) { await Dialogs.Info(this, "Rilievo DXF", "DXF non letto: " + ex.Message); return; }
-        if (dis.Linee.Count + dis.Punti.Count == 0) { await Dialogs.Info(this, "Rilievo DXF", "Nel DXF non ci sono linee né punti."); return; }
+        if (dis.Linee.Count + dis.Punti.Count == 0) { await Dialogs.Info(this, "Rilievo DXF", "Nel disegno non ci sono linee né punti."); return; }
         var bb = dis.Ingombro;
         double cx = (bb.MinX + bb.MaxX) / 2, cy = (bb.MinY + bb.MaxY) / 2;
         // suggerimento sul sistema dalle coordinate
@@ -1592,9 +1634,13 @@ public sealed class MainWindow : Window
         try
         {
             _searchStatus.Text = "Scarico i confini delle particelle nella vista…";
-            var feats = await AppServices.Ade.GetFeaturesAsync("CP:CadastralParcel", _map.View.ExtentLonLat, CancellationToken.None);
+            var vb = _map.View.ExtentLonLat;
+            double mx = vb.Width * 0.2, my = vb.Height * 0.2;
+            var feats = await AppServices.Ade.GetFeaturesAsync("CP:CadastralParcel", new BBox(vb.MinX - mx, vb.MinY - my, vb.MaxX + mx, vb.MaxY + my), CancellationToken.None);
             var parts = feats.Select(f => (f.RefText.Length > 0 ? f.RefText : f.Label, f.Polygons.SelectMany(p => p.Rings).Select(ring => ring.Select(q => r.DaGradi(q.Y, q.X)).ToArray())));
-            _verticiLavoro = await Task.Run(() => PuntiTriplici.Calcola(parts, 0.05));
+            // strade e acque non sono particelle: il vuoto attorno a un vertice conta come una particella in più
+            _verticiLavoro = (await Task.Run(() => PuntiTriplici.Calcola(parts, 0.05)))
+                .Where(v => { var g = r.Gradi(v.P); return g.Lon >= vb.MinX && g.Lon <= vb.MaxX && g.Lat >= vb.MinY && g.Lat <= vb.MaxY; }).ToList();
             _map.VerticiMappa = _verticiLavoro.Select(v => { var g = r.Gradi(v.P); return (g.Lat, g.Lon, v.Triplice); }).ToList();
         }
         catch (Exception ex) when (ex is IOException or System.Net.Http.HttpRequestException or TaskCanceledException or GmlParser.WfsException)
@@ -1780,23 +1826,72 @@ public sealed class MainWindow : Window
     {
         var s = ParticellaScelta();
         if (s == null) { await Dialogs.Info(this, "Frazionamento", "Scegli nella lista la particella da frazionare (cercala, oppure Ctrl+clic sulla mappa)."); return; }
+        var modo = await Dialogs.Ask(this, "Frazionamento",
+            $"Particella {s.F.Label}: come vuoi tracciare le dividenti?\n\n" +
+            "• Parallele a una direzione: 2 clic sulla mappa per la direzione; parti uguali o superfici assegnate.\n" +
+            "• Per un punto fisso: 1° clic sul punto (es. uno spigolo), 2° clic verso dove va la dividente; superficie da staccare.\n" +
+            "• Fascia di larghezza data: 1 clic vicino al lato (es. lungo la strada); larghezza della fascia.\n" +
+            "• Perpendicolari a un lato: 1 clic vicino al lato; parti uguali o superfici a partire dal primo vertice del lato.",
+            "Parallele a una direzione", "Per un punto fisso", "Fascia di larghezza data", "Perpendicolari a un lato", "Annulla");
+        int clic = modo switch { "Parallele a una direzione" or "Per un punto fisso" => 2, "Fascia di larghezza data" or "Perpendicolari a un lato" => 1, _ => 0 };
+        if (clic == 0) return;
         _map.Frazionamento = new(); _map.FrazionamentoEtichette = new();
         _map.Misura.Clear();
         _map.MisuraAttiva = true;
         _btnMisura.Content = "Annulla";
-        _dopoMisura = () => CalcolaFrazionamento(s);
-        _searchStatus.Text = $"Frazionamento della particella {s.F.Label}: fai 2 clic sulla mappa per la direzione delle linee di taglio. " +
-                             "La prima parte è quella dal lato della linea tracciata. Esc per annullare.";
+        _puntiDopoMisura = clic;
+        _dopoMisura = () => CalcolaFrazionamento(s, modo!);
+        _searchStatus.Text = $"Frazionamento della particella {s.F.Label} – " + modo switch
+        {
+            "Per un punto fisso" => "clic sul punto fisso (si aggancia allo spigolo vicino), poi clic verso dove deve andare la dividente.",
+            "Fascia di larghezza data" => "clic vicino al lato lungo cui staccare la fascia.",
+            "Perpendicolari a un lato" => "clic vicino al lato a cui le dividenti devono essere perpendicolari.",
+            _ => "2 clic sulla mappa per la direzione delle dividenti; la prima parte è dal lato della linea tracciata.",
+        } + " Esc per annullare.";
         _map.InvalidateVisual();
     }
 
-    private async Task CalcolaFrazionamento(SelItem s)
+    /// <summary>Clic richiesti prima di eseguire <see cref="_dopoMisura"/>.</summary>
+    private int _puntiDopoMisura = 2;
+    /// <summary>Ultimo frazionamento: particella e superfici delle parti (per la tabella del PDF).</summary>
+    private (string Particella, List<(int Numero, double Area)> Parti)? _ultimoFraz;
+
+    private async Task<List<double>?> ChiediAreeFrazionamento(List<PointD[]> anelli, double k2, string daDove)
+    {
+        var modo = await Dialogs.Ask(this, "Frazionamento", "Come la divido?", "Parti uguali", "Superfici assegnate", "Annulla");
+        try
+        {
+            if (modo == "Parti uguali")
+            {
+                var t = await Dialogs.Input(this, "Frazionamento", "Numero di parti uguali:", "2");
+                if (!int.TryParse(t?.Trim(), out var np) || np < 2 || np > 100) return null;
+                return Frazionamento.PartiUguali(anelli, np);
+            }
+            if (modo == "Superfici assegnate")
+            {
+                var t = await Dialogs.Input(this, "Frazionamento",
+                    $"Superfici delle parti in m², separate da punto e virgola, a partire {daDove} (es. 500; 320,5). L'ultima parte prende il resto:", "");
+                if (string.IsNullOrWhiteSpace(t)) return null;
+                return t.Split(new[] { ';', '\n' }, StringSplitOptions.RemoveEmptyEntries).Select(x => NumeroItaliano(x) * k2).ToList();
+            }
+        }
+        catch (FormatException) { await Dialogs.Info(this, "Frazionamento", "Valori non validi: scrivi numeri separati da punto e virgola (es. 500; 320,5)."); }
+        return null;
+    }
+
+    private static double NumeroItaliano(string x)
+    {
+        var v = x.Trim().Replace(" ", "").Replace("m²", "").Replace("mq", "").Replace("m", "");
+        if (v.Contains(',')) v = v.Replace(".", "").Replace(',', '.');
+        return double.Parse(v, NumberStyles.Float, CultureInfo.InvariantCulture);
+    }
+
+    private async Task CalcolaFrazionamento(SelItem s, string modoTaglio)
     {
         var f = s.F;
         var it = CultureInfo.GetCultureInfo("it-IT");
         int zv = _map.View.Zone;
-        var (la0, lo0) = Crs.FromUtm(zv, _map.Misura[0].E, _map.Misura[0].N);
-        var (la1, lo1) = Crs.FromUtm(zv, _map.Misura[1].E, _map.Misura[1].N);
+        var clicGradi = _map.Misura.Select(m => Crs.FromUtm(zv, m.E, m.N)).ToList();
         _map.Misura.Clear();
         // coordinate di calcolo: catastali se c'è l'aggancio del comune, altrimenti UTM con il fattore di scala tolto dalle aree
         var ag = f.Ref is { } rf ? AggancioPer(rf.CodiceComune, rf.Foglio, new()) : null;
@@ -1822,35 +1917,68 @@ public sealed class MainWindow : Window
             fonte = "dal CXF " + cx.Nome;
         }
         double totale = Frazionamento.Area(anelli) / k2;
-
-        var modo = await Dialogs.Ask(this, "Frazionamento",
-            $"Particella {f.Label} (foglio {f.Ref?.FoglioLabel}): superficie {fonte} {totale.ToString("N2", it)} m².\n\nCome la divido?",
-            "Parti uguali", "Superfici assegnate", "Annulla");
-        List<double> aree;
-        try
-        {
-            if (modo == "Parti uguali")
-            {
-                var t = await Dialogs.Input(this, "Frazionamento", "Numero di parti uguali:", "2");
-                if (!int.TryParse(t?.Trim(), out var np) || np < 2 || np > 100) return;
-                aree = Frazionamento.PartiUguali(anelli, np);
-            }
-            else if (modo == "Superfici assegnate")
-            {
-                var t = await Dialogs.Input(this, "Frazionamento",
-                    "Superfici delle parti in m², separate da punto e virgola, a partire dal lato della linea tracciata (es. 500; 320,5). L'ultima parte prende il resto:", "");
-                if (string.IsNullOrWhiteSpace(t)) return;
-                aree = t.Split(new[] { ';', '\n' }, StringSplitOptions.RemoveEmptyEntries)
-                        .Select(x => { var v = x.Trim().Replace(" ", "").Replace("m²", "").Replace("mq", ""); if (v.Contains(',')) v = v.Replace(".", "").Replace(',', '.');
-                                     return double.Parse(v, NumberStyles.Float, CultureInfo.InvariantCulture) * k2; }).ToList();
-            }
-            else return;
-        }
-        catch (FormatException) { await Dialogs.Info(this, "Frazionamento", "Superfici non valide: scrivi numeri separati da punto e virgola (es. 500; 320,5)."); return; }
+        var clicW = clicGradi.Select(g => daGradi(g.Lat, g.Lon)).ToList();
+        if (clicW.Count == 0) return;
+        double k = Math.Sqrt(k2);
+        string intestazione = $"Particella {f.Label} (foglio {f.Ref?.FoglioLabel}): superficie {fonte} {totale.ToString("N2", it)} m².\n\n";
 
         Frazionamento.Esito es;
-        try { es = Frazionamento.Calcola(anelli, daGradi(la0, lo0), daGradi(la1, lo1), aree); }
+        string descrizione;
+        try
+        {
+            switch (modoTaglio)
+            {
+                case "Per un punto fisso":
+                {
+                    // il punto fisso si aggancia al vertice più vicino entro 12 pixel
+                    var p0 = clicW[0];
+                    double tol = _map.View.Mpp * 12 * k;
+                    var vv = anelli.SelectMany(r => r).OrderBy(v => Math.Pow(v.X - p0.X, 2) + Math.Pow(v.Y - p0.Y, 2)).First();
+                    bool spigolo = Math.Sqrt(Math.Pow(vv.X - p0.X, 2) + Math.Pow(vv.Y - p0.Y, 2)) <= tol;
+                    if (spigolo) p0 = vv;
+                    if (clicW.Count < 2) return;
+                    var t = await Dialogs.Input(this, "Frazionamento", intestazione + "Superficie da staccare con la dividente per il punto fisso (m²):", "");
+                    if (string.IsNullOrWhiteSpace(t)) return;
+                    double area;
+                    try { area = NumeroItaliano(t); } catch (FormatException) { await Dialogs.Info(this, "Frazionamento", "Superficie non valida."); return; }
+                    es = Frazionamento.PerPunto(anelli, p0, clicW[1], area * k2);
+                    descrizione = $"Dividente per {(spigolo ? "lo spigolo" : "il punto")} cliccato; la parte 1 è quella di {area.ToString("N2", it)} m².";
+                    break;
+                }
+                case "Fascia di larghezza data":
+                {
+                    var (la, lb) = Frazionamento.LatoVicino(anelli, clicW[0]);
+                    var t = await Dialogs.Input(this, "Frazionamento", intestazione + $"Lato scelto lungo {(Math.Sqrt(Math.Pow(lb.X - la.X, 2) + Math.Pow(lb.Y - la.Y, 2)) / k).ToString("N2", it)} m. Larghezza della fascia (m):", "");
+                    if (string.IsNullOrWhiteSpace(t)) return;
+                    double larg;
+                    try { larg = NumeroItaliano(t); } catch (FormatException) { await Dialogs.Info(this, "Frazionamento", "Larghezza non valida."); return; }
+                    es = Frazionamento.Fascia(anelli, la, lb, larg * k);
+                    descrizione = $"Fascia di {larg.ToString("N2", it)} m lungo il lato scelto (parte 1).";
+                    break;
+                }
+                case "Perpendicolari a un lato":
+                {
+                    var (la, lb) = Frazionamento.LatoVicino(anelli, clicW[0]);
+                    var aree = await ChiediAreeFrazionamento(anelli, k2, "dal primo vertice del lato");
+                    if (aree == null) return;
+                    var perp = new PointD(la.X - (lb.Y - la.Y), la.Y + (lb.X - la.X));
+                    es = Frazionamento.Calcola(anelli, la, perp, aree);
+                    descrizione = "Dividenti perpendicolari al lato scelto, a partire dal suo primo vertice.";
+                    break;
+                }
+                default:
+                {
+                    if (clicW.Count < 2) return;
+                    var aree = await ChiediAreeFrazionamento(anelli, k2, "dal lato della linea tracciata");
+                    if (aree == null) return;
+                    es = Frazionamento.Calcola(anelli, clicW[0], clicW[1], aree);
+                    descrizione = "Dividenti parallele alla direzione tracciata; la prima parte è dal lato della linea.";
+                    break;
+                }
+            }
+        }
         catch (ArgumentException ex) { await Dialogs.Info(this, "Frazionamento", ex.Message.Replace("m²", "m² (coordinate di calcolo)")); return; }
+        _ultimoFraz = (f.Label, es.Parti.Select(p => (p.Numero, p.Area / k2)).ToList());
 
         _map.Frazionamento = es.Tagli.SelectMany(t => t.Segmenti).Select(g => (inGradi(g.A), inGradi(g.B))).ToList();
         _map.FrazionamentoEtichette = es.Parti.Select(p => { var g = inGradi(p.Baricentro); return ($"{p.Numero}: {(p.Area / k2).ToString("N2", it)} m²", g.Lat, g.Lon); }).ToList();
@@ -1858,6 +1986,7 @@ public sealed class MainWindow : Window
 
         var sb = new System.Text.StringBuilder();
         sb.AppendLine($"Particella {f.Label} (foglio {f.Ref?.FoglioLabel}), superficie {fonte} {totale.ToString("N2", it)} m².");
+        sb.AppendLine(descrizione);
         foreach (var p in es.Parti) sb.AppendLine($"  Parte {p.Numero}: {(p.Area / k2).ToString("N2", it)} m²");
         sb.AppendLine($"\nLinee di taglio ({sist}):");
         int nt = 0;
@@ -2339,7 +2468,12 @@ public sealed class MainWindow : Window
         sb.AppendLine($"Scarto quadratico medio sui {es.PuntiDoppi} fiduciali: {es.Sqm.ToString("0.000", It)} m");
         foreach (var p in es.Punti.Where(p => p.Scarto != null)) sb.AppendLine($"  {p.Nome}: scarto {p.Scarto!.Value.ToString("0.000", It)} m");
         if (ag == null) sb.AppendLine("\nPer vedere il rilievo sulla mappa serve l'aggancio Cassini-Soldner del comune.");
-        var r = await Dialogs.Ask(this, "Rilievo rototraslato", sb.ToString(), "Salva CSV…", "Salva DXF…", "Salva libretto Pregeo (.dat)…", "Chiudi");
+        // controllo dei fiduciali: distanze misurate confrontate con la TAF e con le mutue distanze (DIS)
+        var dis = MonografieService.Distanze(com);
+        var cf = ControlloFiduciali.Confronta(punti, taf, dis, com, foglioDefault);
+        sb.AppendLine("\n" + RiepilogoFiduciali(cf, dis.Count > 0));
+        var r = await Dialogs.Ask(this, "Rilievo rototraslato", sb.ToString(), "Distanze tra fiduciali…", "Salva CSV…", "Salva DXF…", "Salva libretto Pregeo (.dat)…", "Chiudi");
+        if (r == "Distanze tra fiduciali…") { MostraTabellaFiduciali(cf, dis.Count > 0); return; }
         if (r == "Salva libretto Pregeo (.dat)…") { await SalvaLibrettoPregeo(punti, path, com); return; }
         if (r is "Salva CSV…" or "Salva DXF…")
         {
@@ -2375,6 +2509,40 @@ public sealed class MainWindow : Window
             }
             _searchStatus.Text = $"Rilievo salvato in {Path.GetFileName(op)}.";
         }
+    }
+
+    private static string F3(double? v) => v is double d ? d.ToString("+0.000;-0.000;0.000", CultureInfo.GetCultureInfo("it-IT")) : "";
+
+    /// <summary>Sintesi del controllo dei fiduciali: le coppie con le differenze maggiori.</summary>
+    private static string RiepilogoFiduciali(ControlloFiduciali.Esito cf, bool conDis)
+    {
+        var it = CultureInfo.GetCultureInfo("it-IT");
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine($"Distanze tra i {cf.Fiduciali.Count} fiduciali misurati ({cf.Coppie.Count} coppie): misurata, differenza dalla TAF" + (conDis ? " e dalle mutue distanze DIS:" : ":"));
+        foreach (var c in cf.Coppie.OrderByDescending(c => Math.Max(Math.Abs(c.DiffTaf ?? 0), Math.Abs(c.DiffDis ?? 0))).Take(8))
+            sb.AppendLine($"  {c.Pf1} – {c.Pf2}: {c.Misurata.ToString("N3", it)} m" + (c.DiffTaf is double t ? $", TAF {F3(t)}" : ", non in TAF") +
+                          (c.DiffDis is double d ? $", DIS {F3(d)}" + (c.SqmDis is double q ? $" (sqm {q.ToString("0.000", it)})" : "") : conDis ? ", nessuna mutua distanza" : ""));
+        if (cf.NonInTaf.Count > 0) sb.AppendLine("Fiduciali non trovati nella TAF: " + string.Join(", ", cf.NonInTaf));
+        if (!conDis) sb.AppendLine("Mutue distanze non caricate: \"Punti fiduciali TAF (Agenzia)…\" → \"Mutue distanze (DIS)…\".");
+        sb.Append("Una coppia con differenza grande indica di solito un fiduciale sbagliato, spostato o confuso: è un aiuto prima di Pregeo, non il suo controllo di accettazione.");
+        return sb.ToString();
+    }
+
+    private void MostraTabellaFiduciali(ControlloFiduciali.Esito cf, bool conDis)
+    {
+        var it = CultureInfo.GetCultureInfo("it-IT");
+        var righe = cf.Coppie.Select(c => new[]
+        {
+            c.Pf1, c.Pf2, c.Misurata.ToString("0.000", it),
+            c.Taf?.ToString("0.000", it) ?? "", F3(c.DiffTaf),
+            c.Dis?.ToString("0.000", it) ?? "", F3(c.DiffDis), c.SqmDis?.ToString("0.000", it) ?? "",
+        }).ToList();
+        var w = new TabellaWindow("Distanze tra fiduciali",
+            "Per ogni coppia di fiduciali misurati: distanza del rilievo, distanza dalle coordinate TAF e mutua distanza del file DIS, con le differenze (misurata − riferimento). " +
+            (conDis ? "" : "Le mutue distanze DIS non sono caricate. ") + (cf.NonInTaf.Count > 0 ? "Non in TAF: " + string.Join(", ", cf.NonInTaf) + ". " : "") +
+            "Aiuto alla verifica prima di Pregeo; non sostituisce i suoi controlli.",
+            new[] { "Fiduciale 1", "Fiduciale 2", "Misurata (m)", "TAF (m)", "Diff. TAF", "DIS (m)", "Diff. DIS", "Sqm DIS" }, righe);
+        w.Show(this);
     }
 
     /// <summary>

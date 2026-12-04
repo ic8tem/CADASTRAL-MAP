@@ -239,3 +239,54 @@ public static class Rototraslazione
         return new Esito(rot * 180 / Math.PI, scala, tx, ty, sqm, c.Count, punti);
     }
 }
+
+/// <summary>
+/// Controllo dei punti fiduciali di un rilievo: per ogni coppia di fiduciali misurati, la distanza del rilievo confrontata con
+/// quella ricavata dalle coordinate TAF e con la mutua distanza del file DIS dell'Agenzia. È un aiuto a individuare un fiduciale
+/// sbagliato o spostato prima di elaborare il libretto in Pregeo, non il controllo di accettazione di Pregeo.
+/// </summary>
+public static class ControlloFiduciali
+{
+    public sealed record Coppia(string Pf1, string Pf2, double Misurata, double? Taf, double? Dis, double? SqmDis)
+    {
+        public double? DiffTaf => Taf is double t ? Misurata - t : null;
+        public double? DiffDis => Dis is double d ? Misurata - d : null;
+    }
+
+    public sealed record Esito(List<Coppia> Coppie, List<string> NonInTaf, List<string> Fiduciali);
+
+    /// <param name="foglioPredefinito">foglio per i fiduciali chiamati solo PFnn</param>
+    public static Esito Confronta(IReadOnlyList<PuntoRilievo> punti, IReadOnlyList<PuntoTaf> taf, IReadOnlyList<DistanzaDis> dis, string comune, int? foglioPredefinito)
+    {
+        var pf = new List<(PuntoRilievo P, int Numero, int Foglio, string Allegato, PuntoTaf? T)>();
+        var nonInTaf = new List<string>();
+        foreach (var p in punti)
+        {
+            if (Rototraslazione.NomeFiduciale(p.Nome) is not { } nf) continue;
+            int? fg = nf.Foglio ?? foglioPredefinito;
+            if (fg == null) { nonInTaf.Add(p.Nome + " (foglio sconosciuto)"); continue; }
+            string all = nf.Allegato ?? "";
+            if (all == "0") all = "";
+            var t = taf.FirstOrDefault(x => x.Comune == comune && x.Numero == nf.Numero && x.Foglio == fg && (x.Allegato == all || (x.Allegato == "0" && all == "")));
+            if (t == null) nonInTaf.Add(p.Nome);
+            if (pf.Any(x => x.Numero == nf.Numero && x.Foglio == fg && x.Allegato == all)) continue;
+            pf.Add((p, nf.Numero, fg.Value, all, t));
+        }
+        static string A(string a) => a == "0" ? "" : a;
+        var coppie = new List<Coppia>();
+        for (int i = 0; i < pf.Count; i++)
+            for (int j = i + 1; j < pf.Count; j++)
+            {
+                var a = pf[i]; var b = pf[j];
+                double dm = Math.Sqrt(Math.Pow(a.P.X - b.P.X, 2) + Math.Pow(a.P.Y - b.P.Y, 2));
+                double? dt = a.T != null && b.T != null ? Math.Sqrt(Math.Pow(a.T.Est - b.T.Est, 2) + Math.Pow(a.T.Nord - b.T.Nord, 2)) : null;
+                bool Uguale(DistanzaDis d, bool inverso) => inverso
+                    ? d.Numero1 == b.Numero && d.Foglio1 == b.Foglio && A(d.Allegato1) == b.Allegato && d.Numero2 == a.Numero && d.Foglio2 == a.Foglio && A(d.Allegato2) == a.Allegato
+                    : d.Numero1 == a.Numero && d.Foglio1 == a.Foglio && A(d.Allegato1) == a.Allegato && d.Numero2 == b.Numero && d.Foglio2 == b.Foglio && A(d.Allegato2) == b.Allegato;
+                var dd = dis.FirstOrDefault(d => d.Comune1 == comune && d.Comune2 == comune && (Uguale(d, false) || Uguale(d, true)));
+                string n1 = $"PF{a.Numero:00}/{a.Foglio:000}{(a.Allegato.Length == 0 ? "0" : a.Allegato)}", n2 = $"PF{b.Numero:00}/{b.Foglio:000}{(b.Allegato.Length == 0 ? "0" : b.Allegato)}";
+                coppie.Add(new Coppia(n1, n2, dm, dt, dd?.Distanza, dd?.Sqm));
+            }
+        return new Esito(coppie, nonInTaf, pf.Select(x => x.P.Nome).ToList());
+    }
+}

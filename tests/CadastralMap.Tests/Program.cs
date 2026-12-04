@@ -125,12 +125,18 @@ if (oiJpg != null)
 }
 model.Frazionamento.Add((new PointD(ext.MinX + 20, ext.MinY + 10), new PointD(ext.MinX + 20, ext.MaxY - 10)));
 model.FrazionamentoTesti.Add((new PointD(ext.MinX + 30, ext.MinY + 40), "1: 523,40 m²"));
+model.RilievoLinee.Add((new List<PointD> { new(ext.MinX + 25, ext.MinY + 25), new(ext.MinX + 60, ext.MinY + 30), new(ext.MinX + 55, ext.MinY + 60) }, true));
+model.RilievoTesti.Add((new PointD(ext.MinX + 26, ext.MinY + 26), "12.34"));
+model.Appoggi.Add((new PointD(ext.MinX + 60, ext.MinY + 30), "A1"));
+model.TabellaSuperfici.Add(new[] { "Particella", "Superficie m²" });
+model.TabellaSuperfici.Add(new[] { "Fg. 7 part. 100", "1.523,40" });
+model.TabellaSuperfici.Add(new[] { "Parte 1", "523,40" });
 string pdfPath = Path.Combine(outDir, "prova.pdf");
 using (var fs = File.Create(pdfPath)) PdfExporter.Export(model, fs);
 Check("PDF scritto", new FileInfo(pdfPath).Length > 1000, $"{new FileInfo(pdfPath).Length} byte, {model.PaperWidthMm:0.0}×{model.PaperHeightMm:0.0} mm");
 {
     var testoPdf = System.Text.Encoding.Latin1.GetString(File.ReadAllBytes(pdfPath));
-    Check("PDF: originale, frazionamento, scala e Nord", (oiJpg == null || testoPdf.Contains("/DCTDecode")) && testoPdf.Contains("Frazionamento") && testoPdf.Contains("Scala e Nord"), oiJpg == null ? "senza originale" : Path.GetFileName(oiJpg));
+    Check("PDF: originale, frazionamento, scala e Nord", (oiJpg == null || testoPdf.Contains("/DCTDecode")) && testoPdf.Contains("Frazionamento") && testoPdf.Contains("Scala e Nord") && testoPdf.Contains("Rilievo") && testoPdf.Contains("Tabella superfici"), oiJpg == null ? "senza originale" : Path.GetFileName(oiJpg));
 }
 
 var bar = Polygon.Centroid(model.Particelle.Where(p => p.Selezionata).SelectMany(p => p.Polygons));
@@ -624,6 +630,16 @@ Console.WriteLine("== Frazionamento");
     // taglio orizzontale y≈ 25.6 nella L: un solo tratto da x=0 a 20
     bool errore = false; try { Frazionamento.Calcola(ret, new PointD(0, 0), new PointD(0, 50), new[] { 6000.0 }); } catch (ArgumentException) { errore = true; }
     Check("Frazionamento: superficie troppo grande rifiutata", errore);
+    // dividente per lo spigolo (0,0) che stacca 1000 m² dal rettangolo 100x50: retta verso (40,50) (triangolo 0,0-40,50-0,50 = 1000)
+    var fp = Frazionamento.PerPunto(ret, new PointD(0, 0), new PointD(45, 50), 1000);
+    var sg = fp.Tagli[0].Segmenti[0];
+    var fine = Math.Abs(sg.A.X) + Math.Abs(sg.A.Y) < 1e-6 ? sg.B : sg.A;
+    Check("Frazionamento per un punto", fp.Parti.Any(p => Math.Abs(p.Area - 1000) < 0.01) && Math.Abs(fine.X - 40) < 0.01 && Math.Abs(fine.Y - 50) < 0.01, $"{fine.X:0.000} {fine.Y:0.000} " + string.Join("/", fp.Parti.Select(p => p.Area.ToString("0.00"))));
+    // fascia di 4 m lungo il lato in basso
+    var ff = Frazionamento.Fascia(ret, new PointD(0, 0), new PointD(100, 0), 4);
+    Check("Frazionamento: fascia lungo un lato", Math.Abs(ff.Parti[0].Area - 400) < 1e-6 && Math.Abs(ff.Tagli[0].Segmenti[0].A.Y - 4) < 1e-9);
+    var lato = Frazionamento.LatoVicino(ret, new PointD(101, 20));
+    Check("Frazionamento: lato più vicino", Math.Abs(lato.A.X - 100) < 1e-9 && Math.Abs(lato.B.X - 100) < 1e-9);
 }
 
 Console.WriteLine("== Aggancio automatico degli originali");
@@ -721,7 +737,12 @@ Console.WriteLine("== Rilievo DXF e punti triplici");
     var vt = PuntiTriplici.Calcola(parts);
     var centro = vt.OrderBy(v => Math.Abs(v.P.X - 10) + Math.Abs(v.P.Y - 10)).First();
     var medio = vt.OrderBy(v => Math.Abs(v.P.X - 10) + Math.Abs(v.P.Y)).First();
-    Check("Punti triplici", centro.Particelle == 4 && centro.Triplice && medio.Particelle == 2 && !medio.Triplice, $"centro {centro.Particelle}, medio {medio.Particelle}, {vt.Count} vertici");
+    // vertice tra due particelle e una strada: conta come triplice; spigolo esterno della griglia (una particella e il vuoto) no
+    var conStrada = PuntiTriplici.Calcola(new List<(string, IEnumerable<PointD[]>)> { ("1", new[] { Q(0, 0) }), ("2", new[] { Q(10, 0) }) });
+    var vs = conStrada.OrderBy(v => Math.Abs(v.P.X - 10) + Math.Abs(v.P.Y - 10)).First();
+    var angolo = conStrada.OrderBy(v => Math.Abs(v.P.X) + Math.Abs(v.P.Y)).First();
+    Check("Punti triplici con strada", vs.Particelle == 2 && vs.Vuoto && vs.Triplice && angolo.Vuoto && !angolo.Triplice && !centro.Vuoto, $"{vs.Particelle} {vs.Vuoto} / {angolo.Particelle} {angolo.Vuoto}");
+    Check("Punti triplici", centro.Particelle == 4 && centro.Triplice && medio.Particelle == 2 && medio.Vuoto, $"centro {centro.Particelle}, medio {medio.Particelle}, {vt.Count} vertici");
 
     // orientamento con tre punti di appoggio
     var appoggi = new List<PuntoRilievo> { new() { Nome = "1", X = 0, Y = 0 }, new() { Nome = "2", X = 50, Y = 0 }, new() { Nome = "3", X = 0, Y = 40 } };
@@ -730,6 +751,27 @@ Console.WriteLine("== Rilievo DXF e punti triplici");
     var esR = Rototraslazione.Calcola(appoggi, doppi, false)!;
     var (ae, an) = Rototraslazione.Applica(esR, 20, 20);
     Check("Orientamento su tre punti", Math.Abs(ae - (1000 + 20 * Math.Cos(rr) - 20 * Math.Sin(rr))) < 1e-6 && Math.Abs(an - (2000 + 20 * Math.Sin(rr) + 20 * Math.Cos(rr))) < 1e-6 && esR.Sqm < 1e-6);
+}
+
+Console.WriteLine("== Controllo fiduciali del rilievo");
+{
+    var tafC = new List<PuntoTaf>
+    {
+        new() { Comune = "B696", Foglio = 4, Allegato = "", Numero = 12, Est = 1000, Nord = 2000 },
+        new() { Comune = "B696", Foglio = 4, Allegato = "", Numero = 13, Est = 1300, Nord = 2400 },
+        new() { Comune = "B696", Foglio = 5, Allegato = "", Numero = 1, Est = 900, Nord = 2600 },
+    };
+    // rilievo in coordinate locali (ruotato): PF12-PF13 = 500 m; PF01/0050 spostato di 2 m rispetto alla TAF
+    double ang = 0.7, c0 = Math.Cos(ang), s0 = Math.Sin(ang);
+    PuntoRilievo R(string n, double e, double nn) => new() { Nome = n, X = c0 * e - s0 * nn, Y = s0 * e + c0 * nn };
+    var ril = new List<PuntoRilievo> { R("PF12/0040/B696", 0, 0), R("PF13", 300, 400), R("PF01/0050", -100 + 2, 600), R("PF99/0040", 5, 5), R("S1", 10, 10) };
+    var disC = new List<DistanzaDis> { new("B696", 4, "", 13, "B696", 4, "", 12, "X", 500.05, 0.03) };
+    var cf = ControlloFiduciali.Confronta(ril, tafC, disC, "B696", 4);
+    var c1213 = cf.Coppie.First(c => c.Pf1 == "PF12/0040" && c.Pf2 == "PF13/0040");
+    var c1201 = cf.Coppie.First(c => c.Pf2 == "PF01/0050" && c.Pf1 == "PF12/0040");
+    Check("Fiduciali: distanza misurata, TAF e DIS", Math.Abs(c1213.Misurata - 500) < 1e-6 && Math.Abs(c1213.DiffTaf!.Value) < 1e-6 && Math.Abs(c1213.DiffDis!.Value + 0.05) < 1e-6
+        && Math.Abs(c1201.DiffTaf!.Value) > 0.3 && c1201.Dis == null && cf.NonInTaf.Contains("PF99/0040") && cf.Fiduciali.Count == 4,
+        $"{c1213.DiffDis:0.000} {c1201.DiffTaf:0.000} non in TAF: {string.Join(",", cf.NonInTaf)}");
 }
 
 Console.WriteLine($"\nEsito: {ok} OK, {fail} FALLITI");
