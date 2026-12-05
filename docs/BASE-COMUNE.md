@@ -1,13 +1,11 @@
-# Base comune dei programmi IC8TEM: gruppo A nella prossima versione di CADASTRAL-MAP
+# Base comune dei programmi dell'autore: gruppo A in CADASTRAL-MAP
 
-Decisione di IC8TEM del 2/12/2026: le modifiche interessanti dei port di **VU2CPL** (Manoj Kumar R:
-[JTDX-VU](https://github.com/vu2cpl/jtdx-vu) e [MSHV per macOS](https://github.com/vu2cpl/mshv-macos-port), GPLv3)
+Decisione dell'autore del 2/12/2026: le modifiche interessanti dei port JTDX-VU e MSHV per macOS di **Manoj Kumar R** (GPLv3)
 vanno di base in tutti i suoi programmi. Il **gruppo A** entra nella **prossima versione** di CADASTRAL-MAP.
-Sono idee: il codice si scrive da capo. Crediti a VU2CPL nel README, nel wiki (se c'è) e nell'About,
+Sono idee: il codice si scrive da capo. Crediti a Manoj Kumar R nel README, nel wiki (se c'è) e nell'About,
 dicendo che sono idee.
 
-Già fatti, da prendere come esempio: MSHV-IC8TEM 2.76.7-ic8tem.39 (V1-V6, `src/mshv_ic8tem_base.h`,
-`src/HvUpdate/mshv_updater.cpp`) e MadModem IC8TEM (ramo `base-comune-vu2cpl` di ic8tem/MM).
+Già fatti, da prendere come esempio, in altri programmi dell'autore (V1-V6).
 Il gruppo C (TX tardiva, spia del modo della radio, cambio banda che spegne gli automatismi, «ignora» e
 «ferma e metti in coda») NON è stato approvato: non proporlo.
 
@@ -35,4 +33,4 @@ Stato visto il 2/12/2026 sul commit 43a564b; aggiornato con la versione 1.0.18 (
 | V6 | Rotella su tendine e caselle numeriche solo dopo un clic (la pagina continua a scorrere); finestra principale ingrandita se non sta nello schermo; messaggi lunghi e Informazioni che scorrono. |
 | V7 | Stili di serie proposti una sola volta (`VociDiSerieProposte`): uno stile di serie cancellato non torna. |
 
-Crediti a VU2CPL nel README e in Informazioni (solo idee, codice scritto da capo).
+Crediti a Manoj Kumar R nel README e in Informazioni (solo idee, codice scritto da capo).
