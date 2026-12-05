@@ -94,6 +94,8 @@ public sealed class AppSettings
     public string? GrigliatoRoma40 { get; set; }
     public string DxfVersione { get; set; } = "R2018";
     public OrigineDxf DxfOrigine { get; set; } = OrigineDxf.BaricentroSelezione;
+    /// <summary>Scrive nel DXF la posizione geografica per il comando GEOLOCALIZZAZIONE di AutoCAD (dal formato 2010).</summary>
+    public bool DxfGeolocalizza { get; set; }
     public string? CartellaEsportazione { get; set; }
     public string StileAttivo { get; set; } = "Predefinito";
     public List<StyleSet> Stili { get; set; } = new() { StyleSet.Predefinito(), StyleSet.BiancoNero() };

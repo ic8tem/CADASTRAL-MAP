@@ -42,6 +42,133 @@ public sealed class DxfWriter
 
     public void SetLinetypeScale(double s) => _ltScale = s;
 
+    // ------------------------------------------------------------------ posizione geografica (GEODATA)
+
+    private sealed record Geo(int Zona, double Dx, double Dy, double RefE, double RefN, double NordX, double NordY, double ScalaUnita);
+    private Geo? _geo;
+
+    /// <summary>La posizione geografica (oggetto GEODATA) esiste dal formato AutoCAD 2010.</summary>
+    public bool Geolocalizzabile => _version is "R2010" or "R2013" or "R2018";
+
+    /// <summary>Vero se il file salvato contiene la posizione geografica.</summary>
+    public bool Geolocalizzato { get; private set; }
+
+    /// <summary>
+    /// Posizione geografica per il comando GEOLOCALIZZAZIONE di AutoCAD, come griglia locale agganciata a ETRS89 / UTM:
+    /// il punto (dx, dy) del disegno corrisponde a (refE, refN) in UTM del fuso; (nordX, nordY) è la direzione del Nord
+    /// della griglia UTM nel disegno; scalaUnita moltiplica le unità del disegno per avere metri UTM.
+    /// Ignorata nei formati precedenti ad AutoCAD 2010.
+    /// </summary>
+    public void SetGeolocalizzazione(int zona, double dx, double dy, double refE, double refN, double nordX, double nordY, double scalaUnita)
+    {
+        double l = Math.Sqrt(nordX * nordX + nordY * nordY);
+        if (zona < 32 || zona > 34 || l < 1e-12 || !(scalaUnita > 0)) return;
+        _geo = new Geo(zona, dx, dy, refE, refN, nordX / l, nordY / l, scalaUnita);
+    }
+
+    /// <summary>
+    /// Definizione del sistema ETRS89 / UTM nel formato XML dei sistemi di coordinate di AutoCAD (dizionario CS-MAP).
+    /// Schema ripreso da ezdxf (MIT), che usa lo stesso formato per EPSG:3395.
+    /// </summary>
+    public static string XmlUtmEtrs89(int zona)
+    {
+        int meridiano = zona * 6 - 183;
+        string id = $"ETRS89.UTM-{zona}N";
+        return $@"<?xml version=""1.0"" encoding=""UTF-16"" standalone=""no"" ?>
+<Dictionary version=""1.0"" xmlns=""http://www.osgeo.org/mapguide/coordinatesystem"">
+
+<ProjectedCoordinateSystem id=""{id}"">
+<Name>{id}</Name>
+<Description>ETRS89 / UTM zone {zona}N</Description>
+<Authority>EPSG</Authority>
+<DomainOfValidity>
+<Extent>
+<GeographicElement>
+<GeographicBoundingBox>
+<WestBoundLongitude>{meridiano - 3}</WestBoundLongitude>
+<EastBoundLongitude>{meridiano + 3}</EastBoundLongitude>
+<SouthBoundLatitude>34</SouthBoundLatitude>
+<NorthBoundLatitude>48</NorthBoundLatitude>
+</GeographicBoundingBox>
+</GeographicElement>
+</Extent>
+</DomainOfValidity>
+<DatumId>ETRS89</DatumId>
+<Axis uom=""Meter"">
+<CoordinateSystemAxis>
+<AxisOrder>1</AxisOrder>
+<AxisName>Easting</AxisName>
+<AxisAbbreviation>E</AxisAbbreviation>
+<AxisDirection>East</AxisDirection>
+</CoordinateSystemAxis>
+<CoordinateSystemAxis>
+<AxisOrder>2</AxisOrder>
+<AxisName>Northing</AxisName>
+<AxisAbbreviation>N</AxisAbbreviation>
+<AxisDirection>North</AxisDirection>
+</CoordinateSystemAxis>
+</Axis>
+<Conversion>
+<Projection>
+<OperationMethodId>Transverse Mercator</OperationMethodId>
+<ParameterValue><OperationParameterId>Latitude of natural origin</OperationParameterId><Value uom=""degree"">0</Value></ParameterValue>
+<ParameterValue><OperationParameterId>Longitude of natural origin</OperationParameterId><Value uom=""degree"">{meridiano}</Value></ParameterValue>
+<ParameterValue><OperationParameterId>Scale factor at natural origin</OperationParameterId><Value uom=""unity"">0.9996</Value></ParameterValue>
+<ParameterValue><OperationParameterId>False easting</OperationParameterId><Value uom=""Meter"">500000</Value></ParameterValue>
+<ParameterValue><OperationParameterId>False northing</OperationParameterId><Value uom=""Meter"">0</Value></ParameterValue>
+</Projection>
+</Conversion>
+</ProjectedCoordinateSystem>
+<Alias id=""{25800 + zona}"" type=""CoordinateSystem"">
+<ObjectId>{id}</ObjectId>
+<Namespace>EPSG Code</Namespace>
+</Alias>
+
+<GeodeticDatum id=""ETRS89"">
+<Name>ETRS89</Name>
+<PrimeMeridianId>Greenwich</PrimeMeridianId>
+<EllipsoidId>GRS1980</EllipsoidId>
+</GeodeticDatum>
+<Alias id=""6258"" type=""Datum"">
+<ObjectId>ETRS89</ObjectId>
+<Namespace>EPSG Code</Namespace>
+</Alias>
+
+<Ellipsoid id=""GRS1980"">
+<Name>GRS1980</Name>
+<SemiMajorAxis uom=""meter"">6378137</SemiMajorAxis>
+<SecondDefiningParameter>
+<InverseFlattening uom=""unity"">298.257222101</InverseFlattening>
+</SecondDefiningParameter>
+</Ellipsoid>
+<Alias id=""7019"" type=""Ellipsoid"">
+<ObjectId>GRS1980</ObjectId>
+<Namespace>EPSG Code</Namespace>
+</Alias>
+
+</Dictionary>
+".Replace("\r\n", "\n");
+    }
+
+    /// <summary>Testo lungo nei gruppi 303 (pezzi intermedi) e 301 (ultimo pezzo), al massimo 255 caratteri ciascuno; a capo = ^J.</summary>
+    private static void AppendTestoLungo(StringBuilder sb, string testo)
+    {
+        string t = testo.Replace("\n", "^J");
+        var pezzi = new List<string>();
+        int i = 0;
+        while (i < t.Length)
+        {
+            int n = Math.Min(255, t.Length - i);
+            // non separare la coppia ^J
+            if (n < t.Length - i && t[i + n - 1] == '^') n--;
+            pezzi.Add(t.Substring(i, n));
+            i += n;
+        }
+        if (pezzi.Count == 0) pezzi.Add("");
+        for (int k = 0; k < pezzi.Count; k++)
+            sb.Append(k < pezzi.Count - 1 ? "303\n" : "301\n").Append(pezzi[k]).Append('\n');
+    }
+
     private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
     private static string N(double v) => v.ToString("0.0#########", Inv);
 
@@ -245,6 +372,35 @@ public sealed class DxfWriter
                      .Append("\n100\nAcDbRasterImageDefReactor\n 90\n2\n330\n").Append(im.Entity).Append('\n');
             }
         }
+        // posizione geografica: dizionario di estensione del Model_Space con la voce ACAD_GEOGRAPHICDATA → GEODATA
+        string geoDict = "";
+        Geolocalizzato = false;
+        if (_geo is { } geo && Geolocalizzabile && !lines.Where((l, i) => i % 2 == 1 && l == "GEODATA" && lines[i - 1].Trim() == "0").Any())
+        {
+            geoDict = NextHandle();
+            string geoData = NextHandle();
+            if (!lines.Where((l, i) => i % 2 == 1 && l == "GEODATA" && lines[i - 1].Trim() == "1").Any())
+            {
+                classSb.Append("  0\nCLASS\n  1\nGEODATA\n  2\nAcDbGeoData\n  3\nObjectDBX Classes\n 90\n4095\n");
+                if (TemplateClassHas91(lines)) classSb.Append(" 91\n1\n");
+                classSb.Append("280\n0\n281\n0\n");
+            }
+            objSb.Append("  0\nDICTIONARY\n  5\n").Append(geoDict).Append("\n330\n").Append(_modelSpace)
+                 .Append("\n100\nAcDbDictionary\n280\n1\n281\n1\n  3\nACAD_GEOGRAPHICDATA\n360\n").Append(geoData).Append('\n');
+            objSb.Append("  0\nGEODATA\n  5\n").Append(geoData).Append("\n102\n{ACAD_REACTORS\n330\n").Append(geoDict).Append("\n102\n}\n330\n").Append(geoDict)
+                 .Append("\n100\nAcDbGeoData\n 90\n2\n330\n").Append(_modelSpace)
+                 .Append("\n 70\n1\n") // griglia locale agganciata al sistema di riferimento
+                 .Append(" 10\n").Append(N(geo.Dx)).Append("\n 20\n").Append(N(geo.Dy)).Append("\n 30\n0.0\n")
+                 .Append(" 11\n").Append(N(geo.RefE)).Append("\n 21\n").Append(N(geo.RefN)).Append("\n 31\n0.0\n")
+                 .Append(" 40\n").Append(N(geo.ScalaUnita)).Append("\n 91\n6\n 41\n").Append(N(geo.ScalaUnita)).Append("\n 92\n6\n")
+                 .Append("210\n0.0\n220\n0.0\n230\n1.0\n")
+                 .Append(" 12\n").Append(N(geo.NordX)).Append("\n 22\n").Append(N(geo.NordY)).Append('\n')
+                 .Append(" 95\n1\n141\n1.0\n294\n0\n142\n0.0\n143\n0.0\n");
+            AppendTestoLungo(objSb, XmlUtmEtrs89(geo.Zona));
+            objSb.Append("302\n\n305\n\n306\n\n307\n\n 93\n0\n 96\n0\n");
+            Geolocalizzato = true;
+        }
+
         string rootHandle = _images.Count > 0 ? RootDictionaryHandle(lines) : "";
         bool rootDone = false;
 
@@ -255,6 +411,15 @@ public sealed class DxfWriter
             string c = code.Trim();
             // $HANDSEED
             if (i == seedIdx + 2) { sb.Append(code).Append('\n').Append(_handle.ToString("X")).Append('\n'); continue; }
+            // record del Model_Space: dopo l'handle e il proprietario, il rimando al dizionario di estensione
+            if (geoDict.Length > 0 && c == "5" && value.Trim() == _modelSpace && i >= 2 && lines[i - 2].Trim() == "0" && lines[i - 1] == "BLOCK_RECORD"
+                && i + 3 < lines.Count && lines[i + 2].Trim() == "330")
+            {
+                sb.Append(code).Append('\n').Append(value).Append('\n');
+                sb.Append("102\n{ACAD_XDICTIONARY\n360\n").Append(geoDict).Append("\n102\n}\n");
+                sb.Append(lines[i + 2]).Append('\n').Append(lines[i + 3]).Append('\n');
+                i += 2; continue;
+            }
             // $LTSCALE
             if (c == "9" && value == "$LTSCALE")
             {

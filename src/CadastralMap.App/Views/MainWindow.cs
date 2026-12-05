@@ -427,6 +427,10 @@ public sealed class MainWindow : Window
         expPanel.Children.Add(Dialogs.Label("Origine delle coordinate DXF"));
         expPanel.Children.Add(_dxfOrigin);
         expPanel.Children.Add(_dxfBaricentro);
+        var chkGeo = new CheckBox { Content = "Posizione geografica nel DXF (GEOLOCALIZZAZIONE di AutoCAD, dal formato 2010)", IsChecked = S.DxfGeolocalizza, FontSize = 12 };
+        ToolTip.SetTip(chkGeo, "Scrive nel DXF dove si trova il disegno sulla Terra (griglia locale su ETRS89 / UTM): AutoCAD 2024 la riconosce con il comando GEOLOCALIZZAZIONE e allinea da sola la mappa online di Autodesk.");
+        chkGeo.IsCheckedChanged += (_, _) => { S.DxfGeolocalizza = chkGeo.IsChecked == true; S.Save(); };
+        expPanel.Children.Add(chkGeo);
         var bCassini = new Button { Content = "Cassini-Soldner: punti fiduciali…", FontSize = 12, HorizontalAlignment = HorizontalAlignment.Stretch };
         bCassini.Click += (_, _) => OpenCassini();
         expPanel.Children.Add(ConAiuto(bCassini, "Coordinate catastali"));
@@ -1333,6 +1337,7 @@ public sealed class MainWindow : Window
         var path = await AskSavePath("Esporta DXF", "dxf", ExportService.NomeSuggerito(req.Selezione, scala.Value));
         if (path == null) return;
         string version = S.DxfVersione;
+        bool geoloc = S.DxfGeolocalizza;
         int bIdx = _dxfBaricentro.SelectedIndex;
         _exportCts = new CancellationTokenSource();
         var ct = _exportCts.Token;
@@ -1347,7 +1352,7 @@ public sealed class MainWindow : Window
             var selFeat = bIdx > 0 && bIdx - 1 < req.Selezione.Count ? new[] { req.Selezione[bIdx - 1] } : req.Selezione.ToArray();
             if (selFeat.Length > 0) bar = Polygon.Centroid(selFeat.SelectMany(f => ExportService.ToUtm(f, req.Zone)));
             ExportMsg("Scrivo il DXF…");
-            var res = await Task.Run(() => { using var fs = File.Create(path); return DxfExporter.Export(model, version, origine, fs, bar, null, cassini, nomeAggancio); }, ct);
+            var res = await Task.Run(() => { using var fs = File.Create(path); return DxfExporter.Export(model, version, origine, fs, bar, null, cassini, nomeAggancio, geoloc); }, ct);
             var imgs = await Task.Run(() => ExportService.SaveDxfImagesAsync(req, path, origine, res.OffsetE, res.OffsetN, progress, ct, cassini), ct);
             try
             {
@@ -1359,7 +1364,7 @@ public sealed class MainWindow : Window
             {
                 // riscrive il DXF con le immagini collegate sotto alle linee
                 ExportMsg("Collego le immagini al DXF…");
-                res = await Task.Run(() => { using var fs = File.Create(path); return DxfExporter.Export(model, version, origine, fs, bar, imgs.Immagini, cassini, nomeAggancio); }, ct);
+                res = await Task.Run(() => { using var fs = File.Create(path); return DxfExporter.Export(model, version, origine, fs, bar, imgs.Immagini, cassini, nomeAggancio, geoloc); }, ct);
             }
             // file .prj ufficiali IGM accanto al DXF e alle immagini (non per l'origine locale)
             bool prj = PrjIgm.ScriviAccanto(path, res.Epsg);
@@ -1369,6 +1374,10 @@ public sealed class MainWindow : Window
             if (prj) msg += $"\n\nSistema di riferimento salvato in {Path.GetFileName(Path.ChangeExtension(path, ".prj"))} (file .prj ufficiale IGM, EPSG {res.Epsg}).";
             if (origine == OrigineDxf.BaricentroSelezione)
                 msg += $"\n\nOrigine 0,0 = UTM {req.Zone}N E {res.OffsetE.ToString("N2", It)} N {res.OffsetN.ToString("N2", It)} (riportata anche nel livello Cartiglio).";
+            if (res.Geolocalizzato)
+                msg += "\n\nPosizione geografica scritta nel DXF (griglia locale su ETRS89 / UTM " + req.Zone + "N): in AutoCAD il comando GEOLOCALIZZAZIONE la riconosce e la mappa online si allinea da sola.";
+            else if (res.GeolocalizzazioneNonSupportata)
+                msg += "\n\nPosizione geografica non scritta: serve il formato AutoCAD 2010 o successivo.";
             if (res.ColoriConvertiti) msg += "\n\nIl formato AutoCAD 2000 non supporta i colori RGB: sono stati convertiti nei colori standard di AutoCAD più vicini.";
             if (imgs.Files.Count > 0)
                 msg += "\n\nImmagini già collegate nel DXF, sui layer " + string.Join(", ", imgs.Immagini.Select(i => i.Layer).Distinct()) +
