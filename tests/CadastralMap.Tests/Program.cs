@@ -220,24 +220,24 @@ Console.WriteLine("== Aggancio Cassini-Soldner");
         int iMs = coppie.FindIndex(p => p.C == "2" && p.V == "*Model_Space");
         var handle = coppie.Where(p => p.C == "5").Select(p => p.V.Trim()).ToList();
         int seed = Convert.ToInt32(coppie[coppie.FindIndex(p => p.C == "9" && p.V == "$HANDSEED") + 1].V.Trim(), 16);
-        string V(int code, int da) => coppie.Skip(da).First(p => p.C == code.ToString()).V;
-        double D(int code, int da) => double.Parse(V(code, da), System.Globalization.CultureInfo.InvariantCulture);
+        string Val(int code, int da) => coppie.Skip(da).First(p => p.C == code.ToString()).V;
+        double Num(int code, int da) => double.Parse(Val(code, da), System.Globalization.CultureInfo.InvariantCulture);
         bool xdict = iMs > 0 && coppie.Skip(iMs - 6).Take(6).Any(p => p.C == "102" && p.V == "{ACAD_XDICTIONARY");
-        bool ok = rg.Geolocalizzato && iGeo > 0 && xdict && handle.Count == handle.Distinct().Count() && handle.All(h => Convert.ToInt32(h, 16) <= seed)
+        bool valido = rg.Geolocalizzato && iGeo > 0 && xdict && handle.Count == handle.Distinct().Count() && handle.All(h => Convert.ToInt32(h, 16) <= seed)
                   && coppie.Any(p => p.C == "1" && p.V == "GEODATA") && coppie.Any(p => p.C == "3" && p.V == "ACAD_GEOGRAPHICDATA");
         string dett = "";
         if (iGeo > 0)
         {
             // il centro dell'area esportata: (10,20) nel disegno corrisponde a (11,21) in UTM
             var c = model.Extent.Center;
-            double scalaUnita = D(40, iGeo), nx = D(12, iGeo), ny = D(22, iGeo);
-            ok &= Math.Abs(D(11, iGeo) - c.X) < 1e-6 && Math.Abs(D(21, iGeo) - c.Y) < 1e-6 && Math.Abs(nx * nx + ny * ny - 1) < 1e-9;
+            double scalaUnita = Num(40, iGeo), nx = Num(12, iGeo), ny = Num(22, iGeo);
+            valido &= Math.Abs(Num(11, iGeo) - c.X) < 1e-6 && Math.Abs(Num(21, iGeo) - c.Y) < 1e-6 && Math.Abs(nx * nx + ny * ny - 1) < 1e-9;
             double rot = Math.Atan2(-nx, ny) * 180 / Math.PI;
-            if (orig == OrigineDxf.Utm || orig == OrigineDxf.BaricentroSelezione) ok &= Math.Abs(scalaUnita - 1) < 1e-9 && Math.Abs(rot) < 1e-9;
-            if (orig == OrigineDxf.CassiniSoldner) ok &= Math.Abs(scalaUnita * hc.Scala - 1) < 1e-6 && Math.Abs(rot - hc.RotazioneGradi) < 0.01;
+            if (orig == OrigineDxf.Utm || orig == OrigineDxf.BaricentroSelezione) valido &= Math.Abs(scalaUnita - 1) < 1e-9 && Math.Abs(rot) < 1e-9;
+            if (orig == OrigineDxf.CassiniSoldner) valido &= Math.Abs(scalaUnita * hc.Scala - 1) < 1e-6 && Math.Abs(rot - hc.RotazioneGradi) < 0.01;
             dett = $"scala unità {scalaUnita:0.000000}, Nord ruotato di {rot:0.0000}°";
         }
-        Check($"GEODATA {nome}", ok, dett);
+        Check($"GEODATA {nome}", valido, dett);
     }
     using (var m0 = new MemoryStream())
     {
