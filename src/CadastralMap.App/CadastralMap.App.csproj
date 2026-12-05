@@ -18,8 +18,8 @@
     <Description>Mappa catastale italiana con export PDF in scala e DXF per AutoCAD</Description>
     <Authors>Costantino Cerrotta</Authors>
     <Copyright>© 2026 Costantino Cerrotta</Copyright>
-    <Version>1.1.0</Version>
-    <FileVersion>1.1.0.0</FileVersion>
+    <Version>1.2.0</Version>
+    <FileVersion>1.2.0.0</FileVersion>
     <ApplicationIcon>Assets\cadastral-map.ico</ApplicationIcon>
     <SelfContained>true</SelfContained>
     <PublishSingleFile>false</PublishSingleFile>

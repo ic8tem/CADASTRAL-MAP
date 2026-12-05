@@ -1496,8 +1496,9 @@ public sealed class MainWindow : Window
             "Gli zip si caricano così come sono stati scaricati (anche più insieme, anche zip di zip o con dentro i CXF), oppure trascinandoli sulla finestra del programma.\n\n" +
             "Quelli in coordinate catastali si posizionano con l'aggancio Cassini-Soldner del comune (dai CXF, dai punti fiduciali o dall'origine catastale).\n\n" +
             "Originali disponibili:\n" + elenco,
-            _oiSenzaAggancio.Count > 0 ? new[] { "Carica zip o JPG…", "Aggancio automatico…", "Mostra/nascondi…", "OK" } : new[] { "Carica zip o JPG…", "Mostra/nascondi…", "OK" });
+            _oiSenzaAggancio.Count > 0 ? new[] { "Carica zip o JPG…", "Aggancio automatico…", "Mostra/nascondi…", "Scheda e centra…", "OK" } : new[] { "Carica zip o JPG…", "Mostra/nascondi…", "Scheda e centra…", "OK" });
         if (r == "Aggancio automatico…") await AgganciaOriginaliAutomatico(_oiSenzaAggancio.ToList());
+        else if (r == "Scheda e centra…") await SchedaOriginali();
         else if (r == "Carica zip o JPG…")
         {
             var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
@@ -1509,16 +1510,78 @@ public sealed class MainWindow : Window
             if (paths.Count == 0) return;
             await ImportaOriginali(paths);
         }
-        else if (r == "Mostra/nascondi…")
+        else if (r == "Mostra/nascondi…") await MostraNascondiOriginali();
+    }
+
+    /// <summary>Nome leggibile di un originale: comune e foglio.</summary>
+    private static string NomeOriginale(OriginaleImpianto o) =>
+        $"{AppServices.Comuni.ByCode(o.Comune)?.Nome ?? (o.Comune.Length > 0 ? o.Comune : o.NomeComune)} – foglio {o.Etichetta} ({o.NomeMappa})";
+
+    /// <summary>
+    /// Mostra o nasconde gli originali con una casella per foglio (spuntata = visibile).
+    /// I nomi nascosti che non corrispondono a nessun originale caricato restano nell'elenco, così non si perdono.
+    /// </summary>
+    private async Task MostraNascondiOriginali()
+    {
+        var tutti = OriginaliService.Tutti.OrderBy(o => o.Comune).ThenBy(o => o.Foglio).ThenBy(o => o.NomeMappa).ToList();
+        if (tutti.Count == 0) { await Dialogs.Info(this, "Originali d'impianto", "Non ci sono originali caricati."); return; }
+        bool Nascosto(OriginaleImpianto o) => S.OriginaliNascosti.Contains(o.NomeMappa, StringComparer.OrdinalIgnoreCase);
+        var esito = await Dialogs.Scelte(this, "Mostra o nascondi gli originali",
+            "Spunta i fogli da vedere sulla mappa (e nel DXF e nel PDF, se gli originali sono attivi). Quelli senza spunta restano caricati ma non vengono disegnati.",
+            tutti.Select(o => (NomeOriginale(o), !Nascosto(o), true)).ToList());
+        if (esito is not { } e) return;
+        var caricati = new HashSet<string>(tutti.Select(o => o.NomeMappa), StringComparer.OrdinalIgnoreCase);
+        var nascosti = S.OriginaliNascosti.Where(n => !caricati.Contains(n)).ToList();
+        for (int i = 0; i < tutti.Count; i++)
+            if (!e.Scelte[i]) nascosti.Add(tutti[i].NomeMappa.ToUpperInvariant());
+        S.OriginaliNascosti = nascosti.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        S.Save();
+        AggiornaOriginali();
+        int visibili = tutti.Count(o => !Nascosto(o));
+        _searchStatus.Text = $"Originali d'impianto: {visibili} visibili su {tutti.Count}.";
+    }
+
+    /// <summary>
+    /// Scheda degli originali caricati, in tabella: i metadati dell'Agenzia (dal file TXT e dal JGW) e lo stato nel programma.
+    /// Poi, a scelta, centra la mappa su un foglio.
+    /// </summary>
+    private async Task SchedaOriginali()
+    {
+        var tutti = OriginaliService.Tutti.OrderBy(o => o.Comune).ThenBy(o => o.Foglio).ThenBy(o => o.NomeMappa).ToList();
+        if (tutti.Count == 0) { await Dialogs.Info(this, "Originali d'impianto", "Non ci sono originali caricati."); return; }
+        string M(double? v) => v is double d ? d.ToString("0.00", It) : "–";
+        string StatoOi(OriginaleImpianto o) =>
+            S.OriginaliNascosti.Contains(o.NomeMappa, StringComparer.OrdinalIgnoreCase) ? "nascosto"
+            : _oiSenzaAggancio.Contains(o) ? "senza aggancio"
+            : _oiPosizionati.Any(v => v.Oi.NomeMappa == o.NomeMappa) ? "sulla mappa" : "caricato";
+        var righe = tutti.Select(o => new[]
         {
-            var nomi = await Dialogs.Input(this, "Originali nascosti",
-                "Scrivi i fogli da nascondere, separati da virgola, come nel nome del file (es. B696_000100, B696_000700). Lascia vuoto per mostrarli tutti.",
-                string.Join(", ", S.OriginaliNascosti));
-            if (nomi == null) return;
-            S.OriginaliNascosti = nomi.Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries).Select(x => x.Trim().ToUpperInvariant()).Distinct().ToList();
-            S.Save();
-            AggiornaOriginali();
-        }
+            AppServices.Comuni.ByCode(o.Comune)?.Nome ?? (o.Comune.Length > 0 ? o.Comune : o.NomeComune),
+            o.Sezione.Length > 0 ? o.Sezione : "–",
+            o.Etichetta,
+            o.NomeMappa,
+            o.Ufficio.Length > 0 ? o.Ufficio : "–",
+            o.Scala > 0 ? "1:" + o.Scala.ToString("N0", It) : "–",
+            o.DataOrientamento.Length > 0 ? o.DataOrientamento : "–",
+            M(o.ScartoMedio),
+            M(o.ScartoMassimo),
+            o.DescrizioneSistema,
+            o.DimensionePixel.ToString("0.000", It),
+            $"{o.Larghezza} × {o.Altezza}",
+            OriginaliService.Incorporato(o) ? "incluso nel programma" : "caricato da te",
+            StatoOi(o),
+        }).ToList();
+        new TabellaWindow("Originali d'impianto – scheda",
+            "Metadati forniti dall'Agenzia con ogni foglio: data dell'orientamento e scarti (in metri) della georeferenziazione dell'immagine. " +
+            "La dimensione del pixel è in metri sul terreno, nel sistema del file JGW.",
+            new[] { "Comune", "Sez.", "Foglio", "Nome mappa", "Ufficio", "Scala", "Orientamento", "Scarto medio (m)", "Scarto max (m)", "Sistema", "Pixel (m)", "Immagine (px)", "Origine", "Stato" },
+            righe).Show(this);
+        var posizionati = tutti.Where(o => _oiPosizionati.Any(v => v.Oi.NomeMappa == o.NomeMappa)).ToList();
+        if (posizionati.Count == 0) return;
+        var scelta = await Dialogs.Scelte(this, "Centra su un originale",
+            "Su quale foglio centro la mappa? (Sono elencati solo quelli già posizionati sulla mappa.)",
+            Array.Empty<(string, bool, bool)>(), "Foglio:", posizionati.Select(NomeOriginale).ToList());
+        if (scelta is { Voce: >= 0 } s) CentraSuOriginale(posizionati[s.Voce]);
     }
 
     /// <summary>
