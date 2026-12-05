@@ -35,6 +35,10 @@ public sealed class SelItem
 public sealed class MainWindow : Window
 {
     private static readonly CultureInfo It = CultureInfo.GetCultureInfo("it-IT");
+    private readonly CheckBox _chkCxfMappa = new() { Content = "Geometria dei fogli CXF sulla mappa", FontSize = 12 };
+    private readonly CheckBox _chkOi = new() { Content = "Originali d'impianto sulla mappa", FontSize = 12 };
+    private readonly Slider _opOi = new() { Minimum = 10, Maximum = 100, Width = 110, VerticalAlignment = VerticalAlignment.Center };
+    private StratiWindow? _stratiWin;
     private AppSettings S => AppServices.Settings;
 
     private readonly MapControl _map = new();
@@ -143,6 +147,7 @@ public sealed class MainWindow : Window
         _map.EsriKeyProvider = () => AppServices.EsriKey;
         _map.FondoScelto = S.FondoPreferito;
         _map.OpacitaCatasto = S.OpacitaCatastoPercento / 100.0;
+        ApplicaStrati();
         _map.RimuoviRiempimento = S.FotoSottoParticelle;
         _map.View.SetCenterLatLon(S.UltimoCentroLat, S.UltimoCentroLon);
         _map.View.SetMpp(S.UltimiMetriPerPixel);
@@ -231,6 +236,7 @@ public sealed class MainWindow : Window
             S.OpacitaCatastoPercento = (int)_opacity.Value;
             _map.OpacitaCatasto = _opacity.Value / 100.0;
             _map.InvalidateVisual();
+            _stratiWin?.Ricarica();
         };
         var bOpt = new Button { Content = "Opzioni" };
         bOpt.Click += async (_, _) => await ShowOptions();
@@ -254,7 +260,10 @@ public sealed class MainWindow : Window
         var bDem = new Button { Content = "DEM" };
         ToolTip.SetTip(bDem, "Modello del terreno (TINITALY, Copernicus, SRTM): ombreggiatura, curve di livello, profilo e confronto tra modelli");
         bDem.Click += (_, _) => MenuDem(bDem);
-        row2.Children.Add(bProg); row2.Children.Add(bDem); row2.Children.Add(bOpt); row2.Children.Add(bSister); row2.Children.Add(bGuida); row2.Children.Add(bInfo);
+        var bStrati = new Button { Content = "Strati" };
+        ToolTip.SetTip(bStrati, "Pannello dei layer: accendi, spegni e regola l'opacità di foto, catasto, CXF, originali, DEM, rilievo, frazionamento e misure");
+        bStrati.Click += (_, _) => ApriStrati();
+        row2.Children.Add(bStrati); row2.Children.Add(bProg); row2.Children.Add(bDem); row2.Children.Add(bOpt); row2.Children.Add(bSister); row2.Children.Add(bGuida); row2.Children.Add(bInfo);
         _btnMisura.Click += (_, _) => AvviaMisura();
         ToolTip.SetTip(_btnMisura, "Distanza, area e perimetro con clic sulla mappa");
         var bVisura = new Button { Content = "Visura online" };
@@ -415,8 +424,9 @@ public sealed class MainWindow : Window
         var exp = new Expander { Header = "Contenuto ed esportazione DXF", HorizontalAlignment = HorizontalAlignment.Stretch };
         var expPanel = new StackPanel { Spacing = 4 };
         foreach (var c in new[] { _chkFondo, _chkVest, _chkNum, _chkCroc, _chkCart }) { c.FontSize = 12; expPanel.Children.Add(c); }
-        var chkCxfMappa = new CheckBox { Content = "Geometria dei fogli CXF sulla mappa", IsChecked = S.MostraCxf, FontSize = 12 };
-        chkCxfMappa.IsCheckedChanged += (_, _) => { S.MostraCxf = chkCxfMappa.IsChecked == true; _map.MostraCxf = S.MostraCxf; _map.InvalidateVisual(); };
+        var chkCxfMappa = _chkCxfMappa;
+        chkCxfMappa.IsChecked = S.MostraCxf;
+        chkCxfMappa.IsCheckedChanged += (_, _) => { S.MostraCxf = chkCxfMappa.IsChecked == true; _map.MostraCxf = S.MostraCxf; _map.InvalidateVisual(); _stratiWin?.Ricarica(); };
         var chkCxfDxf = new CheckBox { Content = "Nel DXF la geometria dei fogli CXF (dove caricati)", IsChecked = S.DxfUsaCxf, FontSize = 12 };
         chkCxfDxf.IsCheckedChanged += (_, _) => S.DxfUsaCxf = chkCxfDxf.IsChecked == true;
         var chkTaf = new CheckBox { Content = "Fiduciali della TAF sulla mappa (arancio)", IsChecked = S.MostraTaf, FontSize = 12 };
@@ -438,14 +448,16 @@ public sealed class MainWindow : Window
         ToolTip.SetTip(bCxf, "File CXF scaricati gratis dal servizio \"Consultazione dei fogli di mappa catastale\" dell'Agenzia delle Entrate: aggiungono i punti fiduciali e l'aggancio automatico alle coordinate catastali.");
         bCxf.Click += (_, _) => _ = CaricaCxf();
         expPanel.Children.Add(bCxf);
-        var chkOi = new CheckBox { Content = "Originali d'impianto sulla mappa", IsChecked = S.MostraOriginali, FontSize = 12 };
-        chkOi.IsCheckedChanged += (_, _) => { S.MostraOriginali = chkOi.IsChecked == true; S.Save(); _map.MostraOriginali = S.MostraOriginali; _map.InvalidateVisual(); };
-        var opOi = new Slider { Minimum = 10, Maximum = 100, Value = S.OpacitaOriginaliPercento, Width = 110, VerticalAlignment = VerticalAlignment.Center };
+        var chkOi = _chkOi;
+        chkOi.IsChecked = S.MostraOriginali;
+        chkOi.IsCheckedChanged += (_, _) => { S.MostraOriginali = chkOi.IsChecked == true; S.Save(); _map.MostraOriginali = S.MostraOriginali; _map.InvalidateVisual(); _stratiWin?.Ricarica(); };
+        var opOi = _opOi;
+        opOi.Value = S.OpacitaOriginaliPercento;
         ToolTip.SetTip(opOi, "Trasparenza degli originali d'impianto");
         opOi.PropertyChanged += (_, e) =>
         {
             if (e.Property != Slider.ValueProperty) return;
-            S.OpacitaOriginaliPercento = (int)opOi.Value; _map.OpacitaOriginali = opOi.Value / 100.0; _map.InvalidateVisual();
+            S.OpacitaOriginaliPercento = (int)opOi.Value; _map.OpacitaOriginali = opOi.Value / 100.0; _map.InvalidateVisual(); _stratiWin?.Ricarica();
         };
         var rigaOi = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         rigaOi.Children.Add(chkOi); rigaOi.Children.Add(opOi);
@@ -1402,6 +1414,81 @@ public sealed class MainWindow : Window
         Piattaforma.MostraFile(path);
     }
 
+    // ------------------------------------------------------------------ pannello dei layer
+
+    /// <summary>Strati con visibilità e opacità salvate in <see cref="AppSettings.Strati"/> (gli altri hanno impostazioni proprie).</summary>
+    private static readonly string[] StratiGenerici = { "fondo", "catasto", "dem", "cxf", "fiduciali", "rilievo", "rilievodxf", "frazionamento", "misure" };
+
+    private StatoStrato Strato(string id)
+    {
+        if (!S.Strati.TryGetValue(id, out var st))
+        {
+            st = new StatoStrato { OpacitaPercento = id == "dem" ? 55 : 100 };
+            S.Strati[id] = st;
+        }
+        return st;
+    }
+
+    /// <summary>Porta sulla mappa lo stato degli strati salvato nelle impostazioni.</summary>
+    private void ApplicaStrati()
+    {
+        foreach (var id in StratiGenerici)
+        {
+            var st = Strato(id);
+            _map.Strati[id] = (st.Visibile, Math.Clamp(st.OpacitaPercento, 5, 100) / 100.0);
+        }
+        _map.OpacitaDem = Math.Clamp(Strato("dem").OpacitaPercento, 10, 100) / 100.0;
+        _map.InvalidateVisual();
+    }
+
+    private VoceStrato VoceGenerica(string id, string nome, string nota) => new(nome, nota,
+        () => Strato(id).Visibile,
+        v => { Strato(id).Visibile = v; ApplicaStrati(); },
+        () => Strato(id).OpacitaPercento,
+        p => { Strato(id).OpacitaPercento = p; ApplicaStrati(); });
+
+    private List<VoceStrato> VociStrati() => new()
+    {
+        VoceGenerica("fondo", "Foto aerea o mappa di fondo", "La fonte si sceglie nel menu Fondo o nella barra in basso"),
+        new VoceStrato("Mappa catastale (Agenzia delle Entrate)", "Particelle, fabbricati, strade e acque dal servizio WMS dell'Agenzia",
+            () => Strato("catasto").Visibile,
+            v => { Strato("catasto").Visibile = v; ApplicaStrati(); },
+            () => S.OpacitaCatastoPercento,
+            p => _opacity.Value = p, // il cursore "Catasto" aggiorna impostazioni e mappa
+            OpacitaMinima: 0, OpacitaPredefinita: 85),
+        new VoceStrato("Originali d'impianto", "Le mappe storiche caricate dagli zip dell'Agenzia; i singoli fogli si nascondono da \"Originali d'impianto…\"",
+            () => S.MostraOriginali,
+            v => _chkOi.IsChecked = v,
+            () => S.OpacitaOriginaliPercento,
+            p => _opOi.Value = p,
+            OpacitaPredefinita: 70),
+        new VoceStrato("DEM: ombreggiatura e curve di livello", "Il modello del terreno caricato dal pulsante DEM",
+            () => Strato("dem").Visibile,
+            v => { Strato("dem").Visibile = v; ApplicaStrati(); },
+            () => (int)Math.Round(_map.OpacitaDem * 100),
+            p => { Strato("dem").OpacitaPercento = p; ApplicaStrati(); _map.InvalidaDem(); },
+            OpacitaPredefinita: 55),
+        new VoceStrato("Geometria dei fogli CXF", "Bordi, linee, testi e simboli dei CXF caricati (in blu)",
+            () => S.MostraCxf,
+            v => _chkCxfMappa.IsChecked = v,
+            () => Strato("cxf").OpacitaPercento,
+            p => { Strato("cxf").OpacitaPercento = p; ApplicaStrati(); }),
+        VoceGenerica("fiduciali", "Punti fiduciali", "Fiduciali dei CXF e della TAF (quelli della TAF si escludono anche nel pannello di esportazione)"),
+        VoceGenerica("rilievo", "Rilievo sui punti fiduciali", "Punti del rilievo da CSV o libretto Pregeo e contorni della riga 7"),
+        VoceGenerica("rilievodxf", "Rilievo DXF/DWG", "Il disegno del rilievo orientato sui punti di appoggio"),
+        VoceGenerica("frazionamento", "Frazionamento", "Linee di taglio e superfici delle parti"),
+        VoceGenerica("misure", "Misure salvate", "Le misure di lunghezza e di area rimaste sulla mappa"),
+    };
+
+    /// <summary>Apre (o porta davanti) il pannello dei layer.</summary>
+    private void ApriStrati()
+    {
+        if (_stratiWin != null) { _stratiWin.Ricarica(); _stratiWin.Activate(); return; }
+        _stratiWin = new StratiWindow(VociStrati());
+        _stratiWin.Closed += (_, _) => { _stratiWin = null; S.Save(); };
+        _stratiWin.Show(this);
+    }
+
     // ================================================================== altre finestre
 
     private async Task ShowOptions()
@@ -1864,7 +1951,7 @@ public sealed class MainWindow : Window
             }
             eqm.ItemsSource = eqv;
             var opac = new MenuItem { Header = "Intensità dell'ombreggiatura" };
-            opac.ItemsSource = new[] { 0.3, 0.55, 0.8 }.Select(v => { var mi = new MenuItem { Header = $"{v * 100:0}%", ToggleType = MenuItemToggleType.Radio, IsChecked = Math.Abs(_map.OpacitaDem - v) < 0.01 }; mi.Click += (_, _) => { _map.OpacitaDem = v; _map.InvalidaDem(); }; return mi; }).ToList();
+            opac.ItemsSource = new[] { 0.3, 0.55, 0.8 }.Select(v => { var mi = new MenuItem { Header = $"{v * 100:0}%", ToggleType = MenuItemToggleType.Radio, IsChecked = Math.Abs(_map.OpacitaDem - v) < 0.01 }; mi.Click += (_, _) => { _map.OpacitaDem = v; Strato("dem").OpacitaPercento = (int)Math.Round(v * 100); _map.InvalidaDem(); _stratiWin?.Ricarica(); }; return mi; }).ToList();
             var prof = new MenuItem { Header = "Profilo lungo l'ultima linea misurata", IsEnabled = _map.MisureSalvate.Any(m => !m.Area) };
             prof.Click += (_, _) => _ = ProfiloDem(false);
             var conf = new MenuItem { Header = _dem2 == null ? "Confronta con un secondo DEM…" : $"Confronta con {_dem2.Nome}" };

@@ -8,6 +8,13 @@ public enum AngoloCartiglio { BassoDestra, BassoSinistra, AltoDestra, AltoSinist
 public enum OrigineDxf { BaricentroSelezione, Utm, GaussBoaga, CassiniSoldner }
 public enum TipoLinea { Continua, Tratteggiata }
 
+/// <summary>Stato di uno strato della mappa nel pannello dei layer.</summary>
+public sealed class StatoStrato
+{
+    public bool Visibile { get; set; } = true;
+    public int OpacitaPercento { get; set; } = 100;
+}
+
 /// <summary>Stile di un livello di esportazione (PDF e DXF).</summary>
 public sealed class LayerStyle
 {
@@ -135,6 +142,8 @@ public sealed class AppSettings
     public bool MostraTaf { get; set; } = true;
     /// <summary>Originali d'impianto sulla mappa (quelli incorporati e quelli caricati).</summary>
     public bool MostraOriginali { get; set; } = true;
+    /// <summary>Pannello dei layer: visibilità e opacità degli strati che non hanno un'impostazione propria (fondo, dem, cxf, fiduciali, rilievo…).</summary>
+    public Dictionary<string, StatoStrato> Strati { get; set; } = new();
     public int OpacitaOriginaliPercento { get; set; } = 70;
     /// <summary>Originali d'impianto collegati nel DXF (layer ORIGINALE_IMPIANTO).</summary>
     public bool OriginaliNelDxf { get; set; } = true;

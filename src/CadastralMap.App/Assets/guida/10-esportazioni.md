@@ -12,3 +12,8 @@ In AutoCAD il PDF si importa con PDFIMPORT mantenendo i livelli.
 
 ## DXF
 **Esporta DXF…** scrive particelle, fogli, vestizioni e, a scelta, la geometria dei CXF e gli originali d'impianto (layer ORIGINALE_IMPIANTO), nella versione DXF scelta nelle opzioni.
+
+### Posizione geografica per AutoCAD
+Con la casella **Posizione geografica nel DXF** (spenta di partenza) il file contiene anche dove si trova il disegno sulla Terra, nel formato del comando **GEOLOCALIZZAZIONE** (GEOGRAPHICLOCATION) di AutoCAD: il centro dell'area esportata, la direzione del Nord e la scala, agganciati al sistema ETRS89 / UTM del fuso. Vale per tutte le origini (UTM, Gauss-Boaga, catastale e locale), perché sono ricavati dalla stessa trasformazione delle coordinate.
+
+In AutoCAD la mappa online di Autodesk si allinea da sola sotto il disegno e il cursore mostra anche latitudine e longitudine. Serve il formato AutoCAD 2010 o successivo: nei formati più vecchi la posizione non viene scritta e il messaggio finale lo dice. Il programma non può provare il file in AutoCAD: se il sistema non viene riconosciuto, AutoCAD ignora la posizione e il disegno resta com'è.
