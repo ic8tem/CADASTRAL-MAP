@@ -38,4 +38,9 @@ Le misure sono distanze sul terreno: il fattore di scala UTM è già tolto. Il p
 - **Rilievo DXF…**: vedi il capitolo sul rilievo DXF e DWG.
 
 ## Sfondi e trasparenza
-Il cursore **Catasto** regola la trasparenza della mappa catastale sopra l'ortofoto. Le immagini Esri non vengono salvate né conservate dal programma.
+Il cursore **Catasto** regola la trasparenza della mappa catastale sopra l'ortofoto.
+
+## Strati della mappa
+Il pulsante **Strati** apre il pannello dei layer: per ogni strato (foto di fondo, mappa catastale, originali d'impianto, DEM, fogli CXF, punti fiduciali, rilievo sui fiduciali, rilievo DXF/DWG, frazionamento, misure) una casella per vederlo o nasconderlo e un cursore per l'opacità. Le modifiche si vedono subito e restano alla riapertura del programma. **Ripristina** torna a tutti gli strati visibili con l'opacità di partenza.
+
+Il pannello vale per la mappa a video: cosa finisce nel PDF e nel DXF si sceglie con le caselle del pannello di esportazione. Le immagini Esri non vengono salvate né conservate dal programma.

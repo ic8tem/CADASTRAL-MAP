@@ -204,22 +204,41 @@ public sealed partial class MapControl : Control
         {
             var src = SorgenteFondo();
             if (src != null)
-            {
-                if (src.Kind == SourceKind.Xyz) DrawTiles(ctx, src);
-                else if (_wmsFondo != null) DrawPlaced(ctx, _wmsFondo, 1.0);
-            }
+                ConStrato(ctx, "fondo", () =>
+                {
+                    if (src.Kind == SourceKind.Xyz) DrawTiles(ctx, src);
+                    else if (_wmsFondo != null) DrawPlaced(ctx, _wmsFondo, 1.0);
+                });
             DrawOriginali(ctx);
-            DrawDem(ctx);
-            if (MostraCatasto && _catasto != null) DrawPlaced(ctx, _catasto, OpacitaCatasto);
-            DrawCxf(ctx);
+            if (StratoVisibile("dem")) DrawDem(ctx);
+            if (MostraCatasto && StratoVisibile("catasto") && _catasto != null) DrawPlaced(ctx, _catasto, OpacitaCatasto);
+            ConStrato(ctx, "cxf", () => DrawCxf(ctx));
             DrawSelezione(ctx);
-            DrawFiduciali(ctx);
-            DrawRilievo(ctx);
-            DrawRilievoDxf(ctx);
-            DrawFrazionamento(ctx);
-            DrawMisureSalvate(ctx);
+            ConStrato(ctx, "fiduciali", () => DrawFiduciali(ctx));
+            ConStrato(ctx, "rilievo", () => DrawRilievo(ctx));
+            ConStrato(ctx, "rilievodxf", () => DrawRilievoDxf(ctx));
+            ConStrato(ctx, "frazionamento", () => DrawFrazionamento(ctx));
+            ConStrato(ctx, "misure", () => DrawMisureSalvate(ctx));
             DrawMisura(ctx);
         }
+    }
+
+    // ------------------------------------------------------------------ strati (pannello dei layer)
+
+    /// <summary>
+    /// Visibilità e opacità (0–1) degli strati senza una proprietà propria: fondo, catasto (solo visibilità), dem (solo visibilità),
+    /// cxf (solo opacità), fiduciali, rilievo, rilievodxf, frazionamento, misure. Uno strato assente è visibile e opaco.
+    /// </summary>
+    public Dictionary<string, (bool Visibile, double Opacita)> Strati { get; } = new();
+
+    public bool StratoVisibile(string id) => !Strati.TryGetValue(id, out var s) || s.Visibile;
+
+    private void ConStrato(DrawingContext ctx, string id, Action disegna)
+    {
+        if (!Strati.TryGetValue(id, out var s)) { disegna(); return; }
+        if (!s.Visibile) return;
+        if (s.Opacita >= 0.999) { disegna(); return; }
+        using (ctx.PushOpacity(Math.Clamp(s.Opacita, 0.05, 1))) disegna();
     }
 
     // ------------------------------------------------------------------ originali d'impianto

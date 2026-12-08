@@ -12,6 +12,10 @@ public sealed class DxfExportResult
     public bool ColoriConvertiti { get; init; }
     /// <summary>Codice EPSG del sistema del DXF (null per l'origine locale).</summary>
     public int? Epsg { get; init; }
+    /// <summary>Il DXF contiene la posizione geografica per il comando GEOLOCALIZZAZIONE di AutoCAD.</summary>
+    public bool Geolocalizzato { get; init; }
+    /// <summary>Posizione geografica chiesta ma non scritta: il formato scelto è precedente ad AutoCAD 2010.</summary>
+    public bool GeolocalizzazioneNonSupportata { get; init; }
 }
 
 /// <summary>File .prj ufficiali dell'IGM (nota EPSG, gennaio 2022) per i sistemi usati nell'esportazione.</summary>
@@ -48,7 +52,7 @@ public static class DxfExporter
     public const string LayerMappa = "MAPPA_CATASTALE";
 
     public static DxfExportResult Export(ExportModel m, string version, OrigineDxf origine, Stream output, PointD? baricentroUtm = null,
-        IReadOnlyList<DxfImmagine>? immagini = null, Helmert2D? cassini = null, string? nomeAggancio = null)
+        IReadOnlyList<DxfImmagine>? immagini = null, Helmert2D? cassini = null, string? nomeAggancio = null, bool geolocalizza = false)
     {
         var st = m.Stili;
         var dxf = new DxfWriter(version);
@@ -238,8 +242,21 @@ public static class DxfExporter
             dxf.AddLine("Cartiglio", 0, -H(3), 0, H(3));
         }
 
+        if (geolocalizza)
+        {
+            // posizione geografica per AutoCAD (GEOLOCALIZZAZIONE): il centro dell'area esportata, il Nord e la scala del disegno
+            // rispetto alla griglia UTM, ricavati dalla stessa trasformazione usata per le coordinate
+            var c = m.Extent.Center;
+            var (dx, dy) = T(c.X, c.Y);
+            var (nx, ny) = T(c.X, c.Y + 100);
+            var (ex, ey) = T(c.X + 100, c.Y);
+            double lE = Math.Sqrt((ex - dx) * (ex - dx) + (ey - dy) * (ey - dy));
+            if (lE > 1e-9) dxf.SetGeolocalizzazione(m.Zone, dx, dy, c.X, c.Y, nx - dx, ny - dy, 100 / lE);
+        }
+
         dxf.Save(output);
-        return new DxfExportResult { OffsetE = offE, OffsetN = offN, Sistema = sistema, ColoriConvertiti = dxf.ColoriConvertiti, Epsg = epsg };
+        return new DxfExportResult { OffsetE = offE, OffsetN = offN, Sistema = sistema, ColoriConvertiti = dxf.ColoriConvertiti, Epsg = epsg,
+                                     Geolocalizzato = dxf.Geolocalizzato, GeolocalizzazioneNonSupportata = geolocalizza && !dxf.Geolocalizzabile };
     }
 
     /// <summary>Ritaglia un anello chiuso sul rettangolo (Liang–Barsky per lato), restituendo i tratti interni.</summary>
