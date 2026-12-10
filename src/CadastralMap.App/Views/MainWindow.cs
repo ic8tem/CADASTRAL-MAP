@@ -4177,6 +4177,17 @@ public sealed partial class MainWindow : Window
             if (v.Taf.ScartoDaMappa is double d)
                 sb.AppendLine($"Distanza tra coordinate TAF e fiduciale disegnato in mappa: {d.ToString("0.00", It)} m" + (d > 10 ? "  ⚠ differenza anomala, verifica con la monografia" : ""));
         }
+        // fiduciali più vicini, con distanza e direzione (dalle posizioni sulla mappa)
+        var vicini = _pfVisibili.Where(o => o.Nome != v.Nome)
+            .Select(o => (o.Nome, La: o.Cxf?.Lat ?? o.Taf?.Lat, Lo: o.Cxf?.Lon ?? o.Taf?.Lon)).Where(o => o.La != null && o.Lo != null)
+            .Select(o => { var (e2, n2) = Crs.ToUtm(zone, o.La!.Value, o.Lo!.Value); return (o.Nome, D: Math.Sqrt((e2 - e) * (e2 - e) + (n2 - n) * (n2 - n)), Az: (Math.Atan2(e2 - e, n2 - n) * 180 / Math.PI + 360) % 360); })
+            .OrderBy(o => o.D).Take(6).ToList();
+        if (vicini.Count > 0)
+        {
+            sb.AppendLine();
+            sb.AppendLine("Fiduciali più vicini (dalla mappa, distanza e direzione dal Nord):");
+            foreach (var o in vicini) sb.AppendLine($"  {o.Nome,-12} {o.D.ToString("0", It),6} m   {o.Az.ToString("0", It),3}°");
+        }
         sb.Append(v.Cxf != null ? "\nVerifica sempre con la monografia." : "\nPunto assente dai CXF caricati: verifica sempre con la monografia.");
         string testo = sb.ToString();
 
