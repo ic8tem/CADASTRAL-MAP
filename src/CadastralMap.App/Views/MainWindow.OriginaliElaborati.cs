@@ -278,7 +278,7 @@ public sealed partial class MainWindow
     /// </summary>
     private void AggiornaModoCatasto()
     {
-        bool linee = S.CatastoSoloLineeSuOriginali && S.MostraOriginali && _oiPosizionati.Count > 0;
+        bool linee = S.CatastoSoloLineeSuOriginali && S.MostraOriginali && OriginaliInVista();
         bool rosse = linee && S.CatastoLineeRosse;
         AggiornaBandaImpianto();
         if (_map.CatastoSoloLinee == linee && _map.LineeCatastoRosse == rosse) return;
@@ -325,6 +325,46 @@ public sealed partial class MainWindow
         return lat >= la0 - dLa && lat <= la1 + dLa && lon >= lo0 - dLo && lon <= lo1 + dLo;
     }
 
+    /// <summary>Vero se almeno un originale posizionato cade nella parte di mappa visibile.</summary>
+    private bool OriginaliInVista()
+    {
+        if (_oiPosizionati.Count == 0) return false;
+        var ext = _map.View.Extent;
+        int z = _map.View.Zone;
+        foreach (var (_, m) in _oiPosizionati)
+        {
+            var pts = new[] { m.TL, m.TR, m.BL, (m.TR.Lat + m.BL.Lat - m.TL.Lat, m.TR.Lon + m.BL.Lon - m.TL.Lon) }
+                .Select(p => Crs.ToUtm(z, p.Item1, p.Item2)).Select(u => (E: u.Item1, N: u.Item2)).ToList();
+            var bb = new BBox(pts.Min(p => p.E), pts.Min(p => p.N), pts.Max(p => p.E), pts.Max(p => p.N));
+            if (bb.Intersects(ext)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Esce dal confronto con l'impianto in ogni caso: interrompe la presa dei punti, toglie le evidenze, spegne gli originali,
+    /// riporta il catasto normale e, se il fondo era la mappa d'impianto, torna alla foto automatica.
+    /// </summary>
+    private void EsciDalConfronto()
+    {
+        AnnullaPresa();
+        foreach (var k in new[] { "confronto", "riorienta", "sviluppi" }) _map.Evidenze.Remove(k);
+        S.MostraOriginali = false;
+        S.Save();
+        _map.MostraOriginali = false;
+        if (_chkOi.IsChecked != false) _chkOi.IsChecked = false;
+        if (S.FondoPreferito == "impianto")
+        {
+            int i = Array.FindIndex(Fondi, f => f.Id == "auto");
+            if (i >= 0) _fondoBox.SelectedIndex = i;
+        }
+        _stratiWin?.Ricarica();
+        AggiornaModoCatasto();
+        if (_bandaImpianto != null) _bandaImpianto.IsVisible = false;
+        _map.InvalidateVisual();
+        _searchStatus.Text = "Confronto con l'impianto chiuso. Gli originali si riaccendono dal pannello Strati o da Impianto.";
+    }
+
     // ================================================================== banda del confronto con l'impianto
 
     private Border? _bandaImpianto;
@@ -338,7 +378,7 @@ public sealed partial class MainWindow
     /// </summary>
     private void AggiornaBandaImpianto()
     {
-        bool attiva = S.MostraOriginali && _oiPosizionati.Count > 0;
+        bool attiva = S.MostraOriginali && OriginaliInVista();
         if (_bandaImpianto == null)
         {
             if (!attiva) return;
@@ -358,13 +398,7 @@ public sealed partial class MainWindow
             confronto.Click += (_, _) => _ = ConfrontoOriginale();
             var esci = new Button { Content = "Esci dal confronto", FontWeight = Avalonia.Media.FontWeight.SemiBold };
             ToolTip.SetTip(esci, "Nasconde gli originali e riporta il catasto normale (gli originali restano nell'archivio; si riaccendono dal pannello Strati o da Impianto)");
-            esci.Click += (_, _) =>
-            {
-                AnnullaPresa();
-                _map.Evidenze.Remove("confronto"); _map.Evidenze.Remove("riorienta");
-                _chkOi.IsChecked = false; // nasconde gli originali e riporta il catasto normale
-                _searchStatus.Text = "Confronto con l'impianto chiuso. Gli originali si riaccendono dal pannello Strati o da Impianto.";
-            };
+            esci.Click += (_, _) => EsciDalConfronto();
             _bandaInterrompi.Click += (_, _) => { AnnullaPresa(); _searchStatus.Text = "Presa dei punti interrotta."; };
             ToolTip.SetTip(_bandaInterrompi, "Interrompe la presa dei punti in corso (come il tasto Esc)");
             var guida = new Button { Content = "?" };

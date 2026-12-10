@@ -655,6 +655,7 @@ public sealed partial class MainWindow : Window
             _warn.IsVisible = true;
         }
         UpdateFotoText(null);
+        AggiornaModoCatasto(); // catasto a linee e banda del confronto solo dove ci sono originali sulla mappa
         if (_map.FonteAttiva?.Id == "esri" || _map.SorgenteFondo()?.Id == "esri")
         {
             _esriCts?.Cancel();
