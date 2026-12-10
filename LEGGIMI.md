@@ -1,4 +1,4 @@
-# CADASTRAL-MAP 1.7.2
+# CADASTRAL-MAP 1.7.3
 
 Mappa catastale per Windows 10/11, macOS e Linux con ricerca per comune, foglio e particella ed esportazione in scala
 (PDF vettoriale e DXF da AutoCAD 2000 a 2018) per l'inserimento nei disegni.
@@ -9,13 +9,13 @@ Requisiti sul PC:
 - .NET 10 SDK (https://dotnet.microsoft.com/download)
 - Inno Setup 6 (https://jrsoftware.org/isdl.php), solo per creare l'installatore
 
-Doppio clic su **`build.bat`** (oppure, da PowerShell: `.\build.ps1 -Version 1.7.2`).
+Doppio clic su **`build.bat`** (oppure, da PowerShell: `.\build.ps1 -Version 1.7.3`).
 
 Lo script:
 1. collauda il nucleo di calcolo (proiezioni, lettura WFS, PDF e DXF): deve finire con `0 FALLITI`;
 2. compila il programma per win-x64 con .NET incluso (cartella `publish`);
 3. scarica il programma d'installazione ufficiale di Microsoft WebView2 (`installer\redist`);
-4. crea `installer\Output\CADASTRAL-MAP-Setup-1.7.2.exe`.
+4. crea `installer\Output\CADASTRAL-MAP-Setup-1.7.3.exe`.
 
 Per provare senza installatore: `dotnet run --project src\CadastralMap.App`.
 
@@ -49,6 +49,7 @@ errori in `%APPDATA%\CADASTRAL-MAP\errori.log`.
 
 ## Versioni
 
+- **1.7.3** – "Esci dal confronto" chiude davvero il confronto con l'impianto (originali, catasto a linee, banda ed evidenze); il catasto a linee e la banda compaiono solo dove c'è un originale nella parte di mappa visibile. Dopo ogni caricamento di CXF gli originali d'impianto vengono riposizionati subito; se restano fuori dalla mappa l'aiuto spiega il motivo (CXF non in coordinate catastali o mappa online dell'Agenzia che non ha risposto) e propone di ricaricarli. Servizio dell'Agenzia: un clic rifiutato su un'area piccola vale "nessun elemento", senza ripetizioni.
 - **1.7.2** – Servizio dell'Agenzia: le richieste rifiutate non vengono più ripetute a vuoto (l'area si divide in quattro e i pezzi si uniscono), dopo un errore sull'elenco dei fogli si aspettano 3 minuti, e nella barra in basso un cronometro mostra da quanto si attende l'Agenzia.
 - **1.7.1** – Nuovo fondo "Mappa d'impianto (originali)": niente foto, originali d'impianto pieni come fondo e catasto di oggi sopra a sole linee, con aiuto se mancano originali o aggancio. Segnalazione degli sviluppi negli originali (zone disegnate fuori dal bordo del foglio, contornate in arancio, e sviluppi presenti nella mappa attuale). Guida aggiornata.
 - **1.7.0** – "Carica file…" e trascinamento: più file e archivi insieme (zip, 7z, rar, tar, gz, anche annidati) riconosciuti e mandati alla funzione giusta (originali, CXF, TAF, DIS, progetti, DEM, rilievi DXF/DWG, CSV e libretti Pregeo), con riepilogo; 7z e rar con SharpCompress (MIT). Originali d'impianto senza lampeggio con più fogli a schermo. Banda del confronto con l'impianto: spiegazione, opacità, riorientamento, confronto automatico, Interrompi ed Esci dal confronto. Guida aggiornata.
