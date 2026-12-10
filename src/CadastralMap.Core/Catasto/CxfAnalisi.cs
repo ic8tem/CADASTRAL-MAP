@@ -177,6 +177,9 @@ public static class CxfAnalisi
             return Base(null, null, 0, 0, 0, dist.Count > 0 ? dist[dist.Count / 2] : null, pfs, geo);
         }
 
+        if (onPart.Count == 0)
+            return Base("la mappa online dell'Agenzia non ha restituito le particelle di questo foglio (servizio lento o non raggiungibile). " +
+                        "Il CXF è a posto: ricaricalo più tardi per ottenere l'aggancio.");
         if (comuni.Count < 3)
             return Base($"Solo {comuni.Count} particelle del CXF trovate anche nella mappa online: servono almeno 3 per l'aggancio automatico.");
 
