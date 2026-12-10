@@ -1399,6 +1399,15 @@ public sealed partial class MainWindow : Window
                 }
                 catch (Exception ex) when (ex is IOException or InvalidDataException) { CrashLog.Write(ex); }
             }
+            foreach (var sm in SviluppiSullaMappa())
+            {
+                var tl = U(sm.TL); var tr = U(sm.TR); var bl = U(sm.BL);
+                var br = new PointD(tr.X + bl.X - tl.X, tr.Y + bl.Y - tl.Y);
+                var b = new BBox(new[] { tl.X, tr.X, bl.X, br.X }.Min(), new[] { tl.Y, tr.Y, bl.Y, br.Y }.Min(), new[] { tl.X, tr.X, bl.X, br.X }.Max(), new[] { tl.Y, tr.Y, bl.Y, br.Y }.Max());
+                if (!b.Intersects(model.Extent)) continue;
+                try { model.Originali.Add(new PlacedImage { Data = RgbaDaPng(sm.File), IsJpeg = false, PixelWidth = sm.W, PixelHeight = sm.H, TopLeft = tl, TopRight = tr, BottomLeft = bl }); }
+                catch (Exception ex) when (ex is IOException or InvalidDataException) { CrashLog.Write(ex); }
+            }
         }
         foreach (var (a, b) in _map.Frazionamento) model.Frazionamento.Add((U(a), U(b)));
         foreach (var (t, lat, lon) in _map.FrazionamentoEtichette) model.FrazionamentoTesti.Add((U((lat, lon)), t));
@@ -1701,6 +1710,7 @@ public sealed partial class MainWindow : Window
             comandi.Add(("Riorienta un foglio su punti di appoggio", RiorientaOriginale));
             comandi.Add(("Confronto con la mappa attuale", ConfrontoOriginale));
             comandi.Add(("Ricalco del foglio in DXF", RicalcoOriginaleDxf));
+            comandi.Add(("Applica uno sviluppo (rimetterlo al suo posto)", ApplicaSviluppo));
             if (S.BandaImpiantoChiusa)
                 comandi.Add(("Mostra la banda del confronto", () => { S.BandaImpiantoChiusa = false; S.Save(); AggiornaBandaImpianto(); return Task.CompletedTask; }));
             var sc = await Dialogs.Scelte(this, "Originali d'impianto", "Scegli il comando.",
@@ -2015,6 +2025,26 @@ public sealed partial class MainWindow : Window
             else File.WriteAllText(jgw, DxfExporter.WorldFile(im.W, im.H, T(a.E, a.N), T(b.E, b.N), T(c.E, c.N)));
             res.Add((new DxfImmagine("ORIGINALE_IMPIANTO", Path.GetFileName(nome), im.W, im.H,
                 new PointD(a.E, a.N), new PointD(b.E, b.N), new PointD(c.E, c.N), im.Png), nome));
+        }
+        // sviluppi rimessi al loro posto
+        foreach (var sm in SviluppiSullaMappa())
+        {
+            var a = Crs.ToUtm(req.Zone, sm.TL.Lat, sm.TL.Lon); var b = Crs.ToUtm(req.Zone, sm.TR.Lat, sm.TR.Lon); var c = Crs.ToUtm(req.Zone, sm.BL.Lat, sm.BL.Lon);
+            var box = new BBox(Math.Min(Math.Min(a.E, b.E), c.E), Math.Min(Math.Min(a.N, b.N), c.N),
+                               Math.Max(Math.Max(a.E, b.E), b.E + c.E - a.E), Math.Max(Math.Max(a.N, b.N), b.N + c.N - a.N));
+            if (!box.Intersects(req.Extent)) continue;
+            string nome = basePath + "_OI_" + Path.GetFileNameWithoutExtension(sm.File) + ".png";
+            File.Copy(sm.File, nome, true);
+            (double X, double Y) T2(double e, double n) => origine switch
+            {
+                OrigineDxf.GaussBoaga => ((Func<(double, double)>)(() => { var (la, lo) = Crs.FromUtm(req.Zone, e, n); var g = Crs.ToGaussBoaga(la, lo); return (g.E, g.N); }))(),
+                OrigineDxf.BaricentroSelezione => (e - offE, n - offN),
+                OrigineDxf.CassiniSoldner when cassini != null => cassini.Applica(e, n),
+                _ => (e, n),
+            };
+            File.WriteAllText(Path.ChangeExtension(nome, ".pgw"), DxfExporter.WorldFile(sm.W, sm.H, T2(a.E, a.N), T2(b.E, b.N), T2(c.E, c.N)));
+            res.Add((new DxfImmagine("ORIGINALE_IMPIANTO", Path.GetFileName(nome), sm.W, sm.H,
+                new PointD(a.E, a.N), new PointD(b.E, b.N), new PointD(c.E, c.N), true), nome));
         }
         return res;
     }

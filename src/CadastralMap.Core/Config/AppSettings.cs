@@ -25,6 +25,27 @@ public sealed class CorrezioneOriginale
 }
 
 /// <summary>Stato di uno strato della mappa nel pannello dei layer.</summary>
+/// <summary>
+/// Sviluppo di un originale d'impianto rimesso al suo posto: riquadro dell'immagine originale (pixel del JPG) e posizione
+/// dei suoi spigoli sulla mappa (gradi ETRS89), ricavata da punti di appoggio.
+/// </summary>
+public sealed class SviluppoApplicato
+{
+    public string NomeMappa { get; set; } = "";
+    public int X0 { get; set; }
+    public int Y0 { get; set; }
+    public int X1 { get; set; }
+    public int Y1 { get; set; }
+    public double TLLat { get; set; }
+    public double TLLon { get; set; }
+    public double TRLat { get; set; }
+    public double TRLon { get; set; }
+    public double BLLat { get; set; }
+    public double BLLon { get; set; }
+    /// <summary>Descrizione dell'appoggio (punti, scala, scarti).</summary>
+    public string? Nota { get; set; }
+}
+
 public sealed class StatoStrato
 {
     public bool Visibile { get; set; } = true;
@@ -117,6 +138,8 @@ public sealed class AppSettings
     public string? GrigliatoRoma40 { get; set; }
     /// <summary>L'avviso sul grigliato Roma40 per i fogli in Gauss-Boaga è già stato mostrato.</summary>
     public bool AvvisoGrigliatoMostrato { get; set; }
+    /// <summary>Sviluppi degli originali d'impianto rimessi al loro posto.</summary>
+    public List<SviluppoApplicato> SviluppiApplicati { get; set; } = new();
     /// <summary>La banda del confronto con l'impianto è stata chiusa con "Va bene, chiudi": resta nascosta finché non la si richiama da Impianto.</summary>
     public bool BandaImpiantoChiusa { get; set; }
     /// <summary>Simbolo dei punti fiduciali sulla mappa: triangolo, cerchio, rombo o quadrato.</summary>
