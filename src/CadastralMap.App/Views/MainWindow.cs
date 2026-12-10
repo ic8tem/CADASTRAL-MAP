@@ -183,6 +183,7 @@ public sealed partial class MainWindow : Window
             var (lat, lon) = _map.View.CenterLatLon;
             S.UltimoCentroLat = lat; S.UltimoCentroLon = lon; S.UltimiMetriPerPixel = _map.View.Mpp;
             S.Save();
+            Aggiornamenti.InstallaAllaChiusura();
         };
         KeyDown += (_, e) =>
         {

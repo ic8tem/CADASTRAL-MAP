@@ -62,7 +62,13 @@ public sealed class OptionsWindow : Window
             () => { Close(); (Owner as Window)?.Close(); });
         var ra = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         ra.Children.Add(ora); ra.Children.Add(aggStato);
-        p.Children.Add(agg); p.Children.Add(ra);
+        var daSolo = new CheckBox { Content = "Scarica e installa gli aggiornamenti da solo, alla chiusura del programma (Windows, programma installato)", IsChecked = S.AggiornaDaSolo,
+                                    IsEnabled = Aggiornamenti.Installato };
+        daSolo.IsCheckedChanged += (_, _) => S.AggiornaDaSolo = daSolo.IsChecked == true;
+        p.Children.Add(agg); p.Children.Add(daSolo); p.Children.Add(ra);
+        p.Children.Add(Note(Aggiornamenti.Installato
+            ? "La versione nuova si scarica mentre lavori e si installa quando chiudi CADASTRAL-MAP: Windows chiede solo la conferma dell'amministratore. Le impostazioni, gli archivi e i CXF restano."
+            : "Con la copia portatile, su macOS e su Linux il programma avvisa della versione nuova e la scarica; l'installazione la completi tu."));
 
         p.Children.Add(H("Foto Esri World Imagery"));
         p.Children.Add(Note("Serve una chiave API gratuita di ArcGIS Location Platform (2 milioni di riquadri al mese gratis, pagamento a consumo disattivato in partenza). La chiave è salvata nel tuo profilo utente (su Windows cifrata)."));

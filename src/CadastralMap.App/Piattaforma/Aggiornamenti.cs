@@ -24,6 +24,25 @@ internal static class Aggiornamenti
 
     public static string Attuale => AppServices.Version;
 
+    /// <summary>Vero su Windows se il programma è installato con l'installatore (non la copia portatile).</summary>
+    public static bool Installato => OperatingSystem.IsWindows() && File.Exists(Path.Combine(AppContext.BaseDirectory, "unins000.exe"));
+
+    /// <summary>Installatore già scaricato da avviare alla chiusura del programma (null se non c'è).</summary>
+    public static string? DaInstallareAllaChiusura { get; set; }
+
+    /// <summary>
+    /// Avvia l'installazione silenziosa alla chiusura: l'installatore aspetta che il programma sia chiuso, si aggiorna e non lo riapre
+    /// (con /NORIAPRI). Windows chiede comunque la conferma dell'amministratore.
+    /// </summary>
+    public static void InstallaAllaChiusura()
+    {
+        var f = DaInstallareAllaChiusura;
+        DaInstallareAllaChiusura = null;
+        if (f == null || !File.Exists(f) || !OperatingSystem.IsWindows()) return;
+        try { Process.Start(new ProcessStartInfo(f, "/VERYSILENT /SP- /SUPPRESSMSGBOXES /CLOSEAPPLICATIONS /NORIAPRI") { UseShellExecute = true }); }
+        catch (Exception ex) { CrashLog.Write(ex); }
+    }
+
     /// <summary>Vero se la release è più nuova della versione in uso (1.0.3 &lt; 1.0.10, rc1 &lt; rc2 &lt; finale).</summary>
     public static bool PiuNuova(Release r) => CadastralMap.Core.Config.Versione.Confronta(r.Versione, Attuale) > 0;
 

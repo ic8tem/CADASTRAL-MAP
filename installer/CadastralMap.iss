@@ -53,9 +53,15 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExe}"; Tasks: deskto
 [Run]
 Filename: "{app}\{#MyAppExe}"; Description: "Avvia {#MyAppName}"; Flags: nowait postinstall skipifsilent
 ; dopo un aggiornamento automatico (installazione silenziosa) riapre il programma
-Filename: "{app}\{#MyAppExe}"; Flags: nowait skipifnotsilent runasoriginaluser
+Filename: "{app}\{#MyAppExe}"; Flags: nowait skipifnotsilent runasoriginaluser; Check: DaRiaprire
 
 [Code]
+{ /NORIAPRI: aggiornamento fatto alla chiusura del programma, che quindi non va riaperto }
+function DaRiaprire(): Boolean;
+begin
+  Result := Pos('/NORIAPRI', Uppercase(GetCmdTail)) = 0;
+end;
+
 const
   WebView2Guid = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
 
