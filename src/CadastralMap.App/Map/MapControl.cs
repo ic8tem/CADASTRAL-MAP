@@ -179,7 +179,16 @@ public sealed partial class MapControl : Control
     private double Scaling => TopLevel.GetTopLevel(this)?.RenderScaling ?? 1.0;
 
     /// <summary>Scala a video secondo la convenzione OGC (pixel di 0,28 mm), usata anche dal WMS.</summary>
-    public double ScalaVideo => View.Mpp / Scaling / 0.00028;
+    public double ScalaVideo => View.Mpp / Scaling / (PixelSchermoMm / 1000);
+    /// <summary>Dimensione di un pixel dello schermo in mm (taratura della scala a video).</summary>
+    public double PixelSchermoMm { get; set; } = 0.28;
+
+    /// <summary>Imposta la scala a video (1:scala) lasciando fermo il centro.</summary>
+    public void ImpostaScalaVideo(double scala)
+    {
+        View.SetMpp(scala * Scaling * PixelSchermoMm / 1000);
+        Refresh();
+    }
 
     public void Refresh(bool settle = true)
     {

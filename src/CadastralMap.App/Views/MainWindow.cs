@@ -555,7 +555,11 @@ public sealed partial class MainWindow : Window
         Control Sep() => new Border { Width = 1, Background = new SolidColorBrush(Color.FromArgb(0x40, 0, 0, 0)), Margin = new Thickness(10, 2) };
         var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         left.Children.Add(_utmText); left.Children.Add(Sep()); left.Children.Add(_gbText); left.Children.Add(Sep());
-        left.Children.Add(_csText); left.Children.Add(_csSep); left.Children.Add(_scaleText);
+        // la scala a video si imposta con un clic sul suo testo
+        var scalaBtn = new Button { Content = _scaleText, Background = Brushes.Transparent, BorderThickness = new Thickness(0), Padding = new Thickness(2, 0), Cursor = new Cursor(StandardCursorType.Hand) };
+        ToolTip.SetTip(scalaBtn, "Clic per impostare la scala a video (per esempio 1:1000)");
+        scalaBtn.Click += async (_, _) => await ImpostaScalaVideo();
+        left.Children.Add(_csText); left.Children.Add(_csSep); left.Children.Add(scalaBtn);
         DockPanel.SetDock(left, Dock.Left);
         bar.Children.Add(left);
         _warn.Child = _warnText;
@@ -642,6 +646,22 @@ public sealed partial class MainWindow : Window
         double sc = _map.ScalaVideo;
         _scaleText.Text = $"Scala a video ≈ 1:{RoundScale(sc).ToString("N0", It)}" + (sc > 5000 ? "  (particelle visibili sotto 1:5.000)" : "");
         UpdatePaper();
+    }
+
+    /// <summary>Chiede la scala a video e la applica lasciando fermo il centro della mappa.</summary>
+    private async Task ImpostaScalaVideo()
+    {
+        var t = await Dialogs.Input(this, "Scala a video",
+            "Scala a video 1: (per esempio 500, 1000, 2000). Lo schermo ha un pixel di " + S.PixelSchermoMm.ToString("0.000", It) +
+            " mm: se con un righello la scala non torna, tarala in Opzioni → Generale.", RoundScale(_map.ScalaVideo).ToString("0", It));
+        if (t == null) return;
+        var s = t.Trim().Replace("1:", "").Replace(".", "").Replace(" ", "");
+        if (!double.TryParse(s, NumberStyles.Float, It, out var v) || v < 50 || v > 5_000_000)
+        {
+            await Dialogs.Info(this, "Scala a video", "Scrivi una scala tra 1:50 e 1:5.000.000, per esempio 1000.");
+            return;
+        }
+        _map.ImpostaScalaVideo(v);
     }
 
     private static double RoundScale(double s)
@@ -3555,6 +3575,7 @@ public sealed partial class MainWindow : Window
         }
         _pfVisibili.Clear();
         _pfVisibili.AddRange(voci.Where(v => v.Cxf != null || (S.MostraTaf && v.Taf?.Lat != null)));
+        _map.PixelSchermoMm = Math.Clamp(S.PixelSchermoMm, 0.1, 0.6);
         _map.SimboloFiduciale = S.SimboloFiduciale;
         _map.DimensioneFiduciale = S.DimensioneFiduciale;
         _map.Fiduciali = _pfVisibili.Select(v => v.Cxf != null ? (v.Nome, v.Cxf.Lat, v.Cxf.Lon, false) : (v.Nome, v.Taf!.Lat!.Value, v.Taf.Lon!.Value, true)).ToList();

@@ -137,6 +137,14 @@ public sealed class OptionsWindow : Window
         fill.IsCheckedChanged += (_, _) => S.FotoSottoParticelle = fill.IsChecked == true;
         p.Children.Add(fill);
 
+        p.Children.Add(H("Scala a video"));
+        var pix = new NumericUpDown { Minimum = 0.10m, Maximum = 0.60m, Increment = 0.005m, Value = (decimal)S.PixelSchermoMm, FormatString = "0.000", Width = 120 };
+        pix.ValueChanged += (_, _) => { if (pix.Value is decimal d) S.PixelSchermoMm = (double)d; };
+        var r6 = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        r6.Children.Add(new TextBlock { Text = "Pixel dello schermo (mm):", VerticalAlignment = VerticalAlignment.Center }); r6.Children.Add(pix);
+        p.Children.Add(r6);
+        p.Children.Add(Note("0,28 mm è il valore standard. Per tararlo: imposta la scala a video (clic sulla scala nella barra in basso), misura con un righello una distanza nota sullo schermo e correggi qui finché coincide."));
+
         p.Children.Add(H("Punti fiduciali sulla mappa"));
         var forme = new[] { "triangolo", "cerchio", "rombo", "quadrato" };
         var forma = new ComboBox { Width = 160, ItemsSource = forme.Select(f => char.ToUpper(f[0]) + f[1..]).ToList(), SelectedIndex = Math.Max(0, Array.IndexOf(forme, S.SimboloFiduciale)) };

@@ -139,6 +139,8 @@ public sealed class AppSettings
     public bool ControllaAggiornamenti { get; set; } = true;
     /// <summary>Su Windows (programma installato): scarica gli aggiornamenti in sottofondo e li installa alla chiusura, senza chiedere.</summary>
     public bool AggiornaDaSolo { get; set; } = true;
+    /// <summary>Dimensione di un pixel dello schermo in mm, per la scala a video (0,28 = valore standard OGC; si tara con un righello).</summary>
+    public double PixelSchermoMm { get; set; } = 0.28;
     public DateTime UltimoControlloAggiornamenti { get; set; }
     /// <summary>Versione che l'utente ha scelto di saltare.</summary>
     public string? VersioneSaltata { get; set; }
