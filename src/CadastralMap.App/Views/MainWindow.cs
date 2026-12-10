@@ -3556,7 +3556,7 @@ public sealed partial class MainWindow : Window
     /// catastali, l'aggancio da CXF col centro più vicino (entro 3 km); poi quello attivo; poi il primo del comune.
     /// Null se il comune non ha agganci (resta l'eventuale origine catastale).
     /// </summary>
-    private static AggancioCassini? ScegliAggancio(string comune, int foglio, (double Est, double Nord)? vicino = null)
+    private AggancioCassini? ScegliAggancio(string comune, int foglio, (double Est, double Nord)? vicino = null)
     {
         var ags = S.AgganciCassini.Where(a => string.Equals(a.CodiceComune, comune, StringComparison.OrdinalIgnoreCase)).ToList();
         if (ags.Count == 0) return null;
