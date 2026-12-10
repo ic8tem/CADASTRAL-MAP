@@ -53,6 +53,10 @@ internal static class CxfImport
         var risultati = new List<CxfRiepilogoWindow.Voce>();
         var cacheOnline = new Dictionary<(string, int), List<CadFeature>>();
         int k = 0;
+        // l'Agenzia può essere molto lenta: per ogni foglio si aspetta al massimo AttesaMappaOnline; se non basta, gli altri fogli
+        // si analizzano senza mappa online e l'aggancio dei fogli catastali si ritenta da solo più tardi (lo scaricamento intanto
+        // continua e resta in cache, così il nuovo tentativo è veloce)
+        bool agenziaLenta = false;
         foreach (var gruppo in gruppi)
         {
             k++;
@@ -69,7 +73,25 @@ internal static class CxfImport
             try
             {
                 if (!cacheOnline.TryGetValue((comune.Codice, nf), out var tutte))
-                    cacheOnline[(comune.Codice, nf)] = tutte = await ParticelleOnlineAsync(comune, nf);
+                {
+                    if (agenziaLenta) tutte = new List<CadFeature>();
+                    else
+                    {
+                        string fase = $"Analizzo i fogli CXF: {k} di {gruppi.Count} ({cxf.NomeMappa}), scarico le particelle dalla mappa online";
+                        var prog = new Progress<string>(m => main.Stato($"{fase}: {m}"));
+                        var scarico = ParticelleOnlineAsync(comune, nf, false, prog);
+                        var fine = await Task.WhenAny(scarico, Task.Delay(AttesaMappaOnline));
+                        if (fine == scarico) tutte = await scarico;
+                        else
+                        {
+                            agenziaLenta = true;
+                            tutte = new List<CadFeature>();
+                            _ = scarico.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+                            HttpFetcher.Log?.Invoke($"CXF {cxf.NomeMappa}: la mappa online non ha risposto in {AttesaMappaOnline.TotalSeconds:0} s, aggancio rimandato");
+                        }
+                    }
+                    cacheOnline[(comune.Codice, nf)] = tutte;
+                }
                 var online = tutte.Where(p => p.RefText.StartsWith(cxf.NomeMappa + ".", StringComparison.OrdinalIgnoreCase)).ToList();
                 var esito = await Task.Run(() => locale != null && geo != null ? CxfAnalisi.AnalizzaCoppia(locale, geo, online) : CxfAnalisi.Analizza(cxf, online));
                 string titolo = $"{comune.Nome} – foglio {Etichetta(cxf.NomeMappa)}";
@@ -112,14 +134,17 @@ internal static class CxfImport
         return t;
     }
 
-    public static async Task<List<CadFeature>> ParticelleOnlineAsync(Comune comune, int nf, bool bypass = false) =>
+    /// <summary>Attesa massima della mappa online per un foglio durante l'importazione dei CXF.</summary>
+    public static readonly TimeSpan AttesaMappaOnline = TimeSpan.FromSeconds(90);
+
+    public static async Task<List<CadFeature>> ParticelleOnlineAsync(Comune comune, int nf, bool bypass = false, IProgress<string>? progress = null) =>
         await Task.Run(async () =>
         {
             var zoning = await AppServices.Catasto.FogliAsync(comune, CancellationToken.None, null, bypass);
             var miei = zoning.Where(z => z.Ref?.Foglio == nf).ToList();
             if (miei.Count == 0) return new List<CadFeature>();
             var box = miei.Aggregate(BBox.Empty, (b, z) => b.Union(z.Bounds));
-            var parts = await AppServices.Ade.GetFeaturesAsync("CP:CadastralParcel", box, CancellationToken.None, bypassCache: bypass);
+            var parts = await AppServices.Ade.GetFeaturesAsync("CP:CadastralParcel", box, CancellationToken.None, progress: progress, bypassCache: bypass);
             return parts.Where(p => p.Ref?.CodiceComune == comune.Codice && p.Ref?.Foglio == nf)
                         .GroupBy(p => p.RefText).Select(g => g.First()).ToList();
         });

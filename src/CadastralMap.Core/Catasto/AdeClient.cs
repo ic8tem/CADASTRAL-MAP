@@ -217,6 +217,7 @@ public sealed class AdeClient
         var all = new List<CadFeature>();
         string? url = WfsBboxUrl(typeName, lonLat);
         int pageNo = 0;
+        int? totale = null;
         while (url != null && pageNo < maxPages)
         {
             pageNo++;
@@ -238,15 +239,24 @@ public sealed class AdeClient
                     _http.Cache.Remove(url, ".gml");
                     string pezzo = new string(text.Take(160).Select(c => char.IsControl(c) ? ' ' : c).ToArray()).Trim();
                     HttpFetcher.Log?.Invoke($"WFS anomalo ({bytes.Length} byte, tentativo {tentativo}): {pezzo}");
-                    // errore di servizio esplicito (es. InvalidFormat): al secondo uguale non si insiste
-                    if (text.Contains("ServiceException", StringComparison.Ordinal) && tentativo >= 2)
+                    bool rifiutata = text.Contains("ServiceException", StringComparison.Ordinal);
+                    // pagina successiva rifiutata: se il servizio aveva detto quanti sono e li abbiamo tutti, è finita
+                    if (rifiutata && pageNo > 1 && totale is int tot && all.Count >= tot)
+                    {
+                        HttpFetcher.Log?.Invoke($"WFS: pagina {pageNo} rifiutata ma i {tot} elementi sono già tutti scaricati");
+                        page = null;
+                        break;
+                    }
+                    // le pagine successive alla prima a volte vengono rifiutate e poco dopo accettate: si aspetta e si riprova
+                    // (non si ricomincia tutto da capo); per la prima pagina, al secondo errore uguale non si insiste
+                    if (rifiutata && (pageNo == 1 ? tentativo >= 2 : tentativo >= 4))
                     {
                         var m = System.Text.RegularExpressions.Regex.Match(text, @"CDATA\[(.*?)\]\]", System.Text.RegularExpressions.RegexOptions.Singleline);
                         throw new RichiestaRifiutataException(m.Success ? m.Groups[1].Value.Trim() : "richiesta rifiutata dal servizio");
                     }
                     if (tentativo >= 4)
                         throw new IOException($"Il servizio WFS dell'Agenzia delle Entrate ha risposto in modo anomalo ({bytes.Length} byte) per 4 volte: riprova tra qualche minuto.");
-                    await Task.Delay(1000 * tentativo, ct);
+                    await Task.Delay(rifiutata && pageNo > 1 ? 3000 * tentativo : 1000 * tentativo, ct);
                     continue;
                 }
                 if (page!.Features.Count == 0)
@@ -257,7 +267,9 @@ public sealed class AdeClient
                 }
                 break;
             }
-            all.AddRange(page!.Features);
+            if (page == null) break;
+            totale ??= page.NumberMatched;
+            all.AddRange(page.Features);
             progress?.Report($"{all.Count} elementi scaricati (pagina {pageNo})…");
             if (stop != null && page.Features.Any(stop)) break;
             url = page.Features.Count == 0 ? null : page.NextUrl;

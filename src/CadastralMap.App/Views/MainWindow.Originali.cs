@@ -28,13 +28,16 @@ public sealed partial class MainWindow
     private async Task<(double E, double N)?> PrendiPunto(string messaggio, bool spigolo)
     {
         AnnullaPresa();
-        _presa = new TaskCompletionSource<(double E, double N)?>();
+        var presa = new TaskCompletionSource<(double E, double N)?>();
+        _presa = presa;
         _presaSpigolo = spigolo;
         if (spigolo) await AggiornaVerticiAggancio(true);
+        // nel frattempo la presa può essere stata annullata (Esc, Interrompi, Esci dal confronto)
+        if (_presa != presa) return await presa.Task;
         _searchStatus.Text = messaggio + " (Esc o \"Interrompi\" per finire)";
         _map.Cursor = new Cursor(StandardCursorType.Cross);
         _bandaInterrompi.IsVisible = true;
-        return await _presa.Task;
+        return await presa.Task;
     }
 
     private void AnnullaPresa()

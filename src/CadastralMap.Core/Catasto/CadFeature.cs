@@ -29,6 +29,8 @@ public sealed class FeaturePage
     public List<CadFeature> Features { get; } = new();
     public string? NextUrl { get; set; }
     public int NumberReturned { get; set; }
+    /// <summary>Elementi in tutto per la richiesta (attributo numberMatched), se il servizio lo dice.</summary>
+    public int? NumberMatched { get; set; }
 }
 
 /// <summary>Lettore della FeatureCollection GML 3.2 del WFS AdE (coordinate EPSG:6706 in ordine lat lon).</summary>
@@ -52,6 +54,7 @@ public static class GmlParser
         var root = doc.DocumentElement ?? throw new WfsException("Risposta WFS vuota");
         page.NextUrl = root.GetAttribute("next") is { Length: > 0 } n ? n : null;
         if (int.TryParse(root.GetAttribute("numberReturned"), out var nr)) page.NumberReturned = nr;
+        if (int.TryParse(root.GetAttribute("numberMatched"), out var nm)) page.NumberMatched = nm;
 
         foreach (XmlNode member in root.ChildNodes)
         {

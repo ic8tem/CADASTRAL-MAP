@@ -1135,5 +1135,13 @@ Console.WriteLine("== Corpi di fabbrica di una particella");
     Check("Aggancio di Capri letto dall'indice del repository", agCapri != null && agCapri.Punti.Count >= 3 && agCapri.Calcola(33) is { NumeroPunti: >= 3 });
 }
 
+// ---------------------------------------------------------------- WFS: totale degli elementi (numberMatched)
+{
+    var pg = GmlParser.Parse("<?xml version=\"1.0\"?><wfs:FeatureCollection xmlns:wfs=\"http://www.opengis.net/wfs/2.0\" numberMatched=\"2345\" numberReturned=\"0\" next=\"https://x/y?STARTINDEX=500\"></wfs:FeatureCollection>");
+    Check("WFS: numberMatched e next letti", pg.NumberMatched == 2345 && pg.NextUrl == "https://x/y?STARTINDEX=500");
+    var pu = GmlParser.Parse("<?xml version=\"1.0\"?><wfs:FeatureCollection xmlns:wfs=\"http://www.opengis.net/wfs/2.0\" numberMatched=\"unknown\" numberReturned=\"0\"></wfs:FeatureCollection>");
+    Check("WFS: numberMatched sconosciuto", pu.NumberMatched == null && pu.NextUrl == null);
+}
+
 Console.WriteLine($"\nEsito: {ok} OK, {fail} FALLITI");
 return fail == 0 ? 0 : 1;
