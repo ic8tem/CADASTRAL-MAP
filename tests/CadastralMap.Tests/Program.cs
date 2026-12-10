@@ -1047,5 +1047,22 @@ Console.WriteLine("== Tipo mappale");
     Check("Tipo mappale: bozza riga 7", r7.Contains("7|4|P01|P02|P03|P04|NC|120|") && r7.StartsWith("BOZZA DI STUDIO") && Pregeo.Contorni(r7.Split('\n')).Count == 1);
 }
 
+Console.WriteLine("== Originali affiancati: ritaglio e carta trasparente");
+{
+    // 4 pixel: carta chiara, inchiostro scuro, grigio intermedio, carta fuori maschera
+    var elPx = new byte[] { 240, 235, 220, 255,  40, 30, 20, 255,  190, 185, 175, 255,  240, 235, 220, 255 };
+    // la mediana deve essere la carta: aggiungo altra carta
+    var elTutto = elPx.Concat(Enumerable.Repeat(new byte[] { 240, 235, 220, 255 }, 6).SelectMany(arr => arr)).ToArray();
+    var elMask = new byte[10]; for (int ii = 0; ii < 10; ii++) elMask[ii] = 255; elMask[3] = 0;
+    ElaborazioneOi.ApplicaAlfa(elTutto, elMask, true);
+    Check("Carta trasparente: carta 0, inchiostro opaco, grigio sfumato, fuori maschera 0",
+          elTutto[3] == 0 && elTutto[7] == 255 && elTutto[11] > 0 && elTutto[11] < 255 && elTutto[15] == 0, $"{elTutto[3]} {elTutto[7]} {elTutto[11]} {elTutto[15]}");
+    var elSolo = elPx.ToArray(); ElaborazioneOi.ApplicaAlfa(elSolo, new byte[] { 255, 255, 255, 0 }, false);
+    Check("Solo ritaglio: opaco dentro, trasparente fuori", elSolo[3] == 255 && elSolo[7] == 255 && elSolo[11] == 255 && elSolo[15] == 0);
+    var elInv = ElaborazioneOi.UtmInPixel(new PointD(1000, 2000), new PointD(1080, 2006), new PointD(1003, 1950), 800, 500);
+    var elQ = elInv(new PointD(1000 + 0.1 * 400 + 0.006 * 300, 2000 + 0.0075 * 400 - 0.1 * 300));
+    Check("Dall'UTM al pixel dell'originale", Math.Abs(elQ.X - 400) < 1e-6 && Math.Abs(elQ.Y - 300) < 1e-6, $"{elQ.X:0.000} {elQ.Y:0.000}");
+}
+
 Console.WriteLine($"\nEsito: {ok} OK, {fail} FALLITI");
 return fail == 0 ? 0 : 1;
