@@ -57,6 +57,8 @@ Ogni originale usa l'aggancio del suo foglio, se c'è; altrimenti quello calcola
 ## Sulla mappa
 Gli originali si posizionano con l'aggancio Cassini-Soldner del comune. La trasparenza si regola nel pannello o nel pannello **Strati**.
 
+Quando ci sono originali nella parte di mappa visibile compare la banda del confronto. **Va bene, chiudi** tiene l'originale sotto e il catasto di oggi sopra e nasconde la banda; si richiama da **Altri comandi…** → **Mostra la banda del confronto**. **Esci dal confronto** invece spegne gli originali.
+
 Da **Originali d'impianto…** → **Altri comandi…**:
 
 - **Mostra o nascondi i fogli** elenca i fogli caricati con una casella ciascuno: senza spunta il foglio resta caricato ma non viene disegnato, né sulla mappa né nelle esportazioni.
