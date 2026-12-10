@@ -141,7 +141,7 @@ public sealed partial class MainWindow : Window
         AddHandler(DragDrop.DropEvent, (_, e) =>
         {
             var paths = e.Data.GetFiles()?.Select(f => f.TryGetLocalPath()).Where(p => p != null).Select(p => p!).ToList();
-            if (paths is { Count: > 0 }) _ = FileTrascinati(paths);
+            if (paths is { Count: > 0 }) _ = CaricaFile(paths);
         });
 
         // ---- mappa
@@ -268,7 +268,10 @@ public sealed partial class MainWindow : Window
         var bImpianto = new Button { Content = "Impianto" };
         ToolTip.SetTip(bImpianto, "Originali d'impianto (mappe storiche): carica zip, JPG o un'intera cartella, archivio per comune, riorientamento, confronto e ricalco. Gli zip si possono anche trascinare sulla finestra.");
         bImpianto.Click += (_, _) => _ = GestisciOriginali();
-        row2.Children.Add(bStrati); row2.Children.Add(bImpianto); row2.Children.Add(bProg); row2.Children.Add(bDem); row2.Children.Add(bOpt); row2.Children.Add(bSister); row2.Children.Add(bGuida); row2.Children.Add(bInfo);
+        var bCarica = new Button { Content = "Carica file…" };
+        ToolTip.SetTip(bCarica, "Carica più file insieme, anche dentro archivi zip, 7z o rar: originali d'impianto, CXF, TAF, DIS, DEM, rilievi DXF/DWG, CSV o libretti Pregeo, progetti. Si possono anche trascinare sulla finestra.");
+        bCarica.Click += (_, _) => _ = CaricaFileDialogo();
+        row2.Children.Add(bCarica); row2.Children.Add(bStrati); row2.Children.Add(bImpianto); row2.Children.Add(bProg); row2.Children.Add(bDem); row2.Children.Add(bOpt); row2.Children.Add(bSister); row2.Children.Add(bGuida); row2.Children.Add(bInfo);
         _btnMisura.Click += (_, _) => AvviaMisura();
         ToolTip.SetTip(_btnMisura, "Distanza, area e perimetro con clic sulla mappa");
         var bVisura = new Button { Content = "Visura online" };
@@ -465,7 +468,7 @@ public sealed partial class MainWindow : Window
         opOi.PropertyChanged += (_, e) =>
         {
             if (e.Property != Slider.ValueProperty) return;
-            S.OpacitaOriginaliPercento = (int)opOi.Value; _map.OpacitaOriginali = opOi.Value / 100.0; _map.InvalidateVisual(); _stratiWin?.Ricarica();
+            S.OpacitaOriginaliPercento = (int)opOi.Value; _map.OpacitaOriginali = opOi.Value / 100.0; _map.InvalidateVisual(); _stratiWin?.Ricarica(); if (_bandaImpianto != null && !_bandaCarico) { _bandaCarico = true; _bandaOpacita.Value = opOi.Value; _bandaCarico = false; }
         };
         var rigaOi = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         rigaOi.Children.Add(chkOi); rigaOi.Children.Add(opOi);
@@ -2029,14 +2032,18 @@ public sealed partial class MainWindow : Window
                (validi > 0 ? $"; quote da {d.Z.Where(v => !float.IsNaN(v)).Min():0.#} a {d.Z.Where(v => !float.IsNaN(v)).Max():0.#} m" : "; nessuna quota valida");
     }
 
-    private async Task<Dem?> ScegliDem(string titolo)
+    private async Task<Dem?> ScegliDem(string titolo, string? percorso = null)
     {
-        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        string? path = percorso;
+        if (path == null)
         {
-            Title = titolo,
-            FileTypeFilter = new[] { new FilePickerFileType("DEM (GeoTIFF, ESRI ASCII, SRTM .hgt, zip)") { Patterns = new[] { "*.tif", "*.tiff", "*.asc", "*.hgt", "*.zip" } } },
-        });
-        var path = files.FirstOrDefault()?.TryGetLocalPath();
+            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = titolo,
+                FileTypeFilter = new[] { new FilePickerFileType("DEM (GeoTIFF, ESRI ASCII, SRTM .hgt, zip)") { Patterns = new[] { "*.tif", "*.tiff", "*.asc", "*.hgt", "*.zip" } } },
+            });
+            path = files.FirstOrDefault()?.TryGetLocalPath();
+        }
         if (path == null) return null;
         Dem d;
         try { d = await Task.Run(() => Dem.Leggi(path, 32)); }
@@ -2437,9 +2444,9 @@ public sealed partial class MainWindow : Window
     private StatoAppoggio? _appoggio;
     private List<PuntiTriplici.Vertice> _verticiLavoro = new();
 
-    private async Task RilievoDxf()
+    private async Task RilievoDxf(string? percorso = null)
     {
-        if (_rilievo != null)
+        if (_rilievo != null && percorso == null)
         {
             var r0 = await Dialogs.Ask(this, "Rilievo DXF", $"Rilievo caricato: {_rilievo.Nome}, in coordinate {_rilievo.NomeSistema}." +
                 (_rilievo.Appoggio is { } ap ? $"\nOrientato su {ap.PuntiDoppi} punti di appoggio, scarto quadratico medio {ap.Sqm.ToString("0.000", It)} m." : "\nNon ancora orientato su punti di appoggio."),
@@ -2458,12 +2465,16 @@ public sealed partial class MainWindow : Window
                 default: return;
             }
         }
-        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        string? path = percorso;
+        if (path == null)
         {
-            Title = "Rilievo in DXF o DWG (piano quotato, rilievo planimetrico)",
-            FileTypeFilter = new[] { new FilePickerFileType("DXF o DWG") { Patterns = new[] { "*.dxf", "*.DXF", "*.dwg", "*.DWG" } } },
-        });
-        var path = files.FirstOrDefault()?.TryGetLocalPath();
+            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "Rilievo in DXF o DWG (piano quotato, rilievo planimetrico)",
+                FileTypeFilter = new[] { new FilePickerFileType("DXF o DWG") { Patterns = new[] { "*.dxf", "*.DXF", "*.dwg", "*.DWG" } } },
+            });
+            path = files.FirstOrDefault()?.TryGetLocalPath();
+        }
         if (path == null) return;
         DisegnoDxf dis;
         try { dis = await Task.Run(() => path.EndsWith(".dwg", StringComparison.OrdinalIgnoreCase) ? DwgLettore.Leggi(path) : DxfLettore.Leggi(path)); }
@@ -3576,21 +3587,25 @@ public sealed partial class MainWindow : Window
     /// Rilievo locale (CSV nome;x;y;z;note) rototraslato ai minimi quadrati sui punti fiduciali della TAF del comune:
     /// i punti chiamati come i fiduciali (PF12/0040, oppure PF12 col foglio indicato) sono i punti doppi.
     /// </summary>
-    private async Task RilievoSuFiduciali()
+    private async Task RilievoSuFiduciali(string? percorso = null)
     {
         string? com = _comune?.Codice;
         if (com == null) { await Dialogs.Info(this, "Rilievo", "Scegli prima il comune nella ricerca."); return; }
         var taf = TafService.Punti(com).Where(p => p.Sistema == SistemaTaf.CassiniSoldner).ToList();
-        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        string? path = percorso;
+        if (path == null)
         {
-            Title = "Rilievo (CSV nome;x;y;z;note, o libretto Pregeo .dat / PDF)",
-            FileTypeFilter = new[]
+            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
             {
-                new FilePickerFileType("Rilievo (CSV, libretto Pregeo)") { Patterns = new[] { "*.csv", "*.txt", "*.dat", "*.pdf" } },
-                new FilePickerFileType("Tutti i file") { Patterns = new[] { "*" } },
-            },
-        });
-        var path = files.FirstOrDefault()?.TryGetLocalPath();
+                Title = "Rilievo (CSV nome;x;y;z;note, o libretto Pregeo .dat / PDF)",
+                FileTypeFilter = new[]
+                {
+                    new FilePickerFileType("Rilievo (CSV, libretto Pregeo)") { Patterns = new[] { "*.csv", "*.txt", "*.dat", "*.pdf" } },
+                    new FilePickerFileType("Tutti i file") { Patterns = new[] { "*" } },
+                },
+            });
+            path = files.FirstOrDefault()?.TryGetLocalPath();
+        }
         if (path == null) return;
         var dati = await File.ReadAllBytesAsync(path);
         List<PuntoRilievo> punti;

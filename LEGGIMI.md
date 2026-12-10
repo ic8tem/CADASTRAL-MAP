@@ -1,4 +1,4 @@
-# CADASTRAL-MAP 1.6.1
+# CADASTRAL-MAP 1.7.0
 
 Mappa catastale per Windows 10/11, macOS e Linux con ricerca per comune, foglio e particella ed esportazione in scala
 (PDF vettoriale e DXF da AutoCAD 2000 a 2018) per l'inserimento nei disegni.
@@ -9,13 +9,13 @@ Requisiti sul PC:
 - .NET 10 SDK (https://dotnet.microsoft.com/download)
 - Inno Setup 6 (https://jrsoftware.org/isdl.php), solo per creare l'installatore
 
-Doppio clic su **`build.bat`** (oppure, da PowerShell: `.\build.ps1 -Version 1.6.1`).
+Doppio clic su **`build.bat`** (oppure, da PowerShell: `.\build.ps1 -Version 1.7.0`).
 
 Lo script:
 1. collauda il nucleo di calcolo (proiezioni, lettura WFS, PDF e DXF): deve finire con `0 FALLITI`;
 2. compila il programma per win-x64 con .NET incluso (cartella `publish`);
 3. scarica il programma d'installazione ufficiale di Microsoft WebView2 (`installer\redist`);
-4. crea `installer\Output\CADASTRAL-MAP-Setup-1.6.1.exe`.
+4. crea `installer\Output\CADASTRAL-MAP-Setup-1.7.0.exe`.
 
 Per provare senza installatore: `dotnet run --project src\CadastralMap.App`.
 
@@ -49,6 +49,7 @@ errori in `%APPDATA%\CADASTRAL-MAP\errori.log`.
 
 ## Versioni
 
+- **1.7.0** – "Carica file…" e trascinamento: più file e archivi insieme (zip, 7z, rar, tar, gz, anche annidati) riconosciuti e mandati alla funzione giusta (originali, CXF, TAF, DIS, progetti, DEM, rilievi DXF/DWG, CSV e libretti Pregeo), con riepilogo; 7z e rar con SharpCompress (MIT). Originali d'impianto senza lampeggio con più fogli a schermo. Banda del confronto con l'impianto: spiegazione, opacità, riorientamento, confronto automatico, Interrompi ed Esci dal confronto. Guida aggiornata.
 - **1.6.1** – Originali senza aggancio: finestra di aiuto che spiega perché non si vedono e propone le soluzioni (aggancio pronto, aggancio automatico, CXF, guida); aggancio di Capri sui punti fiduciali incluso nell'archivio scaricabile. Con gli originali sulla mappa il catasto attuale va sopra a sole linee, di partenza in rosso, per vedere i cambiamenti e gli allineamenti. Manuale d'uso in PDF dalla guida (SkiaSharp).
 - **1.6.0** – Clic su una particella: scheda con superficie e perimetro della particella e dei corpi di fabbrica (dal CXF se caricato, altrimenti stimati dalla mappa dell'Agenzia), con i contorni dei corpi sulla mappa e il pulsante Copia. Nuovo pulsante "Impianto" nella barra in alto per gli originali d'impianto. Guida aggiornata.
 - **1.5.0** – Originali d'impianto affiancati: ritaglio di ogni originale sul bordo del suo foglio (dal CXF o dalla mappa attuale, con 5 m di margine) e carta trasparente facoltativa (resta l'inchiostro), sulla mappa, nel PDF e nel DXF (PNG con trasparenza). Nuovo "Carica una cartella…" per importare un archivio intero di zip e JPG con JGW, sottocartelle comprese. Guida aggiornata.

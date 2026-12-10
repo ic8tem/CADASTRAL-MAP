@@ -1,4 +1,5 @@
 using System.Globalization;
+using Avalonia.Controls;
 using System.Security.Cryptography;
 using System.Text;
 using Avalonia.Platform.Storage;
@@ -208,10 +209,78 @@ public sealed partial class MainWindow
     {
         bool linee = S.CatastoSoloLineeSuOriginali && S.MostraOriginali && _oiPosizionati.Count > 0;
         bool rosse = linee && S.CatastoLineeRosse;
+        AggiornaBandaImpianto();
         if (_map.CatastoSoloLinee == linee && _map.LineeCatastoRosse == rosse) return;
         _map.CatastoSoloLinee = linee;
         _map.LineeCatastoRosse = rosse;
         _map.Refresh();
+    }
+
+    // ================================================================== banda del confronto con l'impianto
+
+    private Border? _bandaImpianto;
+    private readonly Slider _bandaOpacita = new() { Minimum = 10, Maximum = 100, Width = 120, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
+    private readonly Button _bandaInterrompi = new() { Content = "Interrompi", IsVisible = false };
+    private bool _bandaCarico;
+
+    /// <summary>
+    /// Banda in basso a destra, visibile quando gli originali d'impianto sono sulla mappa: spiega cosa si sta guardando,
+    /// regola l'opacità dell'originale, porta ai comandi successivi e permette di uscire dal confronto.
+    /// </summary>
+    private void AggiornaBandaImpianto()
+    {
+        bool attiva = S.MostraOriginali && _oiPosizionati.Count > 0;
+        if (_bandaImpianto == null)
+        {
+            if (!attiva) return;
+            var testo = new TextBlock
+            {
+                TextWrapping = Avalonia.Media.TextWrapping.Wrap, MaxWidth = 460, FontSize = 12,
+                Text = "Confronto con l'impianto: sotto c'è l'originale, sopra in rosso il catasto di oggi. Sposta e ingrandisci la mappa: " +
+                       "dove le linee coincidono non è cambiato nulla; dove si scostano c'è stata una modifica (frazionamento, nuovo fabbricato) " +
+                       "o un diverso allineamento. Se tutto il foglio è spostato, riorientalo su 2-3 punti sicuri.",
+            };
+            _bandaOpacita.Value = S.OpacitaOriginaliPercento;
+            _bandaOpacita.PropertyChanged += (_, e) => { if (e.Property == Avalonia.Controls.Primitives.RangeBase.ValueProperty && !_bandaCarico) _opOi.Value = _bandaOpacita.Value; };
+            var riorienta = new Button { Content = "Riorienta un foglio…" };
+            riorienta.Click += (_, _) => _ = RiorientaOriginale();
+            var confronto = new Button { Content = "Confronto automatico…" };
+            ToolTip.SetTip(confronto, "Ricalca l'originale e colora i suoi tratti: verdi se coincidono con il catasto di oggi entro 2 m, rossi se si scostano");
+            confronto.Click += (_, _) => _ = ConfrontoOriginale();
+            var esci = new Button { Content = "Esci dal confronto", FontWeight = Avalonia.Media.FontWeight.SemiBold };
+            ToolTip.SetTip(esci, "Nasconde gli originali e riporta il catasto normale (gli originali restano nell'archivio; si riaccendono dal pannello Strati o da Impianto)");
+            esci.Click += (_, _) =>
+            {
+                AnnullaPresa();
+                _map.Evidenze.Remove("confronto"); _map.Evidenze.Remove("riorienta");
+                _chkOi.IsChecked = false; // nasconde gli originali e riporta il catasto normale
+                _searchStatus.Text = "Confronto con l'impianto chiuso. Gli originali si riaccendono dal pannello Strati o da Impianto.";
+            };
+            _bandaInterrompi.Click += (_, _) => { AnnullaPresa(); _searchStatus.Text = "Presa dei punti interrotta."; };
+            ToolTip.SetTip(_bandaInterrompi, "Interrompe la presa dei punti in corso (come il tasto Esc)");
+            var guida = new Button { Content = "?" };
+            guida.Click += (_, _) => new GuidaWindow("Originali d'impianto").Show(this);
+            var riga1 = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 8 };
+            riga1.Children.Add(new TextBlock { Text = "Opacità dell'originale", VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center, FontSize = 12 });
+            riga1.Children.Add(_bandaOpacita);
+            var riga2 = new WrapPanel { Orientation = Avalonia.Layout.Orientation.Horizontal };
+            foreach (var b in new Control[] { riorienta, confronto, _bandaInterrompi, guida, esci }) { b.Margin = new Avalonia.Thickness(0, 0, 6, 0); riga2.Children.Add(b); }
+            var sp = new StackPanel { Spacing = 6 };
+            sp.Children.Add(testo); sp.Children.Add(riga1); sp.Children.Add(riga2);
+            _bandaImpianto = new Border
+            {
+                Child = sp, Padding = new Avalonia.Thickness(10, 8), CornerRadius = new Avalonia.CornerRadius(6),
+                Background = new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.FromArgb(0xF0, 0xFF, 0xF8, 0xF0)),
+                BorderBrush = new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.FromRgb(0xE0, 0x10, 0x10)), BorderThickness = new Avalonia.Thickness(1),
+                HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Bottom,
+                Margin = new Avalonia.Thickness(12, 12, 12, 40),
+            };
+            _mapLayer.Children.Add(_bandaImpianto);
+        }
+        _bandaImpianto.IsVisible = attiva;
+        _bandaCarico = true;
+        _bandaOpacita.Value = S.OpacitaOriginaliPercento;
+        _bandaCarico = false;
     }
 
     // ================================================================== archivio in cartella

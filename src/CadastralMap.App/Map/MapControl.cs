@@ -281,15 +281,24 @@ public sealed partial class MapControl : Control
     {
         if (!MostraOriginali || Originali.Count == 0 || ScalaVideo > 25000) return;
         var schermo = new Rect(Bounds.Size);
+        // fogli visibili, con la parte di schermo che occupano: il dettaglio va solo ai più grandi (al massimo MassimoAlto),
+        // così i fogli non si scacciano a vicenda dalla memoria e non lampeggiano
+        var visibili = new List<(OiSullaMappa O, Point TL, Point TR, Point BL, double Larghezza, double Area)>();
         foreach (var o in Originali)
         {
             var tl = LonLatToScreen(o.TL.Lat, o.TL.Lon); var tr = LonLatToScreen(o.TR.Lat, o.TR.Lon); var bl = LonLatToScreen(o.BL.Lat, o.BL.Lon);
             var br = new Point(tr.X + bl.X - tl.X, tr.Y + bl.Y - tl.Y);
             double x0 = Math.Min(Math.Min(tl.X, tr.X), Math.Min(bl.X, br.X)), x1 = Math.Max(Math.Max(tl.X, tr.X), Math.Max(bl.X, br.X));
             double y0 = Math.Min(Math.Min(tl.Y, tr.Y), Math.Min(bl.Y, br.Y)), y1 = Math.Max(Math.Max(tl.Y, tr.Y), Math.Max(bl.Y, br.Y));
-            if (!new Rect(x0, y0, x1 - x0, y1 - y0).Intersects(schermo)) continue;
-            double larghezzaSchermo = Math.Sqrt((tr.X - tl.X) * (tr.X - tl.X) + (tr.Y - tl.Y) * (tr.Y - tl.Y));
-            var bmp = BitmapOi(o, larghezzaSchermo > 1500);
+            var r = new Rect(x0, y0, x1 - x0, y1 - y0);
+            if (!r.Intersects(schermo)) continue;
+            var vis = r.Intersect(schermo);
+            visibili.Add((o, tl, tr, bl, Math.Sqrt((tr.X - tl.X) * (tr.X - tl.X) + (tr.Y - tl.Y) * (tr.Y - tl.Y)), vis.Width * vis.Height));
+        }
+        var dettaglio = new HashSet<string>(visibili.Where(v => v.Larghezza > 1500).OrderByDescending(v => v.Area).Take(MassimoAlto).Select(v => v.O.File));
+        foreach (var (o, tl, tr, bl, _, _) in visibili)
+        {
+            var bmp = BitmapOi(o, dettaglio.Contains(o.File), dettaglio);
             if (bmp == null) continue;
             double w = bmp.PixelSize.Width, h = bmp.PixelSize.Height;
             var m = new Matrix((tr.X - tl.X) / w, (tr.Y - tl.Y) / w, (bl.X - tl.X) / h, (bl.Y - tl.Y) / h, tl.X, tl.Y);
@@ -300,8 +309,13 @@ public sealed partial class MapControl : Control
     }
 
     /// <summary>Immagine dell'originale: anteprima (1600 px) sempre, piena risoluzione (fino a 6000 px) da vicino, al massimo 2 alla volta.</summary>
-    private Bitmap? BitmapOi(OiSullaMappa o, bool dettaglio)
+    /// <summary>Fogli tenuti in memoria a piena risoluzione contemporaneamente.</summary>
+    private const int MassimoAlto = 4;
+    private HashSet<string> _oiInUso = new();
+
+    private Bitmap? BitmapOi(OiSullaMappa o, bool dettaglio, HashSet<string> inUso)
     {
+        _oiInUso = inUso;
         if (dettaglio)
         {
             if (_oiAlto.TryGetValue(o.File, out var alto))
@@ -319,7 +333,7 @@ public sealed partial class MapControl : Control
     {
         var d = alto ? _oiAlto : _oiBasso;
         d[o.File] = null; // segnaposto: caricamento in corso
-        int larghezza = alto ? Math.Min(o.W, 6000) : Math.Min(o.W, 1600);
+        int larghezza = alto ? Math.Min(o.W, 5000) : Math.Min(o.W, 1600);
         Task.Run(() =>
         {
             Bitmap? b = null;
@@ -332,9 +346,12 @@ public sealed partial class MapControl : Control
                 if (alto)
                 {
                     _oiAltoOrdine.Remove(o.File); _oiAltoOrdine.Add(o.File);
-                    while (_oiAltoOrdine.Count > 2)
+                    // si tolgono i meno recenti, mai quelli che servono ora sullo schermo
+                    while (_oiAltoOrdine.Count > MassimoAlto + 1)
                     {
-                        var via = _oiAltoOrdine[0]; _oiAltoOrdine.RemoveAt(0);
+                        var via = _oiAltoOrdine.FirstOrDefault(f => !_oiInUso.Contains(f));
+                        if (via == null) break;
+                        _oiAltoOrdine.Remove(via);
                         if (_oiAlto.TryGetValue(via, out var vb)) { _oiAlto.Remove(via); vb?.Dispose(); }
                     }
                 }
