@@ -310,4 +310,9 @@ public sealed class CxfImportato
     public DateTime UltimoControllo { get; set; }
     /// <summary>Differenze trovate con la mappa online all'ultimo controllo (vuoto = uguale).</summary>
     public string? Cambiamenti { get; set; }
+    /// <summary>
+    /// CXF in coordinate catastali senza aggancio perché la mappa online non ha risposto: il programma riprova da solo
+    /// (all'avvio e ogni 10 minuti) finché l'aggancio non si calcola.
+    /// </summary>
+    public bool AggancioDaRifare { get; set; }
 }

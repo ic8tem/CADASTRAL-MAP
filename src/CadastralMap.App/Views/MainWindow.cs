@@ -206,6 +206,11 @@ public sealed partial class MainWindow : Window
             AggiornaCassini();
             AggiornaCxf();
             DispatcherTimer.RunOnce(() => _ = ControllaCxfAsync(), TimeSpan.FromSeconds(8));
+            // fogli CXF rimasti senza aggancio perché l'Agenzia non rispondeva: si riprova dopo l'avvio e ogni 10 minuti
+            DispatcherTimer.RunOnce(() => _ = RiprovaAgganciCxfAsync(), TimeSpan.FromSeconds(40));
+            var tRiprova = new DispatcherTimer { Interval = TimeSpan.FromMinutes(10) };
+            tRiprova.Tick += (_, _) => _ = RiprovaAgganciCxfAsync();
+            tRiprova.Start();
             DispatcherTimer.RunOnce(async () =>
             {
                 try { if (await TafService.AggiornaVecchieAsync()) { AggiornaFiduciali(); _searchStatus.Text = "Tabella dei punti fiduciali (TAF) aggiornata dal sito dell'Agenzia."; } }
@@ -1588,12 +1593,19 @@ public sealed partial class MainWindow : Window
     // ------------------------------------------------------------------ originali d'impianto
 
     /// <summary>Da coordinate del file mondo di un originale a gradi ETRF2000 (null se manca l'aggancio per il Cassini-Soldner).</summary>
+    /// <summary>Centro dell'originale nelle coordinate del suo file (Est, Nord).</summary>
+    private static (double Est, double Nord) CentroOi(OriginaleImpianto o) =>
+        ((o.AltoDestra.X + o.BassoSinistra.X) / 2, (o.AltoDestra.Y + o.BassoSinistra.Y) / 2);
+
+    /// <summary>Per ogni originale posizionato in coordinate catastali: l'aggancio usato.</summary>
+    private readonly Dictionary<string, AggancioCassini?> _oiAggancio = new(StringComparer.OrdinalIgnoreCase);
+
     private (double Lat, double Lon)? OiInGradi(OriginaleImpianto o, (double X, double Y) p, Dictionary<string, (Helmert2D, int)?> cache)
     {
         switch (o.Sistema)
         {
             case SistemaOi.CassiniSoldner:
-                if (AggancioPer(o.Comune, o.Foglio, cache) is not { } ag) return null;
+                if (AggancioPer(o.Comune, o.Foglio, cache, CentroOi(o)) is not { } ag) return null;
                 var (e, n) = ag.H.Inversa(p.X, p.Y);
                 return Crs.FromUtm(ag.Zona, e, n);
             case SistemaOi.GaussBoagaOvest: return Crs.FromGaussBoaga(p.X, p.Y, Crs.Fuso.Ovest);
@@ -1612,13 +1624,14 @@ public sealed partial class MainWindow : Window
     /// <summary>Posiziona sulla mappa gli originali d'impianto (incorporati e caricati) non nascosti.</summary>
     public void AggiornaOriginali()
     {
-        _oiPosizionati.Clear(); _oiSenzaAggancio.Clear();
+        _oiPosizionati.Clear(); _oiSenzaAggancio.Clear(); _oiAggancio.Clear();
         var cache = new Dictionary<string, (Helmert2D, int)?>();
         foreach (var o in OriginaliService.Tutti)
         {
             if (S.OriginaliNascosti.Contains(o.NomeMappa, StringComparer.OrdinalIgnoreCase)) continue;
             var tl = OiInGradi(o, o.AltoSinistra, cache); var tr = OiInGradi(o, o.AltoDestra, cache); var bl = OiInGradi(o, o.BassoSinistra, cache);
             if (tl == null || tr == null || bl == null) { _oiSenzaAggancio.Add(o); continue; }
+            if (o.Sistema == SistemaOi.CassiniSoldner) _oiAggancio[o.NomeMappa] = ScegliAggancio(o.Comune, o.Foglio, CentroOi(o));
             if (S.CorrezioniOriginali.TryGetValue(o.NomeMappa, out var cor)) { tl = Corretto(cor, tl.Value); tr = Corretto(cor, tr.Value); bl = Corretto(cor, bl.Value); }
             _oiPosizionati.Add((o, new OiSullaMappa { File = o.FileImmagine, Nome = o.NomeMappa, W = o.Larghezza, H = o.Altezza, TL = tl.Value, TR = tr.Value, BL = bl.Value }));
         }
@@ -1714,6 +1727,18 @@ public sealed partial class MainWindow : Window
         var tutti = OriginaliService.Tutti.OrderBy(o => o.Comune).ThenBy(o => o.Foglio).ThenBy(o => o.NomeMappa).ToList();
         if (tutti.Count == 0) { await Dialogs.Info(this, "Originali d'impianto", "Non ci sono originali caricati."); return; }
         string M(double? v) => v is double d ? d.ToString("0.00", It) : "–";
+        string AggancioOi(OriginaleImpianto o)
+        {
+            if (o.Sistema != SistemaOi.CassiniSoldner) return "non serve (" + o.DescrizioneSistema + ")";
+            if (!_oiPosizionati.Any(v => v.Oi.NomeMappa == o.NomeMappa)) return "–";
+            if (!_oiAggancio.TryGetValue(o.NomeMappa, out var a) || a == null) return "origine catastale del comune";
+            string t = a.Nome;
+            if (a.Fissi is { Length: >= 7 } f) t += $", scarto medio {(f[5] * 100).ToString("0.#", It)} cm";
+            else t += $", {a.Punti.Count(p => p.Usa && p.Completo)} punti";
+            if (a.Fissi != null && !new System.Text.RegularExpressions.Regex($@"foglio\s+0*{o.Foglio}(\b|[^0-9])", System.Text.RegularExpressions.RegexOptions.IgnoreCase).IsMatch(a.Nome))
+                t += " – di un altro foglio: possibili scarti di qualche decimetro";
+            return t;
+        }
         string StatoOi(OriginaleImpianto o) =>
             S.OriginaliNascosti.Contains(o.NomeMappa, StringComparer.OrdinalIgnoreCase) ? "nascosto"
             : _oiSenzaAggancio.Contains(o) ? "senza aggancio"
@@ -1734,11 +1759,12 @@ public sealed partial class MainWindow : Window
             $"{o.Larghezza} × {o.Altezza}",
             OriginaliService.PosizioneInArchivio(o),
             StatoOi(o),
+            AggancioOi(o),
         }).ToList();
         new TabellaWindow("Originali d'impianto – scheda",
             "Metadati forniti dall'Agenzia con ogni foglio: data dell'orientamento e scarti (in metri) della georeferenziazione dell'immagine. " +
             "La dimensione del pixel è in metri sul terreno, nel sistema del file JGW.",
-            new[] { "Comune", "Sez.", "Foglio", "Nome mappa", "Ufficio", "Scala", "Orientamento", "Scarto medio (m)", "Scarto max (m)", "Sistema", "Pixel (m)", "Immagine (px)", "File nell'archivio", "Stato" },
+            new[] { "Comune", "Sez.", "Foglio", "Nome mappa", "Ufficio", "Scala", "Orientamento", "Scarto medio (m)", "Scarto max (m)", "Sistema", "Pixel (m)", "Immagine (px)", "File nell'archivio", "Stato", "Aggancio" },
             righe).Show(this);
         var posizionati = tutti.Where(o => _oiPosizionati.Any(v => v.Oi.NomeMappa == o.NomeMappa)).ToList();
         if (posizionati.Count == 0) return;
@@ -3522,6 +3548,36 @@ public sealed partial class MainWindow : Window
         _map.InvalidateVisual();
     }
 
+    /// <summary>Distanza oltre la quale l'aggancio da CXF di un altro foglio non si preferisce a quello attivo del comune.</summary>
+    private const double DistanzaAggancioVicino = 3000;
+
+    /// <summary>
+    /// Aggancio del comune da usare per un foglio: quello del foglio stesso; poi, se è noto un punto del foglio in coordinate
+    /// catastali, l'aggancio da CXF col centro più vicino (entro 3 km); poi quello attivo; poi il primo del comune.
+    /// Null se il comune non ha agganci (resta l'eventuale origine catastale).
+    /// </summary>
+    private static AggancioCassini? ScegliAggancio(string comune, int foglio, (double Est, double Nord)? vicino = null)
+    {
+        var ags = S.AgganciCassini.Where(a => string.Equals(a.CodiceComune, comune, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (ags.Count == 0) return null;
+        var rx = new System.Text.RegularExpressions.Regex($@"foglio\s+0*{foglio}(\b|[^0-9])", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (ags.FirstOrDefault(a => rx.IsMatch(a.Nome)) is { } delFoglio) return delFoglio;
+        if (vicino is { } v)
+        {
+            AggancioCassini? best = null; double dmin = DistanzaAggancioVicino;
+            foreach (var a in ags)
+            {
+                if (a.Fissi is not { Length: >= 9 } f) continue;
+                var h = new Helmert2D { A = f[0], B = f[1], C = f[2], D = f[3] };
+                var (est, nord) = h.Applica(f[7], f[8]); // centro del foglio del CXF in coordinate catastali
+                double d = Math.Sqrt((est - v.Est) * (est - v.Est) + (nord - v.Nord) * (nord - v.Nord));
+                if (d < dmin) { dmin = d; best = a; }
+            }
+            if (best != null) return best;
+        }
+        return ags.FirstOrDefault(a => a.Nome == S.AggancioAttivo) ?? ags.First();
+    }
+
     /// <summary>Aggancio Cassini-Soldner da usare per un punto della TAF: quello del suo foglio, poi quello attivo, poi uno del comune.</summary>
     private (Helmert2D H, int Zona)? AggancioPer(PuntoTaf p, Dictionary<string, (Helmert2D, int)?> cache) => AggancioPer(p.Comune, p.Foglio, cache);
 
@@ -3529,11 +3585,9 @@ public sealed partial class MainWindow : Window
     /// Aggancio Cassini-Soldner per un foglio di un comune: quello del foglio, poi quello attivo, poi uno del comune;
     /// in mancanza, quello calcolato dall'origine catastale del comune se è stata inserita o importata.
     /// </summary>
-    private (Helmert2D H, int Zona)? AggancioPer(string comune, int foglio, Dictionary<string, (Helmert2D, int)?> cache)
+    private (Helmert2D H, int Zona)? AggancioPer(string comune, int foglio, Dictionary<string, (Helmert2D, int)?> cache, (double Est, double Nord)? vicino = null)
     {
-        var ags = S.AgganciCassini.Where(a => string.Equals(a.CodiceComune, comune, StringComparison.OrdinalIgnoreCase)).ToList();
-        var rx = new System.Text.RegularExpressions.Regex($@"foglio\s+0*{foglio}(\b|[^0-9])", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-        var ag = ags.FirstOrDefault(a => rx.IsMatch(a.Nome)) ?? ags.FirstOrDefault(a => a.Nome == S.AggancioAttivo) ?? ags.FirstOrDefault();
+        var ag = ScegliAggancio(comune, foglio, vicino);
         var b = AppServices.Comuni.ByCode(comune)?.Ingombro;
         int zona = Crs.UtmZoneFor(b is BBox bb ? (bb.MinX + bb.MaxX) / 2 : 15);
         if (ag == null && b is BBox area && S.OriginiCassini.TryGetValue(comune, out var testoOrigine))

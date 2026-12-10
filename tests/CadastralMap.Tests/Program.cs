@@ -1110,5 +1110,30 @@ Console.WriteLine("== Corpi di fabbrica di una particella");
     Check("Particella con foro: superficie e perimetro esterno", Math.Abs(ap - 96) < 1e-9 && Math.Abs(pp - 40) < 1e-9);
 }
 
+// ---------------------------------------------------------------- file dell'aggancio Cassini-Soldner
+{
+    var ap = new AggancioCassini { Nome = "Capri – fiduciali", CodiceComune = "B696", Fonte = "monografie" };
+    ap.Punti.Add(new PuntoAggancio { Nome = "PF12/0040", CsX = 4829.593, CsY = 4295.851, Lat = 40.5469286, Lon = 14.2353716 });
+    ap.Punti.Add(new PuntoAggancio { Nome = "PF14/0010", CsX = 5793.4, CsY = 4047, Lat = 40.5556145, Lon = 14.232446 });
+    ap.Punti.Add(new PuntoAggancio { Nome = "senza posizione", CsX = 1, CsY = 2 });
+    var rp = AggancioFile.Leggi(AggancioFile.Scrivi(ap));
+    Check("Aggancio a punti: rilettura (comune, nome, 2 punti completi)", rp.CodiceComune == "B696" && rp.Nome == ap.Nome && rp.Fonte == "monografie" && rp.Punti.Count == 2
+          && Math.Abs(rp.Punti[1].Lon!.Value - 14.232446) < 1e-12 && rp.Fissi == null);
+    var hp = ap.Calcola(33)!; var hr = rp.Calcola(33)!;
+    Check("Aggancio a punti: stessa trasformazione dopo la rilettura", Math.Abs(hp.A - hr.A) < 1e-12 && Math.Abs(hp.C - hr.C) < 1e-6);
+
+    var af = new AggancioCassini { Nome = "CXF Anacapri foglio 1", CodiceComune = "A268", Fissi = new[] { 0.9996, 0.0123, -431000.5, -4480000.25, 33, 0.031, 1234, 433500, 4487000 } };
+    var rf = AggancioFile.Leggi(AggancioFile.Scrivi(af));
+    Check("Aggancio da CXF: parametri fissi riletti uguali", rf.Fissi != null && rf.Fissi.Length == 9 && rf.Fissi.Zip(af.Fissi).All(z => z.First == z.Second) && rf.Punti.Count == 0);
+
+    bool Rifiuta(string j) { try { AggancioFile.Leggi(j); return false; } catch (FormatException) { return true; } }
+    Check("Aggancio: file non validi rifiutati",
+        Rifiuta("non json") && Rifiuta("[]") && Rifiuta("{\"comune\":\"B696\"}") && Rifiuta("{\"comune\":\"../x\",\"fissi\":[1,0,0,0,33,0,1]}")
+        && Rifiuta("{\"comune\":\"B696\",\"fissi\":[1,0,0,0,99,0,1]}") && Rifiuta("{\"comune\":\"B696\",\"punti\":[{\"csX\":1,\"csY\":2,\"lat\":95,\"lon\":14}]}"));
+    using var di = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "../../../../../dati/originali/indice.json")));
+    var capri = AggancioFile.DaJson(di.RootElement.GetProperty("comuni").GetProperty("B696").GetProperty("aggancio"), "B696");
+    Check("Aggancio di Capri letto dall'indice del repository", capri != null && capri.Punti.Count >= 3 && capri.Calcola(33) is { NumeroPunti: >= 3 });
+}
+
 Console.WriteLine($"\nEsito: {ok} OK, {fail} FALLITI");
 return fail == 0 ? 0 : 1;

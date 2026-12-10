@@ -77,7 +77,16 @@ internal static class CxfImport
             }
             catch (Exception ex)
             {
-                risultati.Add(new CxfRiepilogoWindow.Voce(cxf, null, comune, nf, $"{cxf.NomeMappa}: analisi non riuscita ({ex.Message}).", false));
+                // mappa online non raggiungibile: l'analisi si fa lo stesso senza (coppie e file già georeferiti restano utilizzabili;
+                // per i fogli catastali l'aggancio si ritenta da solo quando l'Agenzia risponde)
+                CxfEsito? es = null;
+                try { es = await Task.Run(() => locale != null && geo != null ? CxfAnalisi.AnalizzaCoppia(locale, geo, new List<CadFeature>()) : CxfAnalisi.Analizza(cxf, new List<CadFeature>())); }
+                catch (Exception ex2) { CrashLog.Write(ex2); }
+                string titolo = $"{comune.Nome} – foglio {Etichetta(cxf.NomeMappa)}";
+                risultati.Add(es == null
+                    ? new CxfRiepilogoWindow.Voce(cxf, null, comune, nf, $"{cxf.NomeMappa}: analisi non riuscita ({ex.Message}).", false)
+                    : new CxfRiepilogoWindow.Voce(cxf, es, comune, nf, titolo + $"\nMappa online dell'Agenzia non raggiungibile ({ex.Message}).\n" +
+                                                  Descrivi(cxf, es, comune.Nome, nf, gruppo.Count() > 1), es.Georef != null));
             }
         }
         main.Stato("");
@@ -201,6 +210,7 @@ internal static class CxfImport
 
     private static void Registra(CxfFoglio cxf, CxfEsito e, Comune comune, int nf, bool usa)
     {
+        var prima = S.FogliCxf.FirstOrDefault(x => x.NomeMappa == cxf.NomeMappa);
         S.FogliCxf.RemoveAll(x => x.NomeMappa == cxf.NomeMappa);
         string? nomeAg = null;
         if (usa && e.Aggancio is Helmert2D h)
@@ -217,7 +227,7 @@ internal static class CxfImport
             });
             S.AggancioAttivo = nomeAg;
         }
-        string? salvato = null;
+        string? salvato = prima?.FileSalvato is { } fs && File.Exists(fs) ? fs : null;
         if (cxf.Testo != null)
         {
             salvato = Path.Combine(CartellaCxf, cxf.NomeMappa + ".cxf");
@@ -229,6 +239,39 @@ internal static class CxfImport
             NomeMappa = cxf.NomeMappa, Comune = comune.Codice, Foglio = nf, File = cxf.NomeFile, Caricato = DateTime.Now,
             Sistema = CxfFoglio.NomeSistema(e.Sistema), Usa = usa, Aggancio = nomeAg, Fiduciali = e.Fiduciali,
             Particelle = cxf.Particelle.Select(p => p.Codice).ToList(),
+            // foglio catastale senza aggancio solo perché la mappa online non ha dato particelle: si riprova da solo
+            AggancioDaRifare = e.Aggancio == null && e.Sistema == SistemaCxf.CatastaleLocale && e.ParticelleOnline == 0 && salvato != null,
         });
+    }
+
+    /// <summary>
+    /// Ritenta l'aggancio dei fogli CXF catastali rimasti senza perché la mappa online non aveva risposto.
+    /// Restituisce i fogli agganciati ora ("Anacapri foglio 1").
+    /// </summary>
+    public static async Task<List<string>> RiprovaAgganciAsync()
+    {
+        var fatti = new List<string>();
+        bool cambiato = false;
+        foreach (var f in S.FogliCxf.Where(f => f.AggancioDaRifare).ToList())
+        {
+            var comune = AppServices.Comuni.ByCode(f.Comune);
+            if (comune == null || f.FileSalvato == null || !File.Exists(f.FileSalvato)) { f.AggancioDaRifare = false; cambiato = true; continue; }
+            try
+            {
+                var cxf = CxfFoglio.LeggiFile(f.FileSalvato).FirstOrDefault(x => x.NomeMappa == f.NomeMappa && x.Sistema == SistemaCxf.CatastaleLocale);
+                if (cxf == null) { f.AggancioDaRifare = false; cambiato = true; continue; }
+                var online = (await ParticelleOnlineAsync(comune, f.Foglio))
+                    .Where(p => p.RefText.StartsWith(f.NomeMappa + ".", StringComparison.OrdinalIgnoreCase)).ToList();
+                if (online.Count == 0) continue; // l'Agenzia ancora non risponde: si riprova più tardi
+                var e = await Task.Run(() => CxfAnalisi.Analizza(cxf, online));
+                cambiato = true;
+                if (e.Aggancio == null) { f.AggancioDaRifare = false; f.Cambiamenti = null; continue; } // motivo diverso dalla rete: inutile insistere
+                Registra(cxf, e, comune, f.Foglio, true);
+                fatti.Add($"{comune.Nome} foglio {Etichetta(f.NomeMappa)}");
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException) { HttpFetcher.Log?.Invoke($"Aggancio CXF {f.NomeMappa} da rifare: {ex.Message}"); }
+        }
+        if (cambiato) S.Save();
+        return fatti;
     }
 }
