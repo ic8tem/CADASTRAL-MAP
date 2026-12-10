@@ -468,7 +468,7 @@ public sealed partial class MainWindow : Window
         opOi.PropertyChanged += (_, e) =>
         {
             if (e.Property != Slider.ValueProperty) return;
-            S.OpacitaOriginaliPercento = (int)opOi.Value; _map.OpacitaOriginali = opOi.Value / 100.0; _map.InvalidateVisual(); _stratiWin?.Ricarica();
+            S.OpacitaOriginaliPercento = (int)opOi.Value; _map.OpacitaOriginali = opOi.Value / 100.0; _map.InvalidateVisual(); _stratiWin?.Ricarica(); if (_bandaImpianto != null && !_bandaCarico) { _bandaCarico = true; _bandaOpacita.Value = opOi.Value; _bandaCarico = false; }
         };
         var rigaOi = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         rigaOi.Children.Add(chkOi); rigaOi.Children.Add(opOi);

@@ -31,8 +31,9 @@ public sealed partial class MainWindow
         _presa = new TaskCompletionSource<(double E, double N)?>();
         _presaSpigolo = spigolo;
         if (spigolo) await AggiornaVerticiAggancio(true);
-        _searchStatus.Text = messaggio + " (Esc per finire)";
+        _searchStatus.Text = messaggio + " (Esc o \"Interrompi\" per finire)";
         _map.Cursor = new Cursor(StandardCursorType.Cross);
+        _bandaInterrompi.IsVisible = true;
         return await _presa.Task;
     }
 
@@ -41,6 +42,7 @@ public sealed partial class MainWindow
         var p = _presa;
         _presa = null;
         _map.Cursor = Cursor.Default;
+        _bandaInterrompi.IsVisible = false;
         p?.TrySetResult(null);
     }
 
@@ -49,6 +51,7 @@ public sealed partial class MainWindow
         var p = _presa!;
         _presa = null;
         _map.Cursor = Cursor.Default;
+        _bandaInterrompi.IsVisible = false;
         if (_presaSpigolo && _map.VerticiAggancio.Count > 0)
         {
             double tol = 12 * _map.View.Mpp, best = tol * tol;
