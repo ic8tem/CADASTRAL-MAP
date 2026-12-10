@@ -57,6 +57,7 @@
     <PackageReference Include="Avalonia" Version="11.3.*" />
     <!-- lettura dei DWG (MIT): il DWG si converte in DXF di testo e passa dal lettore DXF del programma -->
     <PackageReference Include="ACadSharp" Version="3.8.60" />
+    <PackageReference Include="SharpCompress" Version="0.38.0" />
     <PackageReference Include="Avalonia.Desktop" Version="11.3.*" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.*" />
     <PackageReference Include="Avalonia.Fonts.Inter" Version="11.3.*" />

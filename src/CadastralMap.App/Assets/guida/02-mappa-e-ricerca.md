@@ -37,6 +37,16 @@ Le misure sono distanze sul terreno: il fattore di scala UTM è già tolto. Il p
 - **Copia sul computer…**: salva le particelle del comune, usate quando il servizio dell'Agenzia non risponde.
 - **Rilievo DXF…**: vedi il capitolo sul rilievo DXF e DWG.
 
+## Caricare più file insieme
+Il pulsante **Carica file…** nella barra in alto (oppure il trascinamento sulla finestra) accetta più file in una volta, anche dentro archivi **zip, 7z, rar, tar o gz**, uno dentro l'altro. Il programma apre gli archivi, riconosce i file e li manda dove servono:
+
+- originali d'impianto (JPG con il file .jgw) e fogli **CXF**;
+- **TAF** e mutue distanze (**DIS**);
+- **progetti** (.cmap);
+- **DEM** (.tif, .asc, .hgt), **rilievi DXF/DWG** e **rilievi sui fiduciali** (CSV, libretto Pregeo .dat o PDF): se ce n'è più di uno, chiede quale usare.
+
+Prima di caricare mostra cosa ha trovato; alla fine un riepilogo con quello che ha caricato e quello che ha saltato. Gli archivi vengono aperti in una cartella temporanea, cancellata da sola dopo due giorni.
+
 ## Dati della particella cliccata
 Un clic su una particella apre in basso a sinistra una scheda con:
 
