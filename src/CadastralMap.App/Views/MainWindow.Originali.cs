@@ -73,12 +73,29 @@ public sealed partial class MainWindow
         {
             var comuni = OriginaliService.ComuniInArchivio();
             string elenco = comuni.Count == 0 ? "L'archivio è vuoto."
-                : string.Join("\n", comuni.Select(c => $"• {c.Nome} ({c.Codice}): {c.Fogli} {(c.Fogli == 1 ? "foglio" : "fogli")}, {MB(c.Byte)}"));
+                : string.Join("\n", comuni.Select(c => $"• {c.Nome} ({c.Codice}): {c.Fogli} {(c.Fogli == 1 ? "foglio" : "fogli")}, {MB(c.Byte)}\n    {StatoAggancioComune(c.Codice)}"));
+            bool senza = _oiSenzaAggancio.Any(o => o.Sistema == SistemaOi.CassiniSoldner);
+            var pulsanti = new[] { "Scarica un comune…", "Togli un comune…", "Agganci…", "Apri la cartella", "Chiudi" };
             var r = await Dialogs.Ask(this, "Archivio degli originali d'impianto",
                 "Ogni comune ha la sua cartella nell'archivio, sul computer. Gli originali si aggiungono caricando gli zip dell'Agenzia oppure " +
-                "scaricando i comuni già pronti dal repository del programma.\n\n" + elenco,
-                "Scarica un comune…", "Togli un comune…", "Apri la cartella", "Chiudi");
+                "scaricando i comuni già pronti dal repository del programma. Quelli in coordinate catastali si vedono sulla mappa solo se il comune ha un aggancio.\n\n" + elenco,
+                pulsanti);
             if (r == "Scarica un comune…") await ScaricaComuneOriginali();
+            else if (r == "Agganci…")
+            {
+                var sub = new List<string>();
+                if (senza) sub.Add("Risolvi l'aggancio…");
+                sub.AddRange(new[] { "Esporta un aggancio…", "Importa un aggancio…", "Indietro" });
+                var ra = await Dialogs.Ask(this, "Agganci Cassini-Soldner",
+                    "Un aggancio dice al programma dove stanno sulla mappa le coordinate catastali di un comune: senza, gli originali d'impianto di quel comune non si vedono.\n\n" +
+                    (senza ? "• Risolvi l'aggancio: per i comuni con originali ancora fuori dalla mappa (aggancio pronto, automatico, CXF o punti fiduciali).\n" : "") +
+                    "• Esporta un aggancio: lo salva in un piccolo file da passare a un collega o da aggiungere al repository degli originali.\n" +
+                    "• Importa un aggancio: carica un file esportato da un altro computer.",
+                    sub.ToArray());
+                if (ra == "Risolvi l'aggancio…") { if (!await AiutoSenzaAggancio(_oiSenzaAggancio.ToList())) return; }
+                else if (ra == "Esporta un aggancio…") await EsportaAggancio();
+                else if (ra == "Importa un aggancio…") await ImportaAggancio();
+            }
             else if (r == "Togli un comune…")
             {
                 if (comuni.Count == 0) continue;
@@ -94,6 +111,119 @@ public sealed partial class MainWindow
             else if (r == "Apri la cartella") { Directory.CreateDirectory(OriginaliService.CartellaUtente); Piattaforma.MostraFile(OriginaliService.CartellaUtente); }
             else return;
         }
+    }
+
+    /// <summary>Stato degli originali e dell'aggancio di un comune dell'archivio, in una riga.</summary>
+    private string StatoAggancioComune(string codice)
+    {
+        bool Eq(string a) => string.Equals(a, codice, StringComparison.OrdinalIgnoreCase);
+        var oi = OriginaliService.Tutti.Where(o => Eq(o.Comune)).ToList();
+        int sulla = oi.Count(o => _oiPosizionati.Any(p => p.Oi.NomeMappa == o.NomeMappa));
+        int senza = oi.Count(o => _oiSenzaAggancio.Contains(o));
+        int nascosti = oi.Count(o => S.OriginaliNascosti.Contains(o.NomeMappa, StringComparer.OrdinalIgnoreCase));
+        var ags = S.AgganciCassini.Where(a => a.CodiceComune != null && Eq(a.CodiceComune)).ToList();
+        string ag = ags.Count switch
+        {
+            0 => S.OriginiCassini.ContainsKey(codice) ? "aggancio dall'origine catastale" : "nessun aggancio",
+            1 => "aggancio: " + ags[0].Nome,
+            _ => $"{ags.Count} agganci ({string.Join(", ", ags.Take(3).Select(a => a.Nome))}{(ags.Count > 3 ? "…" : "")})",
+        };
+        string t = $"sulla mappa {sulla} su {oi.Count}" + (senza > 0 ? $", {senza} senza aggancio" : "") + (nascosti > 0 ? $", {nascosti} nascosti" : "") + " – " + ag;
+        if (S.FogliCxf.Any(f => Eq(f.Comune) && f.AggancioDaRifare))
+            t += " – CXF in attesa della mappa online dell'Agenzia: l'aggancio si ritenta da solo ogni 10 minuti";
+        return t;
+    }
+
+    /// <summary>Salva un aggancio del comune in un file, per un collega o per il repository degli originali.</summary>
+    private async Task EsportaAggancio()
+    {
+        var ags = S.AgganciCassini.Where(a => !string.IsNullOrEmpty(a.CodiceComune) && (a.Fissi != null || a.Punti.Count(p => p.Usa && p.Completo) >= 2)).ToList();
+        if (ags.Count == 0) { await Dialogs.Info(this, "Esporta un aggancio", "Non ci sono agganci completi da esportare."); return; }
+        string Voce(AggancioCassini a) => $"{AppServices.Comuni.ByCode(a.CodiceComune!)?.Nome ?? a.CodiceComune} – {a.Nome}";
+        var sc = await Dialogs.Scelte(this, "Esporta un aggancio",
+            "L'aggancio va in un piccolo file (.aggancio.json) con i punti in coordinate catastali e geografiche, o i parametri calcolati dal CXF. " +
+            "Un collega lo carica con \"Importa un aggancio…\"; lo stesso contenuto può andare nell'indice degli originali del repository.",
+            Array.Empty<(string, bool, bool)>(), "Aggancio:", ags.Select(Voce).ToList());
+        if (sc is not { Voce: >= 0 } v) return;
+        var a = ags[v.Voce];
+        var nomeFile = string.Concat($"{a.CodiceComune} {a.Nome}".Select(ch => char.IsLetterOrDigit(ch) || ch is ' ' or '-' or '_' ? ch : '_')).Trim();
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Esporta l'aggancio", SuggestedFileName = nomeFile + AggancioFile.Estensione, DefaultExtension = "json",
+            FileTypeChoices = new[] { new FilePickerFileType("Aggancio di CADASTRAL-MAP") { Patterns = new[] { "*.json" } } },
+        });
+        var path = file?.TryGetLocalPath();
+        if (path == null) return;
+        try
+        {
+            await File.WriteAllTextAsync(path, AggancioFile.Scrivi(a), new UTF8Encoding(false));
+            _searchStatus.Text = $"Aggancio «{a.Nome}» salvato in {Path.GetFileName(path)}.";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            await Dialogs.Info(this, "Esporta un aggancio", "File non scritto: " + ex.Message);
+        }
+    }
+
+    /// <summary>Carica un aggancio da un file esportato da un altro computer e riposiziona gli originali del comune.</summary>
+    private async Task ImportaAggancio()
+    {
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Aggancio di CADASTRAL-MAP (.aggancio.json)",
+            FileTypeFilter = new[] { new FilePickerFileType("Aggancio di CADASTRAL-MAP") { Patterns = new[] { "*.json" } } },
+        });
+        var path = files.FirstOrDefault()?.TryGetLocalPath();
+        if (path == null) return;
+        AggancioCassini a;
+        try
+        {
+            if (new FileInfo(path).Length > 2_000_000) throw new FormatException("il file è troppo grande per essere un aggancio.");
+            a = AggancioFile.Leggi(await File.ReadAllTextAsync(path));
+        }
+        catch (Exception ex) when (ex is FormatException or IOException or UnauthorizedAccessException)
+        {
+            await Dialogs.Info(this, "Importa un aggancio", "Aggancio non letto: " + ex.Message);
+            return;
+        }
+        var comune = AppServices.Comuni.ByCode(a.CodiceComune!);
+        string nomeComune = comune?.Nome ?? a.CodiceComune!;
+        var uguale = S.AgganciCassini.FirstOrDefault(x => x.Nome == a.Nome);
+        if (uguale != null)
+        {
+            if (!await Dialogs.Confirm(this, "Importa un aggancio", $"C'è già un aggancio «{a.Nome}». Sostituirlo con quello del file?", "Sostituisci", "Annulla")) return;
+            S.AgganciCassini.Remove(uguale);
+        }
+        S.AgganciCassini.Add(a);
+        S.Save();
+        AggiornaCassini();
+        AggiornaOriginali();
+        int sulla = _oiPosizionati.Count(p => string.Equals(p.Oi.Comune, a.CodiceComune, StringComparison.OrdinalIgnoreCase));
+        await Dialogs.Info(this, "Importa un aggancio",
+            $"Aggancio «{a.Nome}» di {nomeComune} caricato" + (a.Fonte is { Length: > 0 } f ? $" ({f})" : "") + "." +
+            (sulla > 0 ? $"\n\nOriginali d'impianto di {nomeComune} sulla mappa: {sulla}." : $"\n\nNell'archivio non ci sono ancora originali di {nomeComune}: compariranno appena li carichi."));
+    }
+
+    /// <summary>Ritenta l'aggancio dei CXF catastali rimasti senza perché l'Agenzia non rispondeva; se riesce riposiziona gli originali.</summary>
+    private bool _riprovaInCorso;
+    private async Task RiprovaAgganciCxfAsync()
+    {
+        if (_riprovaInCorso || !S.FogliCxf.Any(f => f.AggancioDaRifare)) return;
+        _riprovaInCorso = true;
+        try
+        {
+            var fatti = await CxfImport.RiprovaAgganciAsync();
+            if (fatti.Count == 0) return;
+            AggiornaCxf();
+            AggiornaCassini();
+            AggiornaOriginali();
+            _searchStatus.Text = "Aggancio dei CXF calcolato ora che la mappa online risponde: " + string.Join(", ", fatti) + ".";
+            await Dialogs.Info(this, "Aggancio dei CXF",
+                "La mappa online dell'Agenzia ora risponde: l'aggancio Cassini-Soldner è stato calcolato per\n" + string.Join("\n", fatti.Select(x => "• " + x)) +
+                "\n\nGli originali d'impianto di questi comuni, se sono nell'archivio, ora sono sulla mappa.");
+        }
+        catch (Exception ex) { CrashLog.Write(ex); }
+        finally { _riprovaInCorso = false; }
     }
 
     private static string MB(long b) => b >= 1_000_000 ? (b / 1_000_000.0).ToString("0.0", CultureInfo.GetCultureInfo("it-IT")) + " MB" : (b / 1000.0).ToString("0", CultureInfo.GetCultureInfo("it-IT")) + " kB";

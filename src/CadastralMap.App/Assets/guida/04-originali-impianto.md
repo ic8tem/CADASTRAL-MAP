@@ -37,7 +37,10 @@ Gli originali stanno nell'archivio sul computer, una cartella per comune (codice
 
 - **Scarica un comune…** elenca i comuni già pronti nel repository del programma (oggi Capri) e li scarica nell'archivio;
 - **Togli un comune…** cancella dall'archivio gli originali di un comune;
+- **Agganci…** risolve l'aggancio dei comuni con originali ancora fuori dalla mappa, ed **esporta** o **importa** un aggancio in un piccolo file (.aggancio.json) da passare a un collega o da aggiungere al repository degli originali;
 - **Apri la cartella** mostra l'archivio sul computer.
+
+Per ogni comune l'elenco dice quanti originali sono sulla mappa, quanti sono senza aggancio e quale aggancio si usa.
 
 Gli originali caricati con le versioni precedenti, e quelli di Capri che erano inclusi nel programma, vengono spostati da soli nella cartella del loro comune.
 
@@ -46,8 +49,10 @@ Gli originali in coordinate catastali (Cassini-Soldner) compaiono sulla mappa so
 
 - **Usa l'aggancio pronto**: per i comuni del repository (oggi Capri) c'è un aggancio già verificato sui punti fiduciali; scaricando il comune viene aggiunto da solo;
 - **Aggancio automatico**: sovrappone i tratti dell'originale alle particelle attuali (precisione 1-2 m);
-- **Carica i CXF**: i fogli CXF in coordinate catastali danno l'aggancio più preciso;
+- **Carica i CXF**: i fogli CXF in coordinate catastali danno l'aggancio più preciso. L'aggancio si calcola confrontando le particelle del CXF con quelle della mappa online dell'Agenzia: se in quel momento l'Agenzia non risponde, il CXF resta caricato e il programma ritenta da solo, dopo l'avvio e ogni 10 minuti, avvisando quando ci riesce. Gli allegati in Gauss-Boaga e i file in ETRS89 non danno aggancio;
 - la finestra **Cassini-Soldner: punti fiduciali…**, con 2-3 punti fiduciali delle monografie.
+
+Ogni originale usa l'aggancio del suo foglio, se c'è; altrimenti quello calcolato dal CXF del foglio più vicino (entro 3 km), poi quello attivo del comune. Nella **Scheda e centra…** la colonna **Aggancio** dice quale si usa e avvisa quando viene da un altro foglio (possibili scarti di qualche decimetro).
 
 ## Sulla mappa
 Gli originali si posizionano con l'aggancio Cassini-Soldner del comune. La trasparenza si regola nel pannello o nel pannello **Strati**.
