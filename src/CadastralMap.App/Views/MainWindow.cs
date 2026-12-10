@@ -1604,6 +1604,7 @@ public sealed partial class MainWindow : Window
     /// <summary>Carica originali d'impianto (zip dell'Agenzia o JPG con JGW) e riepiloga.</summary>
     public async Task GestisciOriginali()
     {
+        if (_oiSenzaAggancio.Count > 0 && !await AiutoSenzaAggancio(_oiSenzaAggancio.ToList())) return;
         var tutti = OriginaliService.Tutti;
         string elenco = tutti.Count == 0 ? "nessuno" : string.Join("\n", tutti.Select(o =>
             $"• {AppServices.Comuni.ByCode(o.Comune)?.Nome ?? (o.Comune.Length > 0 ? o.Comune : o.NomeComune)} foglio {o.Etichetta} – 1:{o.Scala}, {o.DescrizioneSistema}" +
@@ -1743,8 +1744,8 @@ public sealed partial class MainWindow : Window
                           .Where(p => { try { return OriginaleImpianto.Esamina(p).Cxf > 0; } catch { return false; } }).ToList();
         if (conCxf.Count == 0 && senza.Count > 0)
         {
-            var ra = await Dialogs.Ask(this, "Originali d'impianto", msg, "Aggancio automatico", "Più tardi");
-            if (ra == "Aggancio automatico") await AgganciaOriginaliAutomatico(senza);
+            await Dialogs.Info(this, "Originali d'impianto", msg);
+            await AiutoSenzaAggancio(senza);
             return;
         }
         if (conCxf.Count > 0)

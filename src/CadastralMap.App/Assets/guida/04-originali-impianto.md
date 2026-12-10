@@ -29,6 +29,14 @@ Gli originali stanno nell'archivio sul computer, una cartella per comune (codice
 
 Gli originali caricati con le versioni precedenti, e quelli di Capri che erano inclusi nel programma, vengono spostati da soli nella cartella del loro comune.
 
+## Perché non vedo gli originali
+Gli originali in coordinate catastali (Cassini-Soldner) compaiono sulla mappa solo quando il comune ha un **aggancio**, cioè il legame tra le sue coordinate catastali e quelle della mappa. Senza aggancio restano nell'archivio ma non vengono disegnati, e aprendo **Impianto** il programma lo spiega con una finestra di aiuto che propone le soluzioni:
+
+- **Usa l'aggancio pronto**: per i comuni del repository (oggi Capri) c'è un aggancio già verificato sui punti fiduciali; scaricando il comune viene aggiunto da solo;
+- **Aggancio automatico**: sovrappone i tratti dell'originale alle particelle attuali (precisione 1-2 m);
+- **Carica i CXF**: i fogli CXF in coordinate catastali danno l'aggancio più preciso;
+- la finestra **Cassini-Soldner: punti fiduciali…**, con 2-3 punti fiduciali delle monografie.
+
 ## Sulla mappa
 Gli originali si posizionano con l'aggancio Cassini-Soldner del comune. La trasparenza si regola nel pannello o nel pannello **Strati**.
 

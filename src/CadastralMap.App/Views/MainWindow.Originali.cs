@@ -123,12 +123,14 @@ public sealed partial class MainWindow
         {
             var prog = new Progress<string>(m => _searchStatus.Text = $"{com.Nome}: {m}");
             int n = await OriginaliService.ScaricaComune(com, prog, cts.Token);
+            bool agg = AggiungiAggancioPronto(com);
             AggiornaOriginali();
             _searchStatus.Text = $"{com.Nome}: {n} originali nell'archivio.";
             var senza = _oiSenzaAggancio.Where(o => string.Equals(o.Comune, com.Codice, StringComparison.OrdinalIgnoreCase)).ToList();
             await Dialogs.Info(this, "Scarica un comune",
                 $"Scaricati {n} originali di {com.Nome}." +
-                (senza.Count > 0 ? $"\n\n{senza.Count} non sono ancora sulla mappa: manca l'aggancio Cassini-Soldner del comune. Caricane i CXF, oppure usa \"Altri comandi…\" → \"Aggancio automatico\"." : ""));
+                (agg ? $"\n\nAggiunto anche l'aggancio Cassini-Soldner del comune ({com.Aggancio!.Nome}): gli originali sono già sulla mappa." : ""));
+            if (senza.Count > 0) await AiutoSenzaAggancio(senza);
             if (OriginaliService.Tutti.FirstOrDefault(o => string.Equals(o.Comune, com.Codice, StringComparison.OrdinalIgnoreCase) && _oiPosizionati.Any(p => p.Oi.NomeMappa == o.NomeMappa)) is { } primo)
                 CentraSuOriginale(primo);
         }
@@ -136,6 +138,65 @@ public sealed partial class MainWindow
         {
             _searchStatus.Text = "";
             await Dialogs.Info(this, "Scarica un comune", "Scaricamento non riuscito: " + ex.Message);
+        }
+    }
+
+    /// <summary>Aggiunge l'aggancio Cassini-Soldner che il repository fornisce per il comune, se il comune non ne ha già uno.</summary>
+    private bool AggiungiAggancioPronto(OriginaliService.ComuneScaricabile com)
+    {
+        if (com.Aggancio == null) return false;
+        if (S.AgganciCassini.Any(a => string.Equals(a.CodiceComune, com.Codice, StringComparison.OrdinalIgnoreCase))) return false;
+        S.AgganciCassini.Add(com.Aggancio);
+        S.Save();
+        AggiornaCassini();
+        return true;
+    }
+
+    /// <summary>
+    /// Spiega perché alcuni originali non si vedono (manca l'aggancio Cassini-Soldner del comune) e propone le soluzioni.
+    /// Restituisce false se l'utente ha scelto un'azione (il chiamante non deve proseguire con altre finestre).
+    /// </summary>
+    private async Task<bool> AiutoSenzaAggancio(List<OriginaleImpianto> senza)
+    {
+        var comuni = senza.Where(o => o.Sistema == SistemaOi.CassiniSoldner).GroupBy(o => o.Comune).ToList();
+        if (comuni.Count == 0) return true;
+        string elenco = string.Join("\n", comuni.Select(g =>
+            $"• {(AppServices.Comuni.ByCode(g.Key)?.Nome ?? (g.Key.Length > 0 ? g.Key : "comune non riconosciuto"))}: fogli {string.Join(", ", g.Select(o => o.Etichetta))}"));
+        // il repository può avere un aggancio pronto per questi comuni
+        IReadOnlyList<OriginaliService.ComuneScaricabile> indice = Array.Empty<OriginaliService.ComuneScaricabile>();
+        try { using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20)); indice = await OriginaliService.IndiceRemoto(cts.Token); }
+        catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or OperationCanceledException or System.Text.Json.JsonException) { }
+        var pronti = indice.Where(c => c.Aggancio != null && comuni.Any(g => string.Equals(g.Key, c.Codice, StringComparison.OrdinalIgnoreCase))).ToList();
+
+        var pulsanti = new List<string>();
+        if (pronti.Count > 0) pulsanti.Add("Usa l'aggancio pronto");
+        pulsanti.Add("Aggancio automatico");
+        pulsanti.Add("Carica i CXF…");
+        pulsanti.Add("Guida");
+        pulsanti.Add("Più tardi");
+        var r = await Dialogs.Ask(this, "Perché alcuni originali non si vedono",
+            "Questi originali d'impianto sono caricati ma non compaiono sulla mappa:\n" + elenco + "\n\n" +
+            "Sono disegnati nelle coordinate catastali del comune (Cassini-Soldner), un sistema locale che va «agganciato» alle coordinate della mappa. " +
+            "Finché il comune non ha un aggancio, il programma non sa dove metterli.\n\n" +
+            "Come risolvere:\n" +
+            (pronti.Count > 0 ? "• Usa l'aggancio pronto: per " + string.Join(", ", pronti.Select(c => c.Nome)) + " il programma ha già un aggancio verificato sui punti fiduciali.\n" : "") +
+            "• Aggancio automatico: sovrappone i tratti dell'originale alle particelle attuali e trova la posizione da solo (precisione 1-2 m, qualche secondo per foglio).\n" +
+            "• Carica i CXF: i fogli CXF in coordinate catastali scaricati dall'Agenzia danno l'aggancio più preciso.\n" +
+            "• In alternativa, la finestra \"Cassini-Soldner: punti fiduciali…\" con le coordinate di 2-3 punti fiduciali dalle monografie.",
+            pulsanti.ToArray());
+        switch (r)
+        {
+            case "Usa l'aggancio pronto":
+                foreach (var c in pronti) AggiungiAggancioPronto(c);
+                AggiornaOriginali();
+                var primo = OriginaliService.Tutti.FirstOrDefault(o => pronti.Any(c => c.Codice == o.Comune) && _oiPosizionati.Any(p => p.Oi.NomeMappa == o.NomeMappa));
+                if (primo != null) CentraSuOriginale(primo);
+                _searchStatus.Text = $"Aggancio aggiunto: {_oiPosizionati.Count} originali sulla mappa.";
+                return false;
+            case "Aggancio automatico": await AgganciaOriginaliAutomatico(senza); return false;
+            case "Carica i CXF…": await CaricaCxf(); AggiornaOriginali(); return false;
+            case "Guida": new GuidaWindow("Originali d'impianto").Show(this); return false;
+            default: return true;
         }
     }
 

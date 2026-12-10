@@ -1,5 +1,6 @@
 using System.Text.Json;
 using CadastralMap.Core.Catasto;
+using CadastralMap.Core.Geo;
 
 namespace CadastralMap.App;
 
@@ -147,7 +148,8 @@ internal static class OriginaliService
     }
 
     /// <summary>Comune scaricabile dal repository: codice, nome, provincia, fogli e file con la dimensione.</summary>
-    public sealed record ComuneScaricabile(string Codice, string Nome, string Provincia, IReadOnlyList<string> Fogli, IReadOnlyList<(string Nome, long Byte)> File)
+    public sealed record ComuneScaricabile(string Codice, string Nome, string Provincia, IReadOnlyList<string> Fogli, IReadOnlyList<(string Nome, long Byte)> File,
+                                           AggancioCassini? Aggancio = null)
     {
         public long Byte => File.Sum(f => f.Byte);
     }
@@ -172,8 +174,26 @@ internal static class OriginaliService
                     if (n.Length > 0 && n == Path.GetFileName(n) && new[] { ".jpg", ".jgw", ".txt" }.Contains(Path.GetExtension(n).ToLowerInvariant()))
                         file.Add((n, b));
                 }
+            // aggancio Cassini-Soldner del comune già pronto (punti con coordinate catastali e geografiche)
+            AggancioCassini? ag = null;
+            if (c.Value.TryGetProperty("aggancio", out var ja) && ja.ValueKind == JsonValueKind.Object && ja.TryGetProperty("punti", out var jp))
+            {
+                ag = new AggancioCassini
+                {
+                    Nome = ja.TryGetProperty("nome", out var jn) ? jn.GetString() ?? c.Name : c.Name,
+                    CodiceComune = c.Name.ToUpperInvariant(),
+                    Fonte = ja.TryGetProperty("fonte", out var jf) ? jf.GetString() : null,
+                };
+                foreach (var pt in jp.EnumerateArray())
+                {
+                    double D(string k) => pt.TryGetProperty(k, out var v) && v.TryGetDouble(out var x) ? x : double.NaN;
+                    var pa = new PuntoAggancio { Nome = pt.TryGetProperty("nome", out var pn) ? pn.GetString() ?? "" : "", CsX = D("csX"), CsY = D("csY"), Lat = D("lat"), Lon = D("lon") };
+                    if (!double.IsNaN(pa.CsX) && !double.IsNaN(pa.CsY) && !double.IsNaN(pa.Lat!.Value) && !double.IsNaN(pa.Lon!.Value)) ag.Punti.Add(pa);
+                }
+                if (ag.Punti.Count < 2) ag = null;
+            }
             if (c.Name.Length == 4 && c.Name.All(char.IsLetterOrDigit))
-                res.Add(new ComuneScaricabile(c.Name.ToUpperInvariant(), S("nome"), S("provincia"), fogli, file));
+                res.Add(new ComuneScaricabile(c.Name.ToUpperInvariant(), S("nome"), S("provincia"), fogli, file, ag));
         }
         return res;
     }

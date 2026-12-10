@@ -98,7 +98,34 @@
      "nome": "B696_000700.txt",
      "byte": 371
     }
-   ]
+   ],
+   "aggancio": {
+    "nome": "Capri – punti fiduciali dalle monografie",
+    "fonte": "PF12/0040, PF14/0010, PF19/0020: coordinate catastali dalle monografie e spigoli della mappa dell'Agenzia; scarti sotto 5 cm",
+    "punti": [
+     {
+      "nome": "PF12/0040",
+      "csX": 4829.593,
+      "csY": 4295.851,
+      "lat": 40.5469286,
+      "lon": 14.2353716
+     },
+     {
+      "nome": "PF14/0010",
+      "csX": 5793.4,
+      "csY": 4047,
+      "lat": 40.5556145,
+      "lon": 14.232446
+     },
+     {
+      "nome": "PF19/0020",
+      "csX": 5722.71,
+      "csY": 4281.9,
+      "lat": 40.5549753,
+      "lon": 14.235219
+     }
+    ]
+   }
   }
  }
 }
