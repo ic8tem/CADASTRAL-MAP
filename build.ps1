@@ -1,8 +1,8 @@
 ﻿# Compilazione di CADASTRAL-MAP e creazione dell'installatore
 # Requisiti: .NET 10 SDK, Inno Setup 6 (https://jrsoftware.org/isdl.php)
-# Uso (PowerShell, dalla cartella del progetto):  .\build.ps1 -Version 1.7.3
+# Uso (PowerShell, dalla cartella del progetto):  .\build.ps1 -Version 1.8.0
 
-param([string]$Version = "1.7.3")
+param([string]$Version = "1.8.0")
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
