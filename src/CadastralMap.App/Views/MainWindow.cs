@@ -32,7 +32,7 @@ public sealed class SelItem
     }
 }
 
-public sealed class MainWindow : Window
+public sealed partial class MainWindow : Window
 {
     private static readonly CultureInfo It = CultureInfo.GetCultureInfo("it-IT");
     private readonly CheckBox _chkCxfMappa = new() { Content = "Geometria dei fogli CXF sulla mappa", FontSize = 12 };
@@ -184,6 +184,7 @@ public sealed class MainWindow : Window
         {
             if (e.Key == Key.F1) { new GuidaWindow().Show(this); e.Handled = true; }
             else if (e.Key == Key.S && e.KeyModifiers.HasFlag(KeyModifiers.Control)) { _ = SalvaProgetto(false); e.Handled = true; }
+            else if (e.Key == Key.Escape && _presa != null) { AnnullaPresa(); e.Handled = true; }
             else if (e.Key == Key.Escape && _cattura != null) { AnnullaCattura(); e.Handled = true; }
             else if (e.Key == Key.Escape && _appoggio != null) { FineAppoggio(annulla: true); e.Handled = true; }
             else if (e.Key == Key.Escape && (_map.MisuraAttiva || _map.Misura.Count > 0)) { FineMisura(cancella: true); e.Handled = true; }
@@ -351,7 +352,10 @@ public sealed class MainWindow : Window
         ToolTip.SetTip(bZrn, "Rischi, terreno, uso del suolo, quotazioni OMI, vincoli della particella (servizio gratuito Zornade, serve un token personale)");
         bZrn.Click += (_, _) => _ = DatiZornade();
         var selBtns = new WrapPanel { Orientation = Orientation.Horizontal };
-        foreach (var b in new[] { bZoom, bZoomAll, bRemove, bClear, bFraz, BottoneAiuto("Frazionamento"), bZrn }) { b.Margin = new Thickness(0, 0, 6, 4); b.FontSize = 12; selBtns.Children.Add(b); }
+        var bTm = new Button { Content = "Tipo mappale…" };
+        ToolTip.SetTip(bTm, "Analizza il contorno di un fabbricato nuovo o ampliato rispetto alla particella scelta, ai fabbricati dei CXF e all'originale d'impianto; bozza della riga 7");
+        bTm.Click += (_, _) => _ = AvviaTipoMappale();
+        foreach (var b in new[] { bZoom, bZoomAll, bRemove, bClear, bFraz, BottoneAiuto("Frazionamento"), bTm, BottoneAiuto("Tipi mappali"), bZrn }) { b.Margin = new Thickness(0, 0, 6, 4); b.FontSize = 12; selBtns.Children.Add(b); }
 
         var p = new StackPanel { Spacing = 6 };
         p.Children.Add(Dialogs.Title("Ricerca catastale"));
@@ -1033,6 +1037,7 @@ public sealed class MainWindow : Window
 
     private async Task OnMapClick(double e, double n, bool ctrl)
     {
+        if (_presa != null) { await RisolviPresa(e, n); return; }
         if (_cattura != null) { await CatturaSuMappa(e, n); return; }
         if (_confrontoSuperfici) { _confrontoSuperfici = false; await ConfrontaSuperfici(e, n); return; }
         if (_appoggio != null) { await ClicAppoggio(e, n); return; }
@@ -1417,7 +1422,7 @@ public sealed class MainWindow : Window
     // ------------------------------------------------------------------ pannello dei layer
 
     /// <summary>Strati con visibilità e opacità salvate in <see cref="AppSettings.Strati"/> (gli altri hanno impostazioni proprie).</summary>
-    private static readonly string[] StratiGenerici = { "fondo", "catasto", "dem", "cxf", "fiduciali", "rilievo", "rilievodxf", "frazionamento", "misure" };
+    private static readonly string[] StratiGenerici = { "fondo", "catasto", "dem", "cxf", "fiduciali", "rilievo", "rilievodxf", "frazionamento", "misure", "confronto", "tipomappale", "riorienta" };
 
     private StatoStrato Strato(string id)
     {
@@ -1478,6 +1483,8 @@ public sealed class MainWindow : Window
         VoceGenerica("rilievodxf", "Rilievo DXF/DWG", "Il disegno del rilievo orientato sui punti di appoggio"),
         VoceGenerica("frazionamento", "Frazionamento", "Linee di taglio e superfici delle parti"),
         VoceGenerica("misure", "Misure salvate", "Le misure di lunghezza e di area rimaste sulla mappa"),
+        VoceGenerica("confronto", "Confronto originale / mappa attuale", "Tratti dell'originale d'impianto: verdi se coincidono con la mappa attuale, rossi se se ne discostano"),
+        VoceGenerica("tipomappale", "Tipo mappale", "Contorno del fabbricato analizzato, tratteggiato se di modesta entità"),
     };
 
     /// <summary>Apre (o porta davanti) il pannello dei layer.</summary>
@@ -1568,6 +1575,7 @@ public sealed class MainWindow : Window
             if (S.OriginaliNascosti.Contains(o.NomeMappa, StringComparer.OrdinalIgnoreCase)) continue;
             var tl = OiInGradi(o, o.AltoSinistra, cache); var tr = OiInGradi(o, o.AltoDestra, cache); var bl = OiInGradi(o, o.BassoSinistra, cache);
             if (tl == null || tr == null || bl == null) { _oiSenzaAggancio.Add(o); continue; }
+            if (S.CorrezioniOriginali.TryGetValue(o.NomeMappa, out var cor)) { tl = Corretto(cor, tl.Value); tr = Corretto(cor, tr.Value); bl = Corretto(cor, bl.Value); }
             _oiPosizionati.Add((o, new OiSullaMappa { File = o.FileImmagine, Nome = o.NomeMappa, W = o.Larghezza, H = o.Altezza, TL = tl.Value, TR = tr.Value, BL = bl.Value }));
         }
         _map.Originali = _oiPosizionati.Select(x => x.Map).ToList();
@@ -1583,7 +1591,6 @@ public sealed class MainWindow : Window
         string elenco = tutti.Count == 0 ? "nessuno" : string.Join("\n", tutti.Select(o =>
             $"• {AppServices.Comuni.ByCode(o.Comune)?.Nome ?? (o.Comune.Length > 0 ? o.Comune : o.NomeComune)} foglio {o.Etichetta} – 1:{o.Scala}, {o.DescrizioneSistema}" +
             (o.ScartoMedio is double sm ? $", scarto medio della georeferenziazione {sm.ToString("0.00", It)} m" : "") +
-            (OriginaliService.Incorporato(o) ? " (incluso nel programma)" : "") +
             (S.OriginaliNascosti.Contains(o.NomeMappa, StringComparer.OrdinalIgnoreCase) ? " – nascosto" : "") +
             (_oiSenzaAggancio.Contains(o) ? " – manca l'aggancio Cassini-Soldner del comune" : "")));
         var r = await Dialogs.Ask(this, "Originali d'impianto",
@@ -1591,10 +1598,23 @@ public sealed class MainWindow : Window
             "dell'Agenzia (\"Consultazione dei fogli di mappa catastale\" → \"Fogli Originali di Impianto\"): zip con immagine JPG, file JGW e metadati TXT. " +
             "Gli zip si caricano così come sono stati scaricati (anche più insieme, anche zip di zip o con dentro i CXF), oppure trascinandoli sulla finestra del programma.\n\n" +
             "Quelli in coordinate catastali si posizionano con l'aggancio Cassini-Soldner del comune (dai CXF, dai punti fiduciali o dall'origine catastale).\n\n" +
+            "Ogni comune ha la sua cartella nell'archivio; da \"Archivio per comune…\" si scaricano i comuni pronti (oggi Capri) e si tolgono quelli che non servono.\n\n" +
             "Originali disponibili:\n" + elenco,
-            _oiSenzaAggancio.Count > 0 ? new[] { "Carica zip o JPG…", "Aggancio automatico…", "Mostra/nascondi…", "Scheda e centra…", "OK" } : new[] { "Carica zip o JPG…", "Mostra/nascondi…", "Scheda e centra…", "OK" });
-        if (r == "Aggancio automatico…") await AgganciaOriginaliAutomatico(_oiSenzaAggancio.ToList());
-        else if (r == "Scheda e centra…") await SchedaOriginali();
+            new[] { "Carica zip o JPG…", "Archivio per comune…", "Altri comandi…", "OK" });
+        if (r == "Archivio per comune…") await ArchivioOriginali();
+        else if (r == "Altri comandi…")
+        {
+            var comandi = new List<(string Testo, Func<Task> Azione)>();
+            if (_oiSenzaAggancio.Count > 0) comandi.Add(("Aggancio automatico dei fogli senza aggancio", () => AgganciaOriginaliAutomatico(_oiSenzaAggancio.ToList())));
+            comandi.Add(("Mostra o nascondi i fogli", MostraNascondiOriginali));
+            comandi.Add(("Scheda dei metadati e centra su un foglio", SchedaOriginali));
+            comandi.Add(("Riorienta un foglio su punti di appoggio", RiorientaOriginale));
+            comandi.Add(("Confronto con la mappa attuale", ConfrontoOriginale));
+            comandi.Add(("Ricalco del foglio in DXF", RicalcoOriginaleDxf));
+            var sc = await Dialogs.Scelte(this, "Originali d'impianto", "Scegli il comando.",
+                Array.Empty<(string, bool, bool)>(), "Comando:", comandi.Select(c => c.Testo).ToList());
+            if (sc is { Voce: >= 0 } v) await comandi[v.Voce].Azione();
+        }
         else if (r == "Carica zip o JPG…")
         {
             var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
@@ -1664,13 +1684,13 @@ public sealed class MainWindow : Window
             o.DescrizioneSistema,
             o.DimensionePixel.ToString("0.000", It),
             $"{o.Larghezza} × {o.Altezza}",
-            OriginaliService.Incorporato(o) ? "incluso nel programma" : "caricato da te",
+            OriginaliService.PosizioneInArchivio(o),
             StatoOi(o),
         }).ToList();
         new TabellaWindow("Originali d'impianto – scheda",
             "Metadati forniti dall'Agenzia con ogni foglio: data dell'orientamento e scarti (in metri) della georeferenziazione dell'immagine. " +
             "La dimensione del pixel è in metri sul terreno, nel sistema del file JGW.",
-            new[] { "Comune", "Sez.", "Foglio", "Nome mappa", "Ufficio", "Scala", "Orientamento", "Scarto medio (m)", "Scarto max (m)", "Sistema", "Pixel (m)", "Immagine (px)", "Origine", "Stato" },
+            new[] { "Comune", "Sez.", "Foglio", "Nome mappa", "Ufficio", "Scala", "Orientamento", "Scarto medio (m)", "Scarto max (m)", "Sistema", "Pixel (m)", "Immagine (px)", "File nell'archivio", "Stato" },
             righe).Show(this);
         var posizionati = tutti.Where(o => _oiPosizionati.Any(v => v.Oi.NomeMappa == o.NomeMappa)).ToList();
         if (posizionati.Count == 0) return;
