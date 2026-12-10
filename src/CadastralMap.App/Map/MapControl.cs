@@ -223,7 +223,8 @@ public sealed partial class MapControl : Control
             ConStrato(ctx, "rilievodxf", () => DrawRilievoDxf(ctx));
             ConStrato(ctx, "frazionamento", () => DrawFrazionamento(ctx));
             ConStrato(ctx, "misure", () => DrawMisureSalvate(ctx));
-            foreach (var (chiave, linee) in Evidenze) ConStrato(ctx, chiave, () => DrawEvidenze(ctx, linee));
+            foreach (var (chiave, linee) in Evidenze)
+                if (chiave != "sviluppi" || (MostraOriginali && Originali.Count > 0)) ConStrato(ctx, chiave, () => DrawEvidenze(ctx, linee));
             DrawMisura(ctx);
         }
     }
@@ -792,7 +793,7 @@ public sealed partial class MapControl : Control
     /// <summary>Fonte del fondo da usare ora (con la cascata automatica delle foto).</summary>
     public ImagerySource? SorgenteFondo()
     {
-        if (FondoScelto == "none") return null;
+        if (FondoScelto is "none" or "impianto") return null; // con la mappa d'impianto il fondo sono gli originali
         if (FondoScelto != "auto")
         {
             var s = ImagerySources.ById(FondoScelto);

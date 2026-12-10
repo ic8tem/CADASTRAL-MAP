@@ -104,7 +104,7 @@ public sealed partial class MainWindow : Window
 
     private static (string Id, string Nome)[] ElencoFondi()
     {
-        var l = new List<(string, string)> { ("auto", "Foto automatica (la più recente)") };
+        var l = new List<(string, string)> { ("auto", "Foto automatica (la più recente)"), ("impianto", "Mappa d'impianto (originali)") };
         foreach (var s in ImagerySources.Predefinite)
             l.Add((s.Id, s.Id == "esri" ? "Esri World Imagery (chiave API)" : s.Nome));
         foreach (var s in ImagerySources.Personalizzate) l.Add((s.Id, "★ " + s.Nome));
@@ -226,10 +226,12 @@ public sealed partial class MainWindow : Window
             var id = Fondi[_fondoBox.SelectedIndex].Id;
             if (id == "esri" && string.IsNullOrEmpty(AppServices.EsriKey))
                 _ = Dialogs.Info(this, "Chiave Esri mancante", "Per le foto Esri serve la chiave API gratuita di ArcGIS Location Platform: inseriscila in Opzioni → Generale. Nel frattempo uso l'ortofoto AGEA.");
+            string prima = S.FondoPreferito;
             S.FondoPreferito = id;
             _map.FondoScelto = id;
             _map.ResetFonti();
             UpdateFotoText(null);
+            _ = FondoImpianto(prima, id);
         };
         _opacity.Value = S.OpacitaCatastoPercento;
         _opacity.PropertyChanged += (_, e) =>
@@ -667,7 +669,8 @@ public sealed partial class MainWindow : Window
     {
         if (info != null) _lastEsri = info;
         var s = _map.SorgenteFondo();
-        _fotoText.Text = s == null ? "Fondo: nessuno"
+        _fotoText.Text = _map.FondoScelto == "impianto" ? "Fondo: mappa d'impianto"
+            : s == null ? "Fondo: nessuno"
             : s.Id == "esri" ? (_lastEsri != null ? $"Foto: Esri – {_lastEsri.Fornitore} {_lastEsri.Data}, {_lastEsri.Risoluzione}" : "Foto: Esri World Imagery")
             : s.TestoBarra != null ? s.TestoBarra
             : s.Id == "agea2012" ? "Foto: AGEA 2012 (Geoportale Nazionale)"

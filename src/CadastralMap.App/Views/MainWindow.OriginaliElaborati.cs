@@ -53,6 +53,7 @@ public sealed partial class MainWindow
                 bool carta = S.OriginaliCartaTrasparente; double margine = S.OriginaliMargineRitaglio;
                 var (w, h) = File.Exists(png) ? DimensioniPng(png) : await Task.Run(() => Elabora(o, tl, tr, bl, confine, margine, carta, png));
                 _oiElaborati[o.NomeMappa] = (chiave, png, w, h);
+                _oiZoneFuori[o.NomeMappa] = (LeggiZone(png), w, h);
                 fatti++;
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or UnauthorizedAccessException)
@@ -65,6 +66,7 @@ public sealed partial class MainWindow
         _searchStatus.Text = fatti > 0 ? $"Originali d'impianto preparati: {fatti}." : _searchStatus.Text;
         MettiElaboratiSullaMappa();
         PulisciElaborati();
+        await SegnalaSviluppi(lista, fogliPerComune);
     }
 
     private static PointD U(int zona, (double Lat, double Lon) p) { var (e, n) = Crs.ToUtm(zona, p.Lat, p.Lon); return new PointD(e, n); }
@@ -163,14 +165,83 @@ public sealed partial class MainWindow
             maschera = mb.Bytes;
             if (maschera.Length != dim.Width * dim.Height) maschera = null; // righe con riempimento: maschera non usabile
         }
+        // zone disegnate fuori dal bordo del foglio (sviluppi, tabelle): salvate accanto all'immagine
+        var zone = maschera != null ? ElaborazioneOi.ZoneFuoriFoglio(rgba, maschera, dim.Width, dim.Height) : new List<(int X0, int Y0, int X1, int Y1)>();
         ElaborazioneOi.ApplicaAlfa(rgba, maschera, carta);
         Directory.CreateDirectory(Path.GetDirectoryName(png)!);
+        File.WriteAllLines(png + ".zone", zone.Select(z => $"{z.X0};{z.Y0};{z.X1};{z.Y1}"));
         using var img = SkiaSharp.SKImage.FromPixelCopy(info, rgba, info.RowBytes);
         using var data = img.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
         string tmp = png + ".part";
         using (var fs = File.Create(tmp)) data.SaveTo(fs);
         File.Move(tmp, png, overwrite: true);
         return (dim.Width, dim.Height);
+    }
+
+    /// <summary>Zone fuori dal foglio trovate nell'immagine elaborata (pixel), con le dimensioni dell'immagine.</summary>
+    private readonly Dictionary<string, (List<(int X0, int Y0, int X1, int Y1)> Zone, int W, int H)> _oiZoneFuori = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _sviluppiSegnalati = new(StringComparer.OrdinalIgnoreCase);
+
+    private static List<(int X0, int Y0, int X1, int Y1)> LeggiZone(string png)
+    {
+        var l = new List<(int, int, int, int)>();
+        try
+        {
+            if (!File.Exists(png + ".zone")) return l;
+            foreach (var r in File.ReadAllLines(png + ".zone"))
+            {
+                var p = r.Split(';');
+                if (p.Length == 4 && int.TryParse(p[0], out var a) && int.TryParse(p[1], out var b) && int.TryParse(p[2], out var c) && int.TryParse(p[3], out var d)) l.Add((a, b, c, d));
+            }
+        }
+        catch (IOException) { }
+        return l;
+    }
+
+    /// <summary>
+    /// Segnala gli sviluppi: fogli che nella mappa attuale hanno uno sviluppo (es. 1_Z) e zone dell'originale disegnate fuori dal
+    /// bordo del foglio, di solito il riquadro dello sviluppo a scala diversa. Le zone sono segnate in arancio sulla mappa.
+    /// Ogni foglio viene segnalato una volta per sessione.
+    /// </summary>
+    private async Task SegnalaSviluppi(List<(OriginaleImpianto Oi, OiSullaMappa Map)> lista, Dictionary<string, IReadOnlyList<CadFeature>?> fogliPerComune)
+    {
+        var righe = new List<string>();
+        var segni = new List<MapControl.LineaEvidenza>();
+        var arancio = Avalonia.Media.Color.FromRgb(0xF0, 0x80, 0x00);
+        foreach (var (o, m) in lista)
+        {
+            if (o.Sviluppo != "0") continue; // è già uno sviluppo a sé
+            var sviluppi = (fogliPerComune.TryGetValue(o.Comune, out var fg) ? fg : null)?
+                .Where(f => f.Ref is { } r && r.Foglio == o.Foglio && r.Sviluppo != "" && (r.Allegato == (o.Allegato == "0" ? "" : o.Allegato)))
+                .Select(f => f.Ref!.FoglioLabel).Distinct().ToList() ?? new List<string>();
+            (List<(int X0, int Y0, int X1, int Y1)> Zone, int W, int H) zone = (new List<(int X0, int Y0, int X1, int Y1)>(), 0, 0);
+            if (_oiZoneFuori.TryGetValue(o.NomeMappa, out var z)) zone = z;
+            if (sviluppi.Count == 0 && zone.Zone.Count == 0) continue;
+            // riquadri delle zone sulla mappa, dagli spigoli dell'immagine
+            if (zone.W > 0)
+                foreach (var (x0, y0, x1, y1) in zone.Zone)
+                {
+                    (double, double) P(double c, double r) => (m.TL.Lat + (m.TR.Lat - m.TL.Lat) * c / zone.W + (m.BL.Lat - m.TL.Lat) * r / zone.H,
+                                                              m.TL.Lon + (m.TR.Lon - m.TL.Lon) * c / zone.W + (m.BL.Lon - m.TL.Lon) * r / zone.H);
+                    segni.Add(new MapControl.LineaEvidenza(new() { P(x0, y0), P(x1, y0), P(x1, y1), P(x0, y1) }, arancio, 2.2, true, true));
+                }
+            if (_sviluppiSegnalati.Contains(o.NomeMappa)) continue;
+            _sviluppiSegnalati.Add(o.NomeMappa);
+            string nome = AppServices.Comuni.ByCode(o.Comune)?.Nome ?? o.Comune;
+            righe.Add($"• {nome}, foglio {o.Etichetta}: " +
+                (zone.Zone.Count > 0 ? $"{zone.Zone.Count} {(zone.Zone.Count == 1 ? "zona disegnata" : "zone disegnate")} fuori dal bordo del foglio (riquadro arancio)" : "") +
+                (zone.Zone.Count > 0 && sviluppi.Count > 0 ? "; " : "") +
+                (sviluppi.Count > 0 ? "nella mappa attuale esiste lo sviluppo " + string.Join(", ", sviluppi) : ""));
+        }
+        _map.Evidenze["sviluppi"] = segni;
+        _map.InvalidateVisual();
+        if (righe.Count == 0) return;
+        await Dialogs.Info(this, "Sviluppi negli originali d'impianto",
+            "Negli originali ci sono probabilmente degli sviluppi:\n" + string.Join("\n", righe) + "\n\n" +
+            "Uno sviluppo è una parte del foglio ridisegnata a scala più grande (per esempio 1:1000 su un foglio 1:2000) in un riquadro, " +
+            "di solito in uno spazio libero del foglio, come il mare. Non è nella sua posizione reale: non va confrontato con la mappa né usato per riorientare. " +
+            "Con «Originali ritagliati sul bordo del foglio» acceso resta fuori dalla mappa. Per vederlo al suo posto serve il foglio dello sviluppo " +
+            "(es. B696_00010Z), da caricare a parte se l'Agenzia lo fornisce.");
     }
 
     /// <summary>Cancella le immagini elaborate non più usate.</summary>
@@ -214,6 +285,44 @@ public sealed partial class MainWindow
         _map.CatastoSoloLinee = linee;
         _map.LineeCatastoRosse = rosse;
         _map.Refresh();
+    }
+
+    // ================================================================== mappa d'impianto come fondo
+
+    /// <summary>
+    /// Fondo "Mappa d'impianto": niente foto, gli originali d'impianto accesi e pieni come fondo, il catasto di oggi sopra a linee.
+    /// Lasciando questo fondo per un altro, gli originali si spengono (si riaccendono dal pannello Strati).
+    /// </summary>
+    private async Task FondoImpianto(string prima, string ora)
+    {
+        if (ora == "impianto")
+        {
+            if (_chkOi.IsChecked != true) _chkOi.IsChecked = true; // accende gli originali e il catasto a linee
+            if (_opOi.Value < 100) _opOi.Value = 100;
+            if (!S.CatastoSoloLineeSuOriginali) { S.CatastoSoloLineeSuOriginali = true; S.Save(); AggiornaModoCatasto(); }
+            if (OriginaliService.Tutti.Count == 0)
+            {
+                var r = await Dialogs.Ask(this, "Mappa d'impianto",
+                    "Per usare la mappa d'impianto come fondo servono gli originali d'impianto del comune: non ce ne sono nell'archivio.\n\n" +
+                    "Puoi scaricare un comune già pronto (oggi Capri) oppure caricare i tuoi zip dell'Agenzia.",
+                    "Scarica un comune…", "Carica file…", "Più tardi");
+                if (r == "Scarica un comune…") await ScaricaComuneOriginali();
+                else if (r == "Carica file…") await CaricaFileDialogo();
+            }
+            else if (_oiSenzaAggancio.Count > 0) await AiutoSenzaAggancio(_oiSenzaAggancio.ToList());
+            else if (_oiPosizionati.Count > 0 && !_oiPosizionati.Any(p => Visibile(p.Map)))
+                _searchStatus.Text = "Fondo: mappa d'impianto. In questa zona non ci sono originali: spostati sui comuni dell'archivio (Impianto → Archivio per comune).";
+        }
+        else if (prima == "impianto" && _chkOi.IsChecked == true) _chkOi.IsChecked = false;
+    }
+
+    private bool Visibile(OiSullaMappa m)
+    {
+        var (lat, lon) = _map.View.CenterLatLon;
+        double la0 = new[] { m.TL.Lat, m.TR.Lat, m.BL.Lat }.Min(), la1 = new[] { m.TL.Lat, m.TR.Lat, m.BL.Lat }.Max();
+        double lo0 = new[] { m.TL.Lon, m.TR.Lon, m.BL.Lon }.Min(), lo1 = new[] { m.TL.Lon, m.TR.Lon, m.BL.Lon }.Max();
+        double dLa = la1 - la0, dLo = lo1 - lo0;
+        return lat >= la0 - dLa && lat <= la1 + dLa && lon >= lo0 - dLo && lon <= lo1 + dLo;
     }
 
     // ================================================================== banda del confronto con l'impianto

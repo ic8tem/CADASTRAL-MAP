@@ -13,6 +13,8 @@ Con **Carica una cartella…** si importa un archivio intero: il programma cerca
 Non sono importabili gli **estratti in PDF** (non georeferenziati) e, per ora, le immagini **TIFF**.
 
 ## L'originale come fondo del catasto attuale
+Nel menu **Fondo** (in alto a sinistra o cliccando il nome del fondo nella barra in basso) c'è la voce **Mappa d'impianto (originali)**: toglie la foto, mette gli originali d'impianto pieni come fondo e il catasto di oggi sopra a sole linee. Se nell'archivio non ci sono originali, o manca l'aggancio del comune, il programma lo dice e propone come rimediare. Scegliendo un altro fondo gli originali si spengono.
+
 Quando gli originali sono sulla mappa compare in basso a destra la **banda del confronto**: spiega cosa si sta guardando, regola l'opacità dell'originale e porta ai comandi **Riorienta un foglio…** e **Confronto automatico…**. **Interrompi** (o Esc) ferma la presa dei punti del riorientamento; **Esci dal confronto** nasconde gli originali e riporta il catasto normale (restano nell'archivio e si riaccendono dal pannello Strati o da Impianto).
 
 Con gli originali sulla mappa, il catasto attuale si disegna **sopra** di loro a sole linee: spariscono i riempimenti di particelle, fabbricati e strade e restano confini, numeri e simboli, di partenza in **rosso**. Così l'originale fa da fondo e si vede subito cosa è cambiato dall'impianto e se gli allineamenti coincidono. Le due caselle **Sopra gli originali, catasto attuale a sole linee** e **Linee del catasto attuale in rosso** sono nel pannello di esportazione; con gli originali spenti il catasto torna normale.
@@ -24,6 +26,11 @@ Ogni scansione contiene anche il margine, il cartiglio e parte dei fogli confina
 - **Carta degli originali trasparente**: il bianco della carta diventa trasparente e resta l'inchiostro. Sotto si vede la foto o la mappa, e a bordo foglio si leggono insieme i tratti di entrambi i fogli.
 
 Le immagini elaborate si preparano in sottofondo la prima volta (qualche secondo per foglio) e vengono rifatte solo se cambiano la posizione, il bordo o le impostazioni. Nel DXF diventano PNG con la trasparenza.
+
+## Sviluppi
+Alcuni originali contengono uno **sviluppo**: una parte del foglio (per esempio il centro abitato) ridisegnata a scala più grande, come «Sviluppo A Scala di 1:1000», in un riquadro messo in uno spazio libero del foglio, spesso il mare. Lo sviluppo **non è nella sua posizione reale** e non va confrontato con la mappa né usato per riorientare.
+
+Quando prepara gli originali ritagliati, il programma cerca le zone disegnate fuori dal bordo del foglio e controlla se nella mappa attuale il foglio ha uno sviluppo (per esempio 1_Z). Se ne trova, lo segnala con un messaggio e contorna la zona in **arancio** sulla mappa. Con il ritaglio sul bordo del foglio acceso lo sviluppo resta fuori. Per vederlo al suo posto serve il foglio dello sviluppo (es. B696_00010Z), da caricare a parte se l'Agenzia lo fornisce. Il riconoscimento delle zone è automatico: può segnalare anche tabelle o legende disegnate fuori dal foglio.
 
 ## Archivio per comune
 Gli originali stanno nell'archivio sul computer, una cartella per comune (codice catastale, per esempio B696 per Capri). Dal programma non sono più inclusi: da **Originali d'impianto…** → **Archivio per comune…**:

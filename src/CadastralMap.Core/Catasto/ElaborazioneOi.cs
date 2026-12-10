@@ -37,6 +37,78 @@ public static class ElaborazioneOi
         return mediana;
     }
 
+    /// <summary>
+    /// Zone disegnate fuori dal bordo del foglio (maschera 0): riquadri con uno sviluppo a scala diversa, tabelle, legende.
+    /// Lavora su celle di <paramref name="cella"/> pixel: una cella è "inchiostro fuori" se ha abbastanza pixel scuri fuori
+    /// dalla maschera; le celle vicine si uniscono e restano le zone di almeno <paramref name="quotaMinima"/> dell'immagine.
+    /// La cornice esterna del foglio (3% per lato) non conta. Restituisce i riquadri in pixel.
+    /// </summary>
+    public static List<(int X0, int Y0, int X1, int Y1)> ZoneFuoriFoglio(byte[] rgba, byte[] maschera, int w, int h, int cella = 8, double quotaMinima = 0.02)
+    {
+        int n = w * h;
+        if (rgba.Length < n * 4 || maschera.Length != n) throw new ArgumentException("Dimensioni non coerenti.");
+        var ist = new int[256];
+        for (int i = 0; i < n; i += 7) ist[Luminosita(rgba, i)]++;
+        int tot = ist.Sum(), acc = 0, mediana = 255;
+        for (int i = 0; i < 256; i++) { acc += ist[i]; if (acc >= tot / 2) { mediana = i; break; } }
+        int soglia = Math.Max(20, mediana - 70);
+        int cw = (w + cella - 1) / cella, ch = (h + cella - 1) / cella;
+        var conta = new int[cw * ch];
+        int bx = (int)(w * 0.03), by = (int)(h * 0.03);
+        for (int y = by; y < h - by; y++)
+            for (int x = bx; x < w - bx; x++)
+            {
+                int i = y * w + x;
+                if (maschera[i] != 0) continue;
+                if (Luminosita(rgba, i) < soglia) conta[(y / cella) * cw + x / cella]++;
+            }
+        int minimo = Math.Max(2, cella * cella / 50);
+        var piena = new bool[cw * ch];
+        for (int i = 0; i < piena.Length; i++) piena[i] = conta[i] >= minimo;
+        // le linee di un disegno sono rade: unisco le celle entro 2 celle di distanza
+        var unita = new bool[cw * ch];
+        for (int y = 0; y < ch; y++)
+            for (int x = 0; x < cw; x++)
+            {
+                if (!piena[y * cw + x]) continue;
+                for (int dy = -2; dy <= 2; dy++)
+                    for (int dx = -2; dx <= 2; dx++)
+                    {
+                        int xx = x + dx, yy = y + dy;
+                        if (xx >= 0 && yy >= 0 && xx < cw && yy < ch) unita[yy * cw + xx] = true;
+                    }
+            }
+        var lab = new int[cw * ch];
+        var res = new List<(int, int, int, int)>();
+        var coda = new Queue<int>();
+        int e = 0;
+        for (int s0 = 0; s0 < unita.Length; s0++)
+        {
+            if (!unita[s0] || lab[s0] != 0) continue;
+            e++; lab[s0] = e; coda.Enqueue(s0);
+            int x0 = int.MaxValue, y0 = int.MaxValue, x1 = -1, y1 = -1, celle = 0;
+            while (coda.Count > 0)
+            {
+                int i = coda.Dequeue();
+                int x = i % cw, y = i / cw;
+                if (piena[i]) { celle++; x0 = Math.Min(x0, x); y0 = Math.Min(y0, y); x1 = Math.Max(x1, x); y1 = Math.Max(y1, y); }
+                for (int dy = -1; dy <= 1; dy++)
+                    for (int dx = -1; dx <= 1; dx++)
+                    {
+                        int xx = x + dx, yy = y + dy;
+                        if (xx < 0 || yy < 0 || xx >= cw || yy >= ch) continue;
+                        int j = yy * cw + xx;
+                        if (unita[j] && lab[j] == 0) { lab[j] = e; coda.Enqueue(j); }
+                    }
+            }
+            if (celle < 40 || x1 < 0) continue;
+            double area = (double)(x1 - x0 + 1) * (y1 - y0 + 1) * cella * cella;
+            if (area < quotaMinima * w * h) continue;
+            res.Add((x0 * cella, y0 * cella, Math.Min(w, (x1 + 1) * cella), Math.Min(h, (y1 + 1) * cella)));
+        }
+        return res;
+    }
+
     private static int Luminosita(byte[] rgba, int i) => (rgba[4 * i] * 299 + rgba[4 * i + 1] * 587 + rgba[4 * i + 2] * 114) / 1000;
 
     /// <summary>Dall'UTM al pixel dell'immagine, inverso della posizione data dagli spigoli (alto sinistra, alto destra, basso sinistra).</summary>

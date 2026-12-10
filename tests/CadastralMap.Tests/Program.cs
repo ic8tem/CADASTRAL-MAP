@@ -1064,6 +1064,27 @@ Console.WriteLine("== Originali affiancati: ritaglio e carta trasparente");
     Check("Dall'UTM al pixel dell'originale", Math.Abs(elQ.X - 400) < 1e-6 && Math.Abs(elQ.Y - 300) < 1e-6, $"{elQ.X:0.000} {elQ.Y:0.000}");
 }
 
+Console.WriteLine("== Sviluppi fuori dal bordo del foglio");
+{
+    int sw0 = 400, sh0 = 300;
+    var img0 = new byte[sw0 * sh0 * 4];
+    for (int i = 0; i < sw0 * sh0; i++) { img0[4 * i] = 235; img0[4 * i + 1] = 225; img0[4 * i + 2] = 200; img0[4 * i + 3] = 255; }
+    void Ink(int x, int y) { int i = y * sw0 + x; img0[4 * i] = 40; img0[4 * i + 1] = 30; img0[4 * i + 2] = 20; }
+    var msk0 = new byte[sw0 * sh0];
+    // foglio: metà sinistra; dentro, un reticolo di confini (non deve contare)
+    for (int y = 0; y < sh0; y++) for (int x = 0; x < 200; x++) msk0[y * sw0 + x] = 255;
+    for (int y = 20; y < 280; y += 12) for (int x = 20; x < 190; x++) Ink(x, y);
+    // fuori dal foglio: riquadro di uno sviluppo 120 × 90 pixel con particelle disegnate
+    for (int y = 150; y < 240; y += 10) for (int x = 250; x < 370; x++) Ink(x, y);
+    for (int x = 250; x < 370; x += 15) for (int y = 150; y < 240; y++) Ink(x, y);
+    // fuori dal foglio, una scritta piccola (non è un riquadro)
+    for (int x = 260; x < 290; x++) Ink(x, 40);
+    var zone = ElaborazioneOi.ZoneFuoriFoglio(img0, msk0, sw0, sh0);
+    Check("Sviluppo riconosciuto fuori dal foglio, scritta piccola ignorata",
+          zone.Count == 1 && zone[0].X0 <= 252 && zone[0].X1 >= 368 && zone[0].Y0 <= 152 && zone[0].Y1 >= 238,
+          string.Join("; ", zone.Select(z => $"{z.X0},{z.Y0}-{z.X1},{z.Y1}")));
+}
+
 Console.WriteLine("== Corpi di fabbrica di una particella");
 {
     int cw = 300, ch = 200; var cm = new bool[cw * ch];
