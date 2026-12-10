@@ -3726,7 +3726,19 @@ public sealed partial class MainWindow : Window
             r = await Dialogs.Ask(this, "Punti fiduciali TAF",
                 $"TAF {(t.Ufficio.Length > 0 ? "dell'ufficio " + t.Ufficio : "caricata da file")}, aggiornata il {t.Aggiornata:dd/MM/yyyy}: " +
                 $"{TafService.Punti(com).Count} punti fiduciali per {nome}.\n\n" + RiepilogoTaf(com),
-                "Riscarica ora", "Carica file TAF…", "Esporta CSV…", "Mutue distanze (DIS)…", "Apri pagina dell'Agenzia", "OK");
+                "Riscarica ora", "Carica file TAF…", "Strumenti…", "OK");
+        if (r == "Strumenti…")
+        {
+            var cmd = new[] { "Confronto TAF / CXF (tabella)", "Fiduciali per il rilievo delle particelle selezionate", "Mutue distanze (DIS)…", "Esporta CSV…", "Apri pagina dell'Agenzia" };
+            var sc = await Dialogs.Scelte(this, "Punti fiduciali", "Scegli il comando.", Array.Empty<(string, bool, bool)>(), "Comando:", cmd.ToList());
+            if (sc is not { Voce: >= 0 } sv) return;
+            switch (sv.Voce)
+            {
+                case 0: await ConfrontoTafCxf(com); return;
+                case 1: await FiducialiPerRilievo(); return;
+                default: r = cmd[sv.Voce]; break;
+            }
+        }
         if (r is "Scarica" or "Riscarica ora")
         {
             _searchStatus.Text = "Scarico la TAF dal sito dell'Agenzia delle Entrate…";

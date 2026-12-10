@@ -1168,5 +1168,19 @@ Console.WriteLine("== Corpi di fabbrica di una particella");
     Check("Origine stimata: affidabile e riconoscibile", ec.OrigineAffidabile && AggancioComune.Stimata(ec.Origine!.Testo) && !AggancioComune.Stimata("+proj=cass +lat_0=40"));
 }
 
+// ---------------------------------------------------------------- proposta dei fiduciali per il rilievo
+{
+    // quattro fiduciali vicini tutti a Nord-Est e tre più lontani attorno: vanno scelti quelli che circondano la zona
+    var pfs = new List<(string, double, double)>
+    {
+        ("A", 100, 100), ("B", 120, 90), ("C", 90, 130), ("D", 140, 140),
+        ("N", 0, 400), ("SO", -350, -250), ("SE", 350, -250),
+    };
+    var pr = SceltaFiduciali.Proponi(pfs, 0, 0);
+    var sc3 = pr.Where(p => p.Scelto).Select(p => p.Nome).OrderBy(x => x).ToList();
+    Check("Fiduciali: proposti tre che circondano la zona", sc3.Count == 3 && SceltaFiduciali.VarcoMassimo(pr.Where(p => p.Scelto)) < 180, string.Join(",", sc3));
+    Check("Fiduciali: ordinati per distanza con direzione", pr[0].Nome == "A" && Math.Abs(pr.First(p => p.Nome == "N").Azimut) < 1e-9 && Math.Abs(pr.First(p => p.Nome == "SE").Azimut - 125.54) < 0.1);
+}
+
 Console.WriteLine($"\nEsito: {ok} OK, {fail} FALLITI");
 return fail == 0 ? 0 : 1;
