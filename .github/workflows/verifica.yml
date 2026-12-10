@@ -15,3 +15,12 @@ jobs:
       - run: dotnet run --project src/CadastralMap.App -c Release -- --manuale-pdf "$PWD/manuale.pdf"
       - uses: actions/upload-artifact@v4
         with: { name: manuale, path: manuale.pdf }
+      - name: Controllo del manuale
+        run: |
+          sudo apt-get install -y poppler-utils >/dev/null 2>&1 || true
+          pdfinfo manuale.pdf
+          pdffonts manuale.pdf
+          pdftotext -f 1 -l 3 -layout manuale.pdf - | head -60
+          pdftotext -f 4 -l 4 manuale.pdf - | head -40
+          pdftotext -bbox manuale.pdf bbox.html
+          python3 -c "import re;s=open('bbox.html').read();xs=[float(x) for x in re.findall(r'xMax=\"([0-9.]+)\"',s)];ys=[float(y) for y in re.findall(r'yMax=\"([0-9.]+)\"',s)];print('parole',len(xs),'xMax',max(xs),'yMax',max(ys));print('FUORI_PAGINA',sum(1 for x in xs if x>545))"
