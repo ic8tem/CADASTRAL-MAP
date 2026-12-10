@@ -12,6 +12,9 @@ Con **Carica una cartella…** si importa un archivio intero: il programma cerca
 
 Non sono importabili gli **estratti in PDF** (non georeferenziati) e, per ora, le immagini **TIFF**.
 
+## L'originale come fondo del catasto attuale
+Con gli originali sulla mappa, il catasto attuale si disegna **sopra** di loro a sole linee: spariscono i riempimenti di particelle, fabbricati e strade e restano confini, numeri e simboli, di partenza in **rosso**. Così l'originale fa da fondo e si vede subito cosa è cambiato dall'impianto e se gli allineamenti coincidono. Le due caselle **Sopra gli originali, catasto attuale a sole linee** e **Linee del catasto attuale in rosso** sono nel pannello di esportazione; con gli originali spenti il catasto torna normale.
+
 ## Fogli vicini: ritaglio e carta trasparente
 Ogni scansione contiene anche il margine, il cartiglio e parte dei fogli confinanti, quindi a bordo foglio un originale copre l'altro. Nel pannello di esportazione due caselle risolvono il problema; valgono per la mappa, il PDF e il DXF:
 
@@ -28,6 +31,14 @@ Gli originali stanno nell'archivio sul computer, una cartella per comune (codice
 - **Apri la cartella** mostra l'archivio sul computer.
 
 Gli originali caricati con le versioni precedenti, e quelli di Capri che erano inclusi nel programma, vengono spostati da soli nella cartella del loro comune.
+
+## Perché non vedo gli originali
+Gli originali in coordinate catastali (Cassini-Soldner) compaiono sulla mappa solo quando il comune ha un **aggancio**, cioè il legame tra le sue coordinate catastali e quelle della mappa. Senza aggancio restano nell'archivio ma non vengono disegnati, e aprendo **Impianto** il programma lo spiega con una finestra di aiuto che propone le soluzioni:
+
+- **Usa l'aggancio pronto**: per i comuni del repository (oggi Capri) c'è un aggancio già verificato sui punti fiduciali; scaricando il comune viene aggiunto da solo;
+- **Aggancio automatico**: sovrappone i tratti dell'originale alle particelle attuali (precisione 1-2 m);
+- **Carica i CXF**: i fogli CXF in coordinate catastali danno l'aggancio più preciso;
+- la finestra **Cassini-Soldner: punti fiduciali…**, con 2-3 punti fiduciali delle monografie.
 
 ## Sulla mappa
 Gli originali si posizionano con l'aggancio Cassini-Soldner del comune. La trasparenza si regola nel pannello o nel pannello **Strati**.

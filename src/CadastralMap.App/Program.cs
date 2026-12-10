@@ -9,6 +9,13 @@ internal static class Program
     {
         AppDomain.CurrentDomain.UnhandledException += (_, e) => CrashLog.Write(e.ExceptionObject as Exception);
         TaskScheduler.UnobservedTaskException += (_, e) => { CrashLog.Write(e.Exception); e.SetObserved(); };
+        // uso da riga di comando: CADASTRAL-MAP --manuale-pdf <file.pdf> crea il manuale d'uso senza aprire la finestra
+        if (args.Length >= 2 && args[0] == "--manuale-pdf")
+        {
+            int n = Views.ManualePdf.Crea(args[1]);
+            Console.WriteLine($"Manuale d'uso: {args[1]} ({n} pagine)");
+            return;
+        }
         BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
 

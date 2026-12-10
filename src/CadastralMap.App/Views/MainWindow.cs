@@ -458,7 +458,7 @@ public sealed partial class MainWindow : Window
         expPanel.Children.Add(bCxf);
         var chkOi = _chkOi;
         chkOi.IsChecked = S.MostraOriginali;
-        chkOi.IsCheckedChanged += (_, _) => { S.MostraOriginali = chkOi.IsChecked == true; S.Save(); _map.MostraOriginali = S.MostraOriginali; _map.InvalidateVisual(); _stratiWin?.Ricarica(); };
+        chkOi.IsCheckedChanged += (_, _) => { S.MostraOriginali = chkOi.IsChecked == true; S.Save(); _map.MostraOriginali = S.MostraOriginali; _map.InvalidateVisual(); _stratiWin?.Ricarica(); AggiornaModoCatasto(); };
         var opOi = _opOi;
         opOi.Value = S.OpacitaOriginaliPercento;
         ToolTip.SetTip(opOi, "Trasparenza degli originali d'impianto");
@@ -478,6 +478,14 @@ public sealed partial class MainWindow : Window
         expPanel.Children.Add(rigaOi);
         expPanel.Children.Add(chkOiRitaglio);
         expPanel.Children.Add(chkOiCarta);
+        var chkLinee = new CheckBox { Content = "Sopra gli originali, catasto attuale a sole linee", IsChecked = S.CatastoSoloLineeSuOriginali, FontSize = 12 };
+        ToolTip.SetTip(chkLinee, "Con gli originali d'impianto sulla mappa, il catasto attuale perde i riempimenti (particelle, fabbricati, strade): restano confini, numeri e simboli sopra l'originale, per vedere cosa è cambiato e se gli allineamenti coincidono.");
+        var chkRosse = new CheckBox { Content = "Linee del catasto attuale in rosso", IsChecked = S.CatastoLineeRosse, FontSize = 12, Margin = new Thickness(20, 0, 0, 0) };
+        chkLinee.IsCheckedChanged += (_, _) => { S.CatastoSoloLineeSuOriginali = chkLinee.IsChecked == true; chkRosse.IsEnabled = S.CatastoSoloLineeSuOriginali; S.Save(); AggiornaModoCatasto(); };
+        chkRosse.IsCheckedChanged += (_, _) => { S.CatastoLineeRosse = chkRosse.IsChecked == true; S.Save(); AggiornaModoCatasto(); };
+        chkRosse.IsEnabled = S.CatastoSoloLineeSuOriginali;
+        expPanel.Children.Add(chkLinee);
+        expPanel.Children.Add(chkRosse);
         var chkOiDxf = new CheckBox { Content = "Nel DXF gli originali d'impianto (layer ORIGINALE_IMPIANTO)", IsChecked = S.OriginaliNelDxf, FontSize = 12 };
         chkOiDxf.IsCheckedChanged += (_, _) => { S.OriginaliNelDxf = chkOiDxf.IsChecked == true; S.Save(); };
         expPanel.Children.Add(chkOiDxf);
@@ -1599,11 +1607,13 @@ public sealed partial class MainWindow : Window
         _map.OpacitaOriginali = S.OpacitaOriginaliPercento / 100.0;
         MettiElaboratiSullaMappa();
         _ = ElaboraOriginali();
+        AggiornaModoCatasto();
     }
 
     /// <summary>Carica originali d'impianto (zip dell'Agenzia o JPG con JGW) e riepiloga.</summary>
     public async Task GestisciOriginali()
     {
+        if (_oiSenzaAggancio.Count > 0 && !await AiutoSenzaAggancio(_oiSenzaAggancio.ToList())) return;
         var tutti = OriginaliService.Tutti;
         string elenco = tutti.Count == 0 ? "nessuno" : string.Join("\n", tutti.Select(o =>
             $"• {AppServices.Comuni.ByCode(o.Comune)?.Nome ?? (o.Comune.Length > 0 ? o.Comune : o.NomeComune)} foglio {o.Etichetta} – 1:{o.Scala}, {o.DescrizioneSistema}" +
@@ -1743,8 +1753,8 @@ public sealed partial class MainWindow : Window
                           .Where(p => { try { return OriginaleImpianto.Esamina(p).Cxf > 0; } catch { return false; } }).ToList();
         if (conCxf.Count == 0 && senza.Count > 0)
         {
-            var ra = await Dialogs.Ask(this, "Originali d'impianto", msg, "Aggancio automatico", "Più tardi");
-            if (ra == "Aggancio automatico") await AgganciaOriginaliAutomatico(senza);
+            await Dialogs.Info(this, "Originali d'impianto", msg);
+            await AiutoSenzaAggancio(senza);
             return;
         }
         if (conCxf.Count > 0)

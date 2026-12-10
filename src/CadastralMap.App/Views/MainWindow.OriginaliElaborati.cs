@@ -200,6 +200,20 @@ public sealed partial class MainWindow
         return bmp.Bytes;
     }
 
+    /// <summary>
+    /// Con gli originali d'impianto visibili sulla mappa, il catasto attuale va sopra a sole linee (facoltativo in rosso):
+    /// l'originale fa da fondo e si vede cosa è cambiato. Ricarica l'immagine del catasto solo se il modo cambia.
+    /// </summary>
+    private void AggiornaModoCatasto()
+    {
+        bool linee = S.CatastoSoloLineeSuOriginali && S.MostraOriginali && _oiPosizionati.Count > 0;
+        bool rosse = linee && S.CatastoLineeRosse;
+        if (_map.CatastoSoloLinee == linee && _map.LineeCatastoRosse == rosse) return;
+        _map.CatastoSoloLinee = linee;
+        _map.LineeCatastoRosse = rosse;
+        _map.Refresh();
+    }
+
     // ================================================================== archivio in cartella
 
     /// <summary>Importa tutti gli originali di una cartella e delle sue sottocartelle: zip dell'Agenzia e JPG con il loro JGW.</summary>
