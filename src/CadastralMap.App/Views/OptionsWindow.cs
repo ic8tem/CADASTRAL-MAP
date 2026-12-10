@@ -127,6 +127,11 @@ public sealed class OptionsWindow : Window
         r3.Children.Add(load); r3.Children.Add(remove);
         p.Children.Add(gridPath); p.Children.Add(r3);
 
+        var pref = new CheckBox { Content = "Usa per prima la copia del comune sul computer, senza aspettare l'Agenzia (se il comune è salvato)", IsChecked = S.PreferisciCopiaOffline };
+        pref.IsCheckedChanged += (_, _) => S.PreferisciCopiaOffline = pref.IsChecked == true;
+        p.Children.Add(pref);
+        p.Children.Add(Note("Vale per particelle e fogli (ricerca, clic sulla mappa, CXF, frazionamento); la mappa a video resta quella online. La copia si fa da \"Copia sul computer…\": rifalla ogni tanto per avere le ultime variazioni."));
+
         p.Children.Add(H("Cartografia catastale a video"));
         var op = new Slider { Minimum = 0, Maximum = 100, Value = S.OpacitaCatastoPercento, Width = 260 };
         op.PropertyChanged += (_, e) => { if (e.Property == Slider.ValueProperty) S.OpacitaCatastoPercento = (int)op.Value; };

@@ -95,6 +95,19 @@ public sealed partial class MainWindow : Window
     /// <summary>Cronometro dell'attesa delle risposte dell'Agenzia, aggiornato ogni secondo.</summary>
     private readonly TextBlock _attesaText = new() { FontSize = 12, IsVisible = false, Foreground = new SolidColorBrush(Color.FromRgb(0xB0, 0x60, 0x00)), Margin = new Thickness(8, 0, 0, 0) };
     private readonly DispatcherTimer _attesaTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private TimeSpan _attesaMassima;
+    private Avalonia.Controls.Notifications.WindowNotificationManager? _notifiche;
+
+    /// <summary>Avviso a fine di un'attesa lunga dell'Agenzia: notifica nella finestra e, se il programma non è in primo piano, lo segnala nella barra delle applicazioni.</summary>
+    private void AvvisoFineAttesa()
+    {
+        _notifiche ??= new Avalonia.Controls.Notifications.WindowNotificationManager(this)
+        { Position = Avalonia.Controls.Notifications.NotificationPosition.TopRight, MaxItems = 2 };
+        _notifiche.Show(new Avalonia.Controls.Notifications.Notification("Agenzia delle Entrate",
+            "L'attesa è finita: i dati richiesti sono arrivati.", Avalonia.Controls.Notifications.NotificationType.Information, TimeSpan.FromSeconds(8)));
+        if (!IsActive) { try { Topmost = true; Topmost = false; } catch { } }
+        _searchStatus.Text = "L'Agenzia ha risposto: i dati richiesti sono arrivati.";
+    }
     private readonly Border _warn = new() { Background = new SolidColorBrush(Color.FromRgb(0xF2, 0x8C, 0x28)), Padding = new Thickness(8, 2), CornerRadius = new CornerRadius(4), IsVisible = false };
     private readonly TextBlock _warnText = new() { Foreground = Brushes.White, FontWeight = FontWeight.SemiBold, FontSize = 12 };
 
@@ -162,6 +175,8 @@ public sealed partial class MainWindow : Window
         _map.GroundClicked += (e, n, ctrl) => _ = OnMapClick(e, n, ctrl);
         AppServices.Ade.RiservaUsata += () => Dispatcher.UIThread.Post(() =>
             _statoText.Text = "Catasto: non risponde – dati dalla copia sul computer");
+        AppServices.Ade.PreferitaUsata += () => Dispatcher.UIThread.Post(() =>
+            _statoText.Text = "Catasto: particelle dalla copia sul computer");
         _map.GroundRightClicked += (e, n) => { if (_map.MisuraAttiva) FineMisura(); else MenuMappa(e, n); };
         _map.FondoCambiato += nome => UpdateFotoText(null);
         AppServices.Ade.StatoCambiato += s => Dispatcher.UIThread.Post(() => UpdateStato(s));
@@ -570,9 +585,26 @@ public sealed partial class MainWindow : Window
         right.Children.Add(_statoDot);
         right.Children.Add(_statoText);
         right.Children.Add(_attesaText);
+        var interrompi = new Button { Content = "Interrompi", IsVisible = false, Padding = new Thickness(8, 1), FontSize = 12 };
+        ToolTip.SetTip(interrompi, "Smette di aspettare l'Agenzia: il programma continua con i dati che ha (e con la copia sul computer, se c'è)");
+        interrompi.Click += (_, _) =>
+        {
+            HttpFetcher.InterrompiTutto();
+            _attesaMassima = TimeSpan.Zero;
+            _searchStatus.Text = "Attesa dell'Agenzia interrotta: il programma continua con i dati che ha.";
+        };
+        right.Children.Add(interrompi);
         _attesaTimer.Tick += (_, _) =>
         {
             var (n, t) = HttpFetcher.InAttesa("agenziaentrate");
+            interrompi.IsVisible = n > 0 && t.TotalSeconds >= 5;
+            if (n > 0 && t > _attesaMassima) _attesaMassima = t;
+            if (n == 0 && _attesaMassima.TotalSeconds >= 30)
+            {
+                // fine di un'attesa lunga: avviso, utile se nel frattempo si lavora in un'altra finestra
+                _attesaMassima = TimeSpan.Zero;
+                AvvisoFineAttesa();
+            }
             if (n == 0 || t.TotalSeconds < 1.5) { _attesaText.IsVisible = false; return; }
             _attesaText.Text = $"⏱ attendo l'Agenzia da {t.TotalSeconds:0} s" + (n > 1 ? $" ({n} richieste)" : "") +
                                (t.TotalSeconds >= 20 ? " – il servizio è lento, riprovo da solo" : "");
@@ -3551,7 +3583,9 @@ public sealed partial class MainWindow : Window
         var ct = NewSearchCts();
         var part = new Dictionary<string, CadFeature>(); var fogli = new Dictionary<string, CadFeature>();
         var riserva = AppServices.Ade.Riserva;
+        var preferita = AppServices.Ade.Preferita;
         AppServices.Ade.Riserva = null; // la copia si fa solo dai dati online
+        AppServices.Ade.Preferita = null;
         try
         {
             int k = 0;
@@ -3572,7 +3606,7 @@ public sealed partial class MainWindow : Window
         }
         catch (OperationCanceledException) { _searchStatus.Text = "Copia interrotta."; }
         catch (Exception ex) { _searchStatus.Text = "Copia non riuscita: " + ex.Message; }
-        finally { AppServices.Ade.Riserva = riserva; }
+        finally { AppServices.Ade.Riserva = riserva; AppServices.Ade.Preferita = preferita; }
     }
 
     /// <summary>Punto fiduciale mostrabile: dal CXF (posizione in mappa), dalla TAF (coordinate ufficiali) o da entrambi.</summary>

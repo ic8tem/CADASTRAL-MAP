@@ -216,6 +216,8 @@ public sealed class AppSettings
     public Dictionary<string, string> OriginiCassini { get; set; } = new();
     /// <summary>Usa la copia sul computer quando il WFS dell'Agenzia non risponde.</summary>
     public bool UsaCopiaOffline { get; set; } = true;
+    /// <summary>Usa la copia del comune sul computer per prima, senza aspettare l'Agenzia (la mappa a video resta online).</summary>
+    public bool PreferisciCopiaOffline { get; set; } = true;
 
     [JsonIgnore]
     public StyleSet Stile => Stili.FirstOrDefault(s => s.Nome == StileAttivo) ?? Stili.FirstOrDefault() ?? StyleSet.Predefinito();

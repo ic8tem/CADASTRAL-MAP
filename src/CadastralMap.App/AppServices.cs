@@ -57,6 +57,7 @@ public static class AppServices
         Catasto = new CatastoService(Ade, Http);
         Offline = new CatastoOffline(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CADASTRAL-MAP", "offline"));
         Ade.Riserva = (tipo, area) => Settings.UsaCopiaOffline ? Offline.Cerca(tipo, area) : null;
+        Ade.Preferita = (tipo, area) => Settings.UsaCopiaOffline && Settings.PreferisciCopiaOffline ? Offline.CercaSeCoperta(tipo, area) : null;
         Comuni = Comuni.Load();
         Confini = Confini.Load();
         LoadGrid();
