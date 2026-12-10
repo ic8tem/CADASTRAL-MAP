@@ -1131,8 +1131,8 @@ Console.WriteLine("== Corpi di fabbrica di una particella");
         Rifiuta("non json") && Rifiuta("[]") && Rifiuta("{\"comune\":\"B696\"}") && Rifiuta("{\"comune\":\"../x\",\"fissi\":[1,0,0,0,33,0,1]}")
         && Rifiuta("{\"comune\":\"B696\",\"fissi\":[1,0,0,0,99,0,1]}") && Rifiuta("{\"comune\":\"B696\",\"punti\":[{\"csX\":1,\"csY\":2,\"lat\":95,\"lon\":14}]}"));
     using var di = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "../../../../../dati/originali/indice.json")));
-    var capri = AggancioFile.DaJson(di.RootElement.GetProperty("comuni").GetProperty("B696").GetProperty("aggancio"), "B696");
-    Check("Aggancio di Capri letto dall'indice del repository", capri != null && capri.Punti.Count >= 3 && capri.Calcola(33) is { NumeroPunti: >= 3 });
+    var agCapri = AggancioFile.DaJson(di.RootElement.GetProperty("comuni").GetProperty("B696").GetProperty("aggancio"), "B696");
+    Check("Aggancio di Capri letto dall'indice del repository", agCapri != null && agCapri.Punti.Count >= 3 && agCapri.Calcola(33) is { NumeroPunti: >= 3 });
 }
 
 Console.WriteLine($"\nEsito: {ok} OK, {fail} FALLITI");
