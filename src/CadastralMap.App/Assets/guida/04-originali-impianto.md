@@ -3,7 +3,7 @@
 Sono le scansioni delle mappe di primo impianto, georeferenziate dall'Agenzia: un'immagine JPG con il file .jgw (posizione) e un .txt (metadati: comune, foglio, scala, data di orientamento, scarti).
 
 ## Importarli
-Da **Originali d'impianto…** → **Carica zip o JPG…**, oppure trascinando gli zip sulla finestra, così come sono stati scaricati. Il programma accetta:
+Dal pulsante **Impianto** nella barra in alto (oppure **Originali d'impianto…** nel pannello di esportazione) → **Carica zip o JPG…**, oppure trascinando gli zip sulla finestra, così come sono stati scaricati. Il programma accetta:
 - zip singoli o zip che contengono altri zip;
 - file con nomi diversi da quelli standard o in sottocartelle;
 - zip che contengono anche i CXF: in quel caso propone di caricarli.

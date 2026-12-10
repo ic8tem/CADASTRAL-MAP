@@ -37,6 +37,14 @@ Le misure sono distanze sul terreno: il fattore di scala UTM è già tolto. Il p
 - **Copia sul computer…**: salva le particelle del comune, usate quando il servizio dell'Agenzia non risponde.
 - **Rilievo DXF…**: vedi il capitolo sul rilievo DXF e DWG.
 
+## Dati della particella cliccata
+Un clic su una particella apre in basso a sinistra una scheda con:
+
+- superficie e perimetro della particella;
+- i corpi di fabbrica che contiene, ciascuno con superficie e perimetro, e la superficie costruita totale; sulla mappa i corpi sono contornati in viola.
+
+Se il CXF del foglio è caricato, i fabbricati vengono dai suoi bordi vettoriali. Altrimenti il programma li ricava dall'immagine dei fabbricati della mappa dell'Agenzia: è una stima con una precisione di qualche decimetro, con la superficie contata dai pixel (cortili esclusi) e il perimetro esterno. **Copia** mette i dati negli appunti. Sono valori dal disegno della mappa, non da un rilievo.
+
 ## Sfondi e trasparenza
 Il cursore **Catasto** regola la trasparenza della mappa catastale sopra l'ortofoto.
 
