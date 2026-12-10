@@ -793,7 +793,7 @@ public sealed partial class MapControl : Control
     /// <summary>Fonte del fondo da usare ora (con la cascata automatica delle foto).</summary>
     public ImagerySource? SorgenteFondo()
     {
-        if (FondoScelto == "none") return null;
+        if (FondoScelto is "none" or "impianto") return null; // con la mappa d'impianto il fondo sono gli originali
         if (FondoScelto != "auto")
         {
             var s = ImagerySources.ById(FondoScelto);

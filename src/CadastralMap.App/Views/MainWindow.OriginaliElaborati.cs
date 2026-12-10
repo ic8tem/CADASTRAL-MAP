@@ -287,6 +287,44 @@ public sealed partial class MainWindow
         _map.Refresh();
     }
 
+    // ================================================================== mappa d'impianto come fondo
+
+    /// <summary>
+    /// Fondo "Mappa d'impianto": niente foto, gli originali d'impianto accesi e pieni come fondo, il catasto di oggi sopra a linee.
+    /// Lasciando questo fondo per un altro, gli originali si spengono (si riaccendono dal pannello Strati).
+    /// </summary>
+    private async Task FondoImpianto(string prima, string ora)
+    {
+        if (ora == "impianto")
+        {
+            if (_chkOi.IsChecked != true) _chkOi.IsChecked = true; // accende gli originali e il catasto a linee
+            if (_opOi.Value < 100) _opOi.Value = 100;
+            if (!S.CatastoSoloLineeSuOriginali) { S.CatastoSoloLineeSuOriginali = true; S.Save(); AggiornaModoCatasto(); }
+            if (OriginaliService.Tutti.Count == 0)
+            {
+                var r = await Dialogs.Ask(this, "Mappa d'impianto",
+                    "Per usare la mappa d'impianto come fondo servono gli originali d'impianto del comune: non ce ne sono nell'archivio.\n\n" +
+                    "Puoi scaricare un comune già pronto (oggi Capri) oppure caricare i tuoi zip dell'Agenzia.",
+                    "Scarica un comune…", "Carica file…", "Più tardi");
+                if (r == "Scarica un comune…") await ScaricaComuneOriginali();
+                else if (r == "Carica file…") await CaricaFileDialogo();
+            }
+            else if (_oiSenzaAggancio.Count > 0) await AiutoSenzaAggancio(_oiSenzaAggancio.ToList());
+            else if (_oiPosizionati.Count > 0 && !_oiPosizionati.Any(p => Visibile(p.Map)))
+                _searchStatus.Text = "Fondo: mappa d'impianto. In questa zona non ci sono originali: spostati sui comuni dell'archivio (Impianto → Archivio per comune).";
+        }
+        else if (prima == "impianto" && _chkOi.IsChecked == true) _chkOi.IsChecked = false;
+    }
+
+    private bool Visibile(OiSullaMappa m)
+    {
+        var (lat, lon) = _map.View.CenterLatLon;
+        double la0 = new[] { m.TL.Lat, m.TR.Lat, m.BL.Lat }.Min(), la1 = new[] { m.TL.Lat, m.TR.Lat, m.BL.Lat }.Max();
+        double lo0 = new[] { m.TL.Lon, m.TR.Lon, m.BL.Lon }.Min(), lo1 = new[] { m.TL.Lon, m.TR.Lon, m.BL.Lon }.Max();
+        double dLa = la1 - la0, dLo = lo1 - lo0;
+        return lat >= la0 - dLa && lat <= la1 + dLa && lon >= lo0 - dLo && lon <= lo1 + dLo;
+    }
+
     // ================================================================== banda del confronto con l'impianto
 
     private Border? _bandaImpianto;

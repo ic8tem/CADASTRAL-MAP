@@ -13,6 +13,8 @@ Con **Carica una cartella…** si importa un archivio intero: il programma cerca
 Non sono importabili gli **estratti in PDF** (non georeferenziati) e, per ora, le immagini **TIFF**.
 
 ## L'originale come fondo del catasto attuale
+Nel menu **Fondo** (in alto a sinistra o cliccando il nome del fondo nella barra in basso) c'è la voce **Mappa d'impianto (originali)**: toglie la foto, mette gli originali d'impianto pieni come fondo e il catasto di oggi sopra a sole linee. Se nell'archivio non ci sono originali, o manca l'aggancio del comune, il programma lo dice e propone come rimediare. Scegliendo un altro fondo gli originali si spengono.
+
 Quando gli originali sono sulla mappa compare in basso a destra la **banda del confronto**: spiega cosa si sta guardando, regola l'opacità dell'originale e porta ai comandi **Riorienta un foglio…** e **Confronto automatico…**. **Interrompi** (o Esc) ferma la presa dei punti del riorientamento; **Esci dal confronto** nasconde gli originali e riporta il catasto normale (restano nell'archivio e si riaccendono dal pannello Strati o da Impianto).
 
 Con gli originali sulla mappa, il catasto attuale si disegna **sopra** di loro a sole linee: spariscono i riempimenti di particelle, fabbricati e strade e restano confini, numeri e simboli, di partenza in **rosso**. Così l'originale fa da fondo e si vede subito cosa è cambiato dall'impianto e se gli allineamenti coincidono. Le due caselle **Sopra gli originali, catasto attuale a sole linee** e **Linee del catasto attuale in rosso** sono nel pannello di esportazione; con gli originali spenti il catasto torna normale.
