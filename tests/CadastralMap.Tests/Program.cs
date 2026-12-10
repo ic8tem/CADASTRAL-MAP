@@ -1002,6 +1002,24 @@ Console.WriteLine("== Ricalco degli originali d'impianto");
     double lDiv = cf.Diversi.Sum(p => Enumerable.Range(0, p.Length - 1).Sum(i => Math.Sqrt(Math.Pow(p[i + 1].X - p[i].X, 2) + Math.Pow(p[i + 1].Y - p[i].Y, 2))));
     Check("Ricalco: confronto con la mappa", cf.Quota(cf.LunghezzaEntro1) > 0.7 && cf.Quota(cf.LunghezzaEntro1) < 0.9 && Math.Abs(lDiv - 25) < 5,
           $"{cf.Quota(cf.LunghezzaEntro1):P0} entro 1 m, tratti diversi {lDiv:0.0} m");
+    // dimensione di un foglio intero (8224 × 5592 pixel ridotti a ~0,4 m): 5000 × 3500 con 400 tratti casuali
+    {
+        int wg = 5000, hg = 3500; var big = new bool[wg * hg]; var rnd = new Random(7);
+        for (int k = 0; k < 400; k++)
+        {
+            double xa = rnd.Next(50, wg - 50), ya = rnd.Next(50, hg - 50), ang = rnd.NextDouble() * Math.PI, len = rnd.Next(50, 600);
+            for (int t = 0; t < len; t++)
+            {
+                int xx = (int)(xa + Math.Cos(ang) * t), yy = (int)(ya + Math.Sin(ang) * t);
+                if (xx < 2 || yy < 2 || xx >= wg - 2 || yy >= hg - 2) break;
+                big[yy * wg + xx] = big[yy * wg + xx + 1] = big[(yy + 1) * wg + xx] = true;
+            }
+        }
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var plBig = RicalcoOi.Vettorizza(big, wg, hg, (c, r) => new PointD(c * 0.4, -r * 0.4), 0.25);
+        sw.Stop();
+        Check("Ricalco: foglio intero in tempi accettabili", plBig.Count >= 300 && sw.Elapsed.TotalSeconds < 60, $"{plBig.Count} polilinee in {sw.Elapsed.TotalSeconds:0.0} s");
+    }
     var dp = RicalcoOi.DouglasPeucker(new[] { new PointD(0, 0), new PointD(1, 0.01), new PointD(2, 0), new PointD(2, 2) }, 0.05);
     Check("Ricalco: semplificazione", dp.Count == 3);
 }
