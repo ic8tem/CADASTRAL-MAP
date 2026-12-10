@@ -12,3 +12,6 @@ jobs:
         with: { dotnet-version: '10.0.x' }
       - run: dotnet build src/CadastralMap.App -c Release
       - run: dotnet run --project tests/CadastralMap.Tests -c Release -- "$PWD/out-test"
+      - run: dotnet run --project src/CadastralMap.App -c Release -- --manuale-pdf "$PWD/manuale.pdf"
+      - uses: actions/upload-artifact@v4
+        with: { name: manuale, path: manuale.pdf }

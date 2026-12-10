@@ -12,6 +12,9 @@ Con **Carica una cartella…** si importa un archivio intero: il programma cerca
 
 Non sono importabili gli **estratti in PDF** (non georeferenziati) e, per ora, le immagini **TIFF**.
 
+## L'originale come fondo del catasto attuale
+Con gli originali sulla mappa, il catasto attuale si disegna **sopra** di loro a sole linee: spariscono i riempimenti di particelle, fabbricati e strade e restano confini, numeri e simboli, di partenza in **rosso**. Così l'originale fa da fondo e si vede subito cosa è cambiato dall'impianto e se gli allineamenti coincidono. Le due caselle **Sopra gli originali, catasto attuale a sole linee** e **Linee del catasto attuale in rosso** sono nel pannello di esportazione; con gli originali spenti il catasto torna normale.
+
 ## Fogli vicini: ritaglio e carta trasparente
 Ogni scansione contiene anche il margine, il cartiglio e parte dei fogli confinanti, quindi a bordo foglio un originale copre l'altro. Nel pannello di esportazione due caselle risolvono il problema; valgono per la mappa, il PDF e il DXF:
 

@@ -164,6 +164,10 @@ public sealed class AppSettings
     public double OriginaliMargineRitaglio { get; set; } = 5;
     /// <summary>Carta degli originali trasparente: resta solo l'inchiostro, a bordo foglio si vedono entrambi i fogli.</summary>
     public bool OriginaliCartaTrasparente { get; set; }
+    /// <summary>Con gli originali d'impianto sulla mappa, il catasto attuale si disegna a sole linee sopra di loro.</summary>
+    public bool CatastoSoloLineeSuOriginali { get; set; } = true;
+    /// <summary>Linee del catasto attuale in rosso sopra gli originali.</summary>
+    public bool CatastoLineeRosse { get; set; } = true;
     /// <summary>Pannello dei layer: visibilità e opacità degli strati che non hanno un'impostazione propria (fondo, dem, cxf, fiduciali, rilievo…).</summary>
     public Dictionary<string, StatoStrato> Strati { get; set; } = new();
     /// <summary>Correzioni a mano della posizione degli originali d'impianto, per nome della mappa (es. B696_000400).</summary>

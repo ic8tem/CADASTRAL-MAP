@@ -38,6 +38,11 @@ public sealed class GuidaWindow : Window
         var sinistra = new DockPanel { Width = 260, Margin = new Thickness(10) };
         DockPanel.SetDock(_cerca, Dock.Top);
         _cerca.Margin = new Thickness(0, 0, 0, 8);
+        var bPdf = new Button { Content = "Manuale in PDF…", HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 0, 0, 8) };
+        ToolTip.SetTip(bPdf, "Tutta la guida in un PDF A4 da stampare o conservare: copertina, indice, capitoli e immagini");
+        bPdf.Click += async (_, _) => await EsportaPdf();
+        DockPanel.SetDock(bPdf, Dock.Top);
+        sinistra.Children.Add(bPdf);
         sinistra.Children.Add(_cerca);
         sinistra.Children.Add(_elenco);
         var tutto = new DockPanel();
@@ -47,6 +52,30 @@ public sealed class GuidaWindow : Window
         Content = tutto;
         var iniziale = _capitoli.FirstOrDefault(c => capitolo != null && c.Titolo.Contains(capitolo, StringComparison.OrdinalIgnoreCase)) ?? _capitoli.FirstOrDefault();
         if (iniziale != null) _elenco.SelectedItem = iniziale;
+    }
+
+    private async Task EsportaPdf()
+    {
+        var file = await StorageProvider.SaveFilePickerAsync(new Avalonia.Platform.Storage.FilePickerSaveOptions
+        {
+            Title = "Manuale d'uso in PDF", SuggestedFileName = $"CADASTRAL-MAP manuale {AppServices.Version}.pdf", DefaultExtension = "pdf",
+            FileTypeChoices = new[] { new Avalonia.Platform.Storage.FilePickerFileType("PDF") { Patterns = new[] { "*.pdf" } } },
+        });
+        var path = file is null ? null : Avalonia.Platform.Storage.StorageProviderExtensions.TryGetLocalPath(file);
+        if (path == null) return;
+        try
+        {
+            Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Wait);
+            int n = await Task.Run(() => ManualePdf.Crea(path));
+            Cursor = Avalonia.Input.Cursor.Default;
+            var r = await Dialogs.Ask(this, "Manuale in PDF", $"Manuale salvato: {Path.GetFileName(path)} ({n} pagine).", "Apri", "OK");
+            if (r == "Apri") Piattaforma.ApriUrl(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            Cursor = Avalonia.Input.Cursor.Default;
+            await Dialogs.Info(this, "Manuale in PDF", "Non riuscito: " + ex.Message);
+        }
     }
 
     private static List<Capitolo> Carica()

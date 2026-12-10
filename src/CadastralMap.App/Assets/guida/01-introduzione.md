@@ -19,3 +19,6 @@ La cartografia catastale ha una sua tolleranza grafica: superfici e coordinate r
 - Cartografia catastale dell'Agenzia delle Entrate (licenza CC BY 4.0).
 - TAF, mutue distanze (DIS) e monografie dei punti fiduciali, dai servizi pubblici dell'Agenzia.
 - Dati della particella dal servizio Zornade, solo se inserisci il tuo token.
+
+## Manuale in PDF
+Nella finestra della guida, **Manuale in PDF…** crea tutta la guida in un PDF A4 da stampare o conservare, con copertina, indice e immagini.

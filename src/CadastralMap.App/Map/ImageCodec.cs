@@ -66,6 +66,37 @@ public static class ImageCodec
         catch { return data; }
     }
 
+    /// <summary>
+    /// Catasto "solo linee": tiene i tratti scuri (confini, numeri, simboli) e rende trasparenti i riempimenti chiari
+    /// (particelle, fabbricati, strade, acque), così sotto si vede l'originale d'impianto. Con <paramref name="rosso"/>
+    /// i tratti diventano rossi, per distinguerli dall'inchiostro dell'originale.
+    /// </summary>
+    public static byte[] SoloLinee(byte[] data, bool rosso, int sogliaBassa = 90, int sogliaAlta = 150)
+    {
+        try
+        {
+            var bounds = SKBitmap.DecodeBounds(data);
+            var info = new SKImageInfo(bounds.Width, bounds.Height, SKColorType.Rgba8888, SKAlphaType.Unpremul);
+            using var bmp = SKBitmap.Decode(data, info);
+            if (bmp == null) return data;
+            var px = bmp.Bytes;
+            for (int i = 0; i < px.Length; i += 4)
+            {
+                if (px[i + 3] == 0) continue;
+                int l = (px[i] * 299 + px[i + 1] * 587 + px[i + 2] * 114) / 1000;
+                int a = l <= sogliaBassa ? 255 : l >= sogliaAlta ? 0 : (sogliaAlta - l) * 255 / (sogliaAlta - sogliaBassa);
+                px[i + 3] = (byte)(a * px[i + 3] / 255);
+                if (rosso && a > 0) { px[i] = 0xE0; px[i + 1] = 0x10; px[i + 2] = 0x10; }
+            }
+            using var outBmp = new SKBitmap(info);
+            System.Runtime.InteropServices.Marshal.Copy(px, 0, outBmp.GetPixels(), px.Length);
+            using var img = SKImage.FromBitmap(outBmp);
+            using var enc = img.Encode(SKEncodedImageFormat.Png, 100);
+            return enc.ToArray();
+        }
+        catch { return data; }
+    }
+
     /// <summary>Compone più immagini allineate in una sola (fondo bianco o trasparente).</summary>
     public static byte[] Compose(int width, int height, IEnumerable<(byte[] Data, double X, double Y, double W, double H)> parts, bool jpeg, int quality = 88)
     {

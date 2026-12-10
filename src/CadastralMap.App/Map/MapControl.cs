@@ -41,6 +41,10 @@ public sealed partial class MapControl : Control
     public bool MostraCatasto { get; set; } = true;
     /// <summary>Toglie il riempimento crema delle particelle per vedere la foto sotto.</summary>
     public bool RimuoviRiempimento { get; set; } = true;
+    /// <summary>Catasto attuale a sole linee (senza riempimenti), per vedere sotto l'originale d'impianto.</summary>
+    public bool CatastoSoloLinee { get; set; }
+    /// <summary>Con <see cref="CatastoSoloLinee"/>: linee del catasto in rosso.</summary>
+    public bool LineeCatastoRosse { get; set; }
     public Func<string?> EsriKeyProvider { get; set; } = () => null;
 
     /// <summary>Particelle evidenziate (geometrie in lon/lat).</summary>
@@ -909,7 +913,8 @@ public sealed partial class MapControl : Control
             var data = await Task.Run(() => AppServices.Http.GetBytesAsync(url, ct, attempts: 3), ct);
             if (catasto) AppServices.Ade.ReportWms(ImageCodec.IsImage(data), sw.Elapsed);
             if (!ImageCodec.IsImage(data)) throw new InvalidDataException("Il servizio non ha restituito un'immagine");
-            if (catasto && RimuoviRiempimento) data = ImageCodec.RemoveDominantFill(data);
+            if (catasto && CatastoSoloLinee) data = ImageCodec.SoloLinee(data, LineeCatastoRosse);
+            else if (catasto && RimuoviRiempimento) data = ImageCodec.RemoveDominantFill(data);
             Bitmap bmp;
             using (var ms = new MemoryStream(data)) bmp = new Bitmap(ms);
             if (ct.IsCancellationRequested) { bmp.Dispose(); return; }
