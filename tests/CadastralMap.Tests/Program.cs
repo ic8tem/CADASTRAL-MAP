@@ -979,17 +979,17 @@ Console.WriteLine("== DEM (ASC, HGT, GeoTIFF), profilo e curve");
 Console.WriteLine("== Ricalco degli originali d'impianto");
 {
     // rettangolo disegnato a tratto spesso 3 pixel, pixel di 0,5 m: lati di 40 × 25 m
-    int w = 120, h = 90;
-    var ink = new bool[w * h];
+    int wr = 120, hr = 90;
+    var ink = new bool[wr * hr];
     void Riga(int x0, int y0, int x1, int y1)
     {
         for (int x = Math.Min(x0, x1); x <= Math.Max(x0, x1); x++)
             for (int y = Math.Min(y0, y1); y <= Math.Max(y0, y1); y++)
                 for (int d = -1; d <= 1; d++)
-                    if (x0 == x1) ink[y * w + x + d] = true; else ink[(y + d) * w + x] = true;
+                    if (x0 == x1) ink[y * wr + x + d] = true; else ink[(y + d) * wr + x] = true;
     }
     Riga(10, 10, 90, 10); Riga(90, 10, 90, 60); Riga(90, 60, 10, 60); Riga(10, 60, 10, 10);
-    var pl = RicalcoOi.Vettorizza(ink, w, h, (c, r) => new PointD(1000 + c * 0.5, 2000 - r * 0.5), 0.3);
+    var pl = RicalcoOi.Vettorizza(ink, wr, hr, (c, r) => new PointD(1000 + c * 0.5, 2000 - r * 0.5), 0.3);
     double lung = pl.Sum(p => Enumerable.Range(0, p.Length - 1).Sum(i => Math.Sqrt(Math.Pow(p[i + 1].X - p[i].X, 2) + Math.Pow(p[i + 1].Y - p[i].Y, 2))));
     int vertici = pl.Sum(p => p.Length);
     Check("Ricalco: rettangolo vettorizzato", pl.Count >= 1 && Math.Abs(lung - 130) < 6 && vertici <= 16, $"{pl.Count} polilinee, {lung:0.0} m, {vertici} vertici");
