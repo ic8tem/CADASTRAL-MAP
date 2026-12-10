@@ -39,6 +39,7 @@ public sealed partial class MainWindow : Window
     private readonly CheckBox _chkOi = new() { Content = "Originali d'impianto sulla mappa", FontSize = 12 };
     private readonly Slider _opOi = new() { Minimum = 10, Maximum = 100, Width = 110, VerticalAlignment = VerticalAlignment.Center };
     private StratiWindow? _stratiWin;
+    private readonly Panel _mapLayer = new();
     private AppSettings S => AppServices.Settings;
 
     private readonly MapControl _map = new();
@@ -163,7 +164,7 @@ public sealed partial class MainWindow : Window
         AppServices.Ade.StatoCambiato += s => Dispatcher.UIThread.Post(() => UpdateStato(s));
 
         var root = new Grid { RowDefinitions = new RowDefinitions("*,Auto") };
-        var mapLayer = new Panel();
+        var mapLayer = _mapLayer;
         mapLayer.Children.Add(_map);
         mapLayer.Children.Add(BuildTopLeft());
         mapLayer.Children.Add(BuildRightColumn());
@@ -264,7 +265,10 @@ public sealed partial class MainWindow : Window
         var bStrati = new Button { Content = "Strati" };
         ToolTip.SetTip(bStrati, "Pannello dei layer: accendi, spegni e regola l'opacità di foto, catasto, CXF, originali, DEM, rilievo, frazionamento e misure");
         bStrati.Click += (_, _) => ApriStrati();
-        row2.Children.Add(bStrati); row2.Children.Add(bProg); row2.Children.Add(bDem); row2.Children.Add(bOpt); row2.Children.Add(bSister); row2.Children.Add(bGuida); row2.Children.Add(bInfo);
+        var bImpianto = new Button { Content = "Impianto" };
+        ToolTip.SetTip(bImpianto, "Originali d'impianto (mappe storiche): carica zip, JPG o un'intera cartella, archivio per comune, riorientamento, confronto e ricalco. Gli zip si possono anche trascinare sulla finestra.");
+        bImpianto.Click += (_, _) => _ = GestisciOriginali();
+        row2.Children.Add(bStrati); row2.Children.Add(bImpianto); row2.Children.Add(bProg); row2.Children.Add(bDem); row2.Children.Add(bOpt); row2.Children.Add(bSister); row2.Children.Add(bGuida); row2.Children.Add(bInfo);
         _btnMisura.Click += (_, _) => AvviaMisura();
         ToolTip.SetTip(_btnMisura, "Distanza, area e perimetro con clic sulla mappa");
         var bVisura = new Button { Content = "Visura online" };
@@ -1088,6 +1092,7 @@ public sealed partial class MainWindow : Window
                 if (com != null && com != _comune) { _comuneBox.Text = com.Display; SetComune(com); }
                 _foglioBox.Text = p.Ref?.FoglioLabel;
                 _partBox.Text = p.Label;
+                _ = MostraDatiParticella(p);
             }
             _map.InvalidateVisual();
         }

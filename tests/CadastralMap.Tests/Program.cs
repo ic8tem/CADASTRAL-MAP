@@ -1064,5 +1064,30 @@ Console.WriteLine("== Originali affiancati: ritaglio e carta trasparente");
     Check("Dall'UTM al pixel dell'originale", Math.Abs(elQ.X - 400) < 1e-6 && Math.Abs(elQ.Y - 300) < 1e-6, $"{elQ.X:0.000} {elQ.Y:0.000}");
 }
 
+Console.WriteLine("== Corpi di fabbrica di una particella");
+{
+    int cw = 300, ch = 200; var cm = new bool[cw * ch];
+    // corpo 1: rettangolo 40 × 20 pixel (4 × 2 m con pixel di 0,1 m)
+    for (int yy = 20; yy < 40; yy++) for (int xx = 20; xx < 60; xx++) cm[yy * cw + xx] = true;
+    // corpo 2: quadrato di lato 60 pixel ruotato di 30° (6 m di lato, 36 m², perimetro 24 m)
+    double ca = Math.Cos(Math.PI / 6), sa = Math.Sin(Math.PI / 6);
+    for (int yy = 0; yy < ch; yy++) for (int xx = 0; xx < cw; xx++)
+    {
+        double dx = xx + 0.5 - 200, dy = yy + 0.5 - 120;
+        double u = dx * ca + dy * sa, v = -dx * sa + dy * ca;
+        if (Math.Abs(u) < 30 && Math.Abs(v) < 30) cm[yy * cw + xx] = true;
+    }
+    var corpi = CorpiFabbricati.DaMaschera(cm, cw, ch, (cx, cy) => new PointD(500000 + cx * 0.1, 4000000 - cy * 0.1));
+    Check("Corpi: due corpi riconosciuti", corpi.Count == 2, corpi.Count.ToString());
+    if (corpi.Count == 2)
+    {
+        var grande = corpi[0]; var piccolo2 = corpi[1];
+        Check("Corpi: superfici", Math.Abs(grande.Area - 36) < 0.6 && Math.Abs(piccolo2.Area - 8) < 0.01, $"{grande.Area:0.00} e {piccolo2.Area:0.00} m²");
+        Check("Corpi: perimetri senza scalettatura", Math.Abs(grande.Perimetro - 24) < 0.6 && Math.Abs(piccolo2.Perimetro - 12) < 0.01, $"{grande.Perimetro:0.00} e {piccolo2.Perimetro:0.00} m");
+    }
+    var (ap, pp) = CorpiFabbricati.Misura(new List<PointD[]> { new[] { new PointD(0, 0), new PointD(10, 0), new PointD(10, 10), new PointD(0, 10) }, new[] { new PointD(2, 2), new PointD(4, 2), new PointD(4, 4), new PointD(2, 4) } });
+    Check("Particella con foro: superficie e perimetro esterno", Math.Abs(ap - 96) < 1e-9 && Math.Abs(pp - 40) < 1e-9);
+}
+
 Console.WriteLine($"\nEsito: {ok} OK, {fail} FALLITI");
 return fail == 0 ? 0 : 1;
