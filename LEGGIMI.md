@@ -1,4 +1,4 @@
-# CADASTRAL-MAP 1.8.0
+# CADASTRAL-MAP 1.8.1
 
 Mappa catastale per Windows 10/11, macOS e Linux con ricerca per comune, foglio e particella ed esportazione in scala
 (PDF vettoriale e DXF da AutoCAD 2000 a 2018) per l'inserimento nei disegni.
@@ -9,13 +9,13 @@ Requisiti sul PC:
 - .NET 10 SDK (https://dotnet.microsoft.com/download)
 - Inno Setup 6 (https://jrsoftware.org/isdl.php), solo per creare l'installatore
 
-Doppio clic su **`build.bat`** (oppure, da PowerShell: `.\build.ps1 -Version 1.8.0`).
+Doppio clic su **`build.bat`** (oppure, da PowerShell: `.\build.ps1 -Version 1.8.1`).
 
 Lo script:
 1. collauda il nucleo di calcolo (proiezioni, lettura WFS, PDF e DXF): deve finire con `0 FALLITI`;
 2. compila il programma per win-x64 con .NET incluso (cartella `publish`);
 3. scarica il programma d'installazione ufficiale di Microsoft WebView2 (`installer\redist`);
-4. crea `installer\Output\CADASTRAL-MAP-Setup-1.8.0.exe`.
+4. crea `installer\Output\CADASTRAL-MAP-Setup-1.8.1.exe`.
 
 Per provare senza installatore: `dotnet run --project src\CadastralMap.App`.
 
@@ -49,6 +49,7 @@ errori in `%APPDATA%\CADASTRAL-MAP\errori.log`.
 
 ## Versioni
 
+- **1.8.1** – Aggiornamento automatico: controllo un minuto dopo l'avvio e poi ogni 30 minuti; su Windows (programma installato) la versione nuova si scarica in sottofondo e si installa alla chiusura. Importazione dei CXF senza blocchi con l'Agenzia lenta (al massimo 90 s di attesa per foglio, poi l'aggancio si completa in sottofondo) e pagine del WFS rifiutate riprovate senza ricominciare. Aggancio unico del comune da tutti i CXF catastali, con scarti per foglio e origine Cassini-Soldner stimata (anche nel cartiglio di PDF e DXF); strato "Scarti CXF / mappa online". Avviso per i fogli in Gauss-Boaga senza grigliato Roma40. Banda del confronto con l'impianto chiudibile con "Va bene, chiudi". Simbolo dei fiduciali a scelta (triangolo, cerchio, rombo, quadrato) e dimensione regolabile. Scala a video impostabile con un clic sulla scala, con taratura del pixel dello schermo. Corretto un errore nel riorientamento. Guida aggiornata.
 - **1.8.0** – Agganci Cassini-Soldner: se la mappa online dell'Agenzia non risponde mentre si caricano i CXF catastali, il CXF resta caricato e l'aggancio si ritenta da solo (dopo l'avvio e ogni 10 minuti), con avviso quando riesce; l'analisi dei CXF si fa anche con l'Agenzia irraggiungibile. Archivio per comune con lo stato di ogni comune (originali sulla mappa, senza aggancio, nascosti, aggancio usato) e nuovo menu "Agganci…" per risolvere, esportare e importare un aggancio in un file .aggancio.json, leggibile anche dall'indice degli originali del repository. Ogni originale usa l'aggancio del suo foglio, poi quello da CXF più vicino, poi quello attivo; la Scheda degli originali mostra quale. Guida aggiornata.
 - **1.7.3** – "Esci dal confronto" chiude davvero il confronto con l'impianto (originali, catasto a linee, banda ed evidenze); il catasto a linee e la banda compaiono solo dove c'è un originale nella parte di mappa visibile. Dopo ogni caricamento di CXF gli originali d'impianto vengono riposizionati subito; se restano fuori dalla mappa l'aiuto spiega il motivo (CXF non in coordinate catastali o mappa online dell'Agenzia che non ha risposto) e propone di ricaricarli. Servizio dell'Agenzia: un clic rifiutato su un'area piccola vale "nessun elemento", senza ripetizioni.
 - **1.7.2** – Servizio dell'Agenzia: le richieste rifiutate non vengono più ripetute a vuoto (l'area si divide in quattro e i pezzi si uniscono), dopo un errore sull'elenco dei fogli si aspettano 3 minuti, e nella barra in basso un cronometro mostra da quanto si attende l'Agenzia.

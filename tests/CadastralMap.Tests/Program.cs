@@ -1135,5 +1135,38 @@ Console.WriteLine("== Corpi di fabbrica di una particella");
     Check("Aggancio di Capri letto dall'indice del repository", agCapri != null && agCapri.Punti.Count >= 3 && agCapri.Calcola(33) is { NumeroPunti: >= 3 });
 }
 
+// ---------------------------------------------------------------- WFS: totale degli elementi (numberMatched)
+{
+    var pg = GmlParser.Parse("<?xml version=\"1.0\"?><wfs:FeatureCollection xmlns:wfs=\"http://www.opengis.net/wfs/2.0\" numberMatched=\"2345\" numberReturned=\"0\" next=\"https://x/y?STARTINDEX=500\"></wfs:FeatureCollection>");
+    Check("WFS: numberMatched e next letti", pg.NumberMatched == 2345 && pg.NextUrl == "https://x/y?STARTINDEX=500");
+    var pu = GmlParser.Parse("<?xml version=\"1.0\"?><wfs:FeatureCollection xmlns:wfs=\"http://www.opengis.net/wfs/2.0\" numberMatched=\"unknown\" numberReturned=\"0\"></wfs:FeatureCollection>");
+    Check("WFS: numberMatched sconosciuto", pu.NumberMatched == null && pu.NextUrl == null);
+}
+
+// ---------------------------------------------------------------- aggancio unico del comune e origine Cassini-Soldner
+{
+    // origine nota: punti di tre "fogli" generati con l'origine e la trasformazione esatta
+    var vera = OrigineCassini.Leggi(AggancioComune.TestoProj(40.5510, 14.2310));
+    var fogliAc = new List<(string, IReadOnlyList<(double, double, double, double)>)>();
+    var rnd = new Random(7);
+    for (int f = 0; f < 3; f++)
+    {
+        var pts = new List<(double, double, double, double)>();
+        for (int i = 0; i < 200; i++)
+        {
+            double la = 40.545 + f * 0.004 + rnd.NextDouble() * 0.004, lo = 14.22 + rnd.NextDouble() * 0.02;
+            var (est, nord) = vera.DaEtrf(la, lo);
+            pts.Add((la, lo, est + (f == 2 ? 0.20 : 0), nord)); // il terzo foglio spostato di 20 cm
+        }
+        fogliAc.Add(((f + 1).ToString(), pts));
+    }
+    var ec = AggancioComune.Calcola("B696", "Capri", fogliAc, 33)!;
+    Check("Aggancio unico: calcolato su tutti i fogli", ec != null && ec.Fogli.Count == 3 && ec.Aggancio.Fissi!.Length == 9 && ec.Aggancio.Nome == "CXF Capri – tutti i fogli");
+    Check("Aggancio unico: il foglio spostato si vede negli scarti", ec!.Fogli[2].Medio > 0.08 && ec.Fogli[0].Medio < ec.Fogli[2].Medio, $"{ec.Fogli[0].Medio:0.000} {ec.Fogli[2].Medio:0.000}");
+    Check("Origine stimata vicina a quella vera (< 1 m)", ec.Origine != null && Math.Abs(ec.Origine.Lat0 - 40.5510) * 111000 < 1 && Math.Abs(ec.Origine.Lon0 - 14.2310) * 85000 < 1,
+          ec.Origine == null ? "nessuna" : $"{ec.Origine.Lat0:0.0000000} {ec.Origine.Lon0:0.0000000}, scarto {ec.OrigineMedio:0.000} m");
+    Check("Origine stimata: affidabile e riconoscibile", ec.OrigineAffidabile && AggancioComune.Stimata(ec.Origine!.Testo) && !AggancioComune.Stimata("+proj=cass +lat_0=40"));
+}
+
 Console.WriteLine($"\nEsito: {ok} OK, {fail} FALLITI");
 return fail == 0 ? 0 : 1;

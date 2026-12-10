@@ -16,7 +16,7 @@ internal static class AggiornamentiUi
     public static async Task ControllaAsync(Window owner, bool manuale, Action<string>? stato = null, Action? chiudi = null)
     {
         if (_inCorso) return;
-        if (!manuale && (!S.ControllaAggiornamenti || (DateTime.Now - S.UltimoControlloAggiornamenti).TotalHours < 20)) return;
+        if (!manuale && (!S.ControllaAggiornamenti || (DateTime.Now - S.UltimoControlloAggiornamenti).TotalSeconds < 50)) return;
         // le copie compilate a mano (senza numero della compilazione su GitHub) non controllano da sole
         if (!manuale && AppServices.NumeroCompilazione == null) return;
         _inCorso = true;
@@ -42,6 +42,17 @@ internal static class AggiornamentiUi
                 return;
             }
             if (!manuale && S.VersioneSaltata == rel.Tag) return;
+
+            // aggiornamento automatico: si scarica in sottofondo e si installa alla chiusura, senza domande
+            if (!manuale && S.AggiornaDaSolo && Aggiornamenti.Installato && rel.UrlPacchetto != null)
+            {
+                if (Aggiornamenti.DaInstallareAllaChiusura != null) return;
+                var progAuto = new Progress<int>(p => { if (p % 10 == 0) stato?.Invoke($"Scarico CADASTRAL-MAP {rel.Versione} in sottofondo… {p}%"); });
+                string scaricato = await Aggiornamenti.ScaricaAsync(rel, progAuto, CancellationToken.None);
+                Aggiornamenti.DaInstallareAllaChiusura = scaricato;
+                stato?.Invoke($"CADASTRAL-MAP {rel.Versione} è pronto: si installa da solo quando chiudi il programma.");
+                return;
+            }
 
             string note = rel.Note.Trim();
             if (note.Length > 700) note = note[..700] + "…";

@@ -378,13 +378,14 @@ public sealed partial class MainWindow
     /// </summary>
     private void AggiornaBandaImpianto()
     {
-        bool attiva = S.MostraOriginali && OriginaliInVista();
+        // la banda serve finché si studia la sovrapposizione: chiusa con "Va bene, chiudi" ricompare solo durante la presa di punti
+        bool attiva = S.MostraOriginali && OriginaliInVista() && (!S.BandaImpiantoChiusa || _presa != null);
         if (_bandaImpianto == null)
         {
             if (!attiva) return;
             var testo = new TextBlock
             {
-                TextWrapping = Avalonia.Media.TextWrapping.Wrap, MaxWidth = 460, FontSize = 12,
+                TextWrapping = Avalonia.Media.TextWrapping.Wrap, MaxWidth = 520, FontSize = 12,
                 Text = "Confronto con l'impianto: sotto c'è l'originale, sopra in rosso il catasto di oggi. Sposta e ingrandisci la mappa: " +
                        "dove le linee coincidono non è cambiato nulla; dove si scostano c'è stata una modifica (frazionamento, nuovo fabbricato) " +
                        "o un diverso allineamento. Se tutto il foglio è spostato, riorientalo su 2-3 punti sicuri.",
@@ -403,11 +404,19 @@ public sealed partial class MainWindow
             ToolTip.SetTip(_bandaInterrompi, "Interrompe la presa dei punti in corso (come il tasto Esc)");
             var guida = new Button { Content = "?" };
             guida.Click += (_, _) => new GuidaWindow("Originali d'impianto").Show(this);
+            var chiudi = new Button { Content = "Va bene, chiudi" };
+            ToolTip.SetTip(chiudi, "Tiene l'originale sotto e il catasto di oggi sopra, e nasconde questa banda (si richiama da Impianto → Altri comandi)");
+            chiudi.Click += (_, _) =>
+            {
+                S.BandaImpiantoChiusa = true; S.Save();
+                AggiornaBandaImpianto();
+                _searchStatus.Text = "Sovrapposizione accettata: originale sotto, catasto di oggi sopra. La banda del confronto si richiama da Impianto → Altri comandi.";
+            };
             var riga1 = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 8 };
             riga1.Children.Add(new TextBlock { Text = "Opacità dell'originale", VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center, FontSize = 12 });
             riga1.Children.Add(_bandaOpacita);
             var riga2 = new WrapPanel { Orientation = Avalonia.Layout.Orientation.Horizontal };
-            foreach (var b in new Control[] { riorienta, confronto, _bandaInterrompi, guida, esci }) { b.Margin = new Avalonia.Thickness(0, 0, 6, 0); riga2.Children.Add(b); }
+            foreach (var b in new Control[] { chiudi, riorienta, confronto, _bandaInterrompi, guida, esci }) { b.Margin = new Avalonia.Thickness(0, 0, 6, 0); riga2.Children.Add(b); }
             var sp = new StackPanel { Spacing = 6 };
             sp.Children.Add(testo); sp.Children.Add(riga1); sp.Children.Add(riga2);
             _bandaImpianto = new Border
@@ -416,7 +425,7 @@ public sealed partial class MainWindow
                 Background = new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.FromArgb(0xF0, 0xFF, 0xF8, 0xF0)),
                 BorderBrush = new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.FromRgb(0xE0, 0x10, 0x10)), BorderThickness = new Avalonia.Thickness(1),
                 HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Bottom,
-                Margin = new Avalonia.Thickness(12, 12, 12, 40),
+                Margin = new Avalonia.Thickness(12, 12, 12, 40), MaxWidth = 560,
             };
             _mapLayer.Children.Add(_bandaImpianto);
         }

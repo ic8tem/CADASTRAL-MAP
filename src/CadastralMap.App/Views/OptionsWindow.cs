@@ -62,7 +62,13 @@ public sealed class OptionsWindow : Window
             () => { Close(); (Owner as Window)?.Close(); });
         var ra = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         ra.Children.Add(ora); ra.Children.Add(aggStato);
-        p.Children.Add(agg); p.Children.Add(ra);
+        var daSolo = new CheckBox { Content = "Scarica e installa gli aggiornamenti da solo, alla chiusura del programma (Windows, programma installato)", IsChecked = S.AggiornaDaSolo,
+                                    IsEnabled = Aggiornamenti.Installato };
+        daSolo.IsCheckedChanged += (_, _) => S.AggiornaDaSolo = daSolo.IsChecked == true;
+        p.Children.Add(agg); p.Children.Add(daSolo); p.Children.Add(ra);
+        p.Children.Add(Note(Aggiornamenti.Installato
+            ? "La versione nuova si scarica mentre lavori e si installa quando chiudi CADASTRAL-MAP: Windows chiede solo la conferma dell'amministratore. Le impostazioni, gli archivi e i CXF restano."
+            : "Con la copia portatile, su macOS e su Linux il programma avvisa della versione nuova e la scarica; l'installazione la completi tu."));
 
         p.Children.Add(H("Foto Esri World Imagery"));
         p.Children.Add(Note("Serve una chiave API gratuita di ArcGIS Location Platform (2 milioni di riquadri al mese gratis, pagamento a consumo disattivato in partenza). La chiave è salvata nel tuo profilo utente (su Windows cifrata)."));
@@ -130,6 +136,27 @@ public sealed class OptionsWindow : Window
         var fill = new CheckBox { Content = "Mostra la foto dentro le particelle (toglie il riempimento crema)", IsChecked = S.FotoSottoParticelle };
         fill.IsCheckedChanged += (_, _) => S.FotoSottoParticelle = fill.IsChecked == true;
         p.Children.Add(fill);
+
+        p.Children.Add(H("Scala a video"));
+        var pix = new NumericUpDown { Minimum = 0.10m, Maximum = 0.60m, Increment = 0.005m, Value = (decimal)S.PixelSchermoMm, FormatString = "0.000", Width = 120 };
+        pix.ValueChanged += (_, _) => { if (pix.Value is decimal d) S.PixelSchermoMm = (double)d; };
+        var r6 = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        r6.Children.Add(new TextBlock { Text = "Pixel dello schermo (mm):", VerticalAlignment = VerticalAlignment.Center }); r6.Children.Add(pix);
+        p.Children.Add(r6);
+        p.Children.Add(Note("0,28 mm è il valore standard. Per tararlo: imposta la scala a video (clic sulla scala nella barra in basso), misura con un righello una distanza nota sullo schermo e correggi qui finché coincide."));
+
+        p.Children.Add(H("Punti fiduciali sulla mappa"));
+        var forme = new[] { "triangolo", "cerchio", "rombo", "quadrato" };
+        var forma = new ComboBox { Width = 160, ItemsSource = forme.Select(f => char.ToUpper(f[0]) + f[1..]).ToList(), SelectedIndex = Math.Max(0, Array.IndexOf(forme, S.SimboloFiduciale)) };
+        forma.SelectionChanged += (_, _) => { if (forma.SelectedIndex >= 0) S.SimboloFiduciale = forme[forma.SelectedIndex]; };
+        var dim = new Slider { Minimum = 0.5, Maximum = 3, Value = Math.Clamp(S.DimensioneFiduciale, 0.5, 3), Width = 200, TickFrequency = 0.25, IsSnapToTickEnabled = true };
+        var dimTxt = new TextBlock { Text = $"{S.DimensioneFiduciale:0.00}×", VerticalAlignment = VerticalAlignment.Center, Width = 50 };
+        dim.PropertyChanged += (_, e) => { if (e.Property == Slider.ValueProperty) { S.DimensioneFiduciale = dim.Value; dimTxt.Text = $"{dim.Value:0.00}×"; } };
+        var r5 = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        r5.Children.Add(new TextBlock { Text = "Simbolo:", VerticalAlignment = VerticalAlignment.Center }); r5.Children.Add(forma);
+        r5.Children.Add(new TextBlock { Text = "Dimensione:", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) }); r5.Children.Add(dim); r5.Children.Add(dimTxt);
+        p.Children.Add(r5);
+        p.Children.Add(Note("Rosso per i fiduciali dei CXF, arancio per quelli della TAF. Le etichette compaiono sotto 1:4.000."));
         return p;
     }
 

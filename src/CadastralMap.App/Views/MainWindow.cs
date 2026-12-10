@@ -183,6 +183,7 @@ public sealed partial class MainWindow : Window
             var (lat, lon) = _map.View.CenterLatLon;
             S.UltimoCentroLat = lat; S.UltimoCentroLon = lon; S.UltimiMetriPerPixel = _map.View.Mpp;
             S.Save();
+            Aggiornamenti.InstallaAllaChiusura();
         };
         KeyDown += (_, e) =>
         {
@@ -217,7 +218,11 @@ public sealed partial class MainWindow : Window
                 catch (Exception ex) { CrashLog.Write(ex); }
             }, TimeSpan.FromSeconds(12));
             // controllo degli aggiornamenti su GitHub (una volta al giorno, dopo qualche secondo)
-            DispatcherTimer.RunOnce(() => _ = AggiornamentiUi.ControllaAsync(this, false, t => _exportStatus.Text = t, Close), TimeSpan.FromSeconds(4));
+            DispatcherTimer.RunOnce(() => _ = AggiornamentiUi.ControllaAsync(this, false, t => _exportStatus.Text = t, Close), TimeSpan.FromMinutes(1));
+            // controllo degli aggiornamenti un minuto dopo l'avvio e poi ogni 30 minuti mentre il programma è aperto
+            var tAgg = new DispatcherTimer { Interval = TimeSpan.FromMinutes(30) };
+            tAgg.Tick += (_, _) => _ = AggiornamentiUi.ControllaAsync(this, false, t => _exportStatus.Text = t, Close);
+            tAgg.Start();
         };
     }
 
@@ -550,7 +555,11 @@ public sealed partial class MainWindow : Window
         Control Sep() => new Border { Width = 1, Background = new SolidColorBrush(Color.FromArgb(0x40, 0, 0, 0)), Margin = new Thickness(10, 2) };
         var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         left.Children.Add(_utmText); left.Children.Add(Sep()); left.Children.Add(_gbText); left.Children.Add(Sep());
-        left.Children.Add(_csText); left.Children.Add(_csSep); left.Children.Add(_scaleText);
+        // la scala a video si imposta con un clic sul suo testo
+        var scalaBtn = new Button { Content = _scaleText, Background = Brushes.Transparent, BorderThickness = new Thickness(0), Padding = new Thickness(2, 0), Cursor = new Cursor(StandardCursorType.Hand) };
+        ToolTip.SetTip(scalaBtn, "Clic per impostare la scala a video (per esempio 1:1000)");
+        scalaBtn.Click += async (_, _) => await ImpostaScalaVideo();
+        left.Children.Add(_csText); left.Children.Add(_csSep); left.Children.Add(scalaBtn);
         DockPanel.SetDock(left, Dock.Left);
         bar.Children.Add(left);
         _warn.Child = _warnText;
@@ -637,6 +646,22 @@ public sealed partial class MainWindow : Window
         double sc = _map.ScalaVideo;
         _scaleText.Text = $"Scala a video ≈ 1:{RoundScale(sc).ToString("N0", It)}" + (sc > 5000 ? "  (particelle visibili sotto 1:5.000)" : "");
         UpdatePaper();
+    }
+
+    /// <summary>Chiede la scala a video e la applica lasciando fermo il centro della mappa.</summary>
+    private async Task ImpostaScalaVideo()
+    {
+        var t = await Dialogs.Input(this, "Scala a video",
+            "Scala a video 1: (per esempio 500, 1000, 2000). Lo schermo ha un pixel di " + S.PixelSchermoMm.ToString("0.000", It) +
+            " mm: se con un righello la scala non torna, tarala in Opzioni → Generale.", RoundScale(_map.ScalaVideo).ToString("0", It));
+        if (t == null) return;
+        var s = t.Trim().Replace("1:", "").Replace(".", "").Replace(" ", "");
+        if (!double.TryParse(s, NumberStyles.Float, It, out var v) || v < 50 || v > 5_000_000)
+        {
+            await Dialogs.Info(this, "Scala a video", "Scrivi una scala tra 1:50 e 1:5.000.000, per esempio 1000.");
+            return;
+        }
+        _map.ImpostaScalaVideo(v);
     }
 
     private static double RoundScale(double s)
@@ -1193,6 +1218,7 @@ public sealed partial class MainWindow : Window
             Angolo = S.AngoloCartiglio,
             CartiglioSemitrasparente = S.CartiglioSemitrasparente,
             RedattoDa = S.RedattoDa,
+            RigaSistemaCatastale = RigaSistemaCatastale(),
             EsriKey = AppServices.EsriKey,
         };
     }
@@ -1471,13 +1497,13 @@ public sealed partial class MainWindow : Window
     // ------------------------------------------------------------------ pannello dei layer
 
     /// <summary>Strati con visibilità e opacità salvate in <see cref="AppSettings.Strati"/> (gli altri hanno impostazioni proprie).</summary>
-    private static readonly string[] StratiGenerici = { "fondo", "catasto", "dem", "cxf", "fiduciali", "rilievo", "rilievodxf", "frazionamento", "misure", "confronto", "tipomappale", "riorienta" };
+    private static readonly string[] StratiGenerici = { "fondo", "catasto", "dem", "cxf", "scarti", "fiduciali", "rilievo", "rilievodxf", "frazionamento", "misure", "confronto", "tipomappale", "riorienta" };
 
     private StatoStrato Strato(string id)
     {
         if (!S.Strati.TryGetValue(id, out var st))
         {
-            st = new StatoStrato { OpacitaPercento = id == "dem" ? 55 : 100 };
+            st = new StatoStrato { OpacitaPercento = id == "dem" ? 55 : 100, Visibile = id != "scarti" };
             S.Strati[id] = st;
         }
         return st;
@@ -1527,6 +1553,7 @@ public sealed partial class MainWindow : Window
             v => _chkCxfMappa.IsChecked = v,
             () => Strato("cxf").OpacitaPercento,
             p => { Strato("cxf").OpacitaPercento = p; ApplicaStrati(); }),
+        VoceGenerica("scarti", "Scarti CXF / mappa online", "Vertici dei CXF catastali: verdi se coincidono con la mappa dell'Agenzia entro 10 cm, gialli fino a 30 cm, rossi oltre (visibili sotto 1:5.000)"),
         VoceGenerica("fiduciali", "Punti fiduciali", "Fiduciali dei CXF e della TAF (quelli della TAF si escludono anche nel pannello di esportazione)"),
         VoceGenerica("rilievo", "Rilievo sui punti fiduciali", "Punti del rilievo da CSV o libretto Pregeo e contorni della riga 7"),
         VoceGenerica("rilievodxf", "Rilievo DXF/DWG", "Il disegno del rilievo orientato sui punti di appoggio"),
@@ -1553,6 +1580,7 @@ public sealed partial class MainWindow : Window
         await w.ShowDialog(this);
         AppServices.Cache.Days = S.CacheGiorni;
         AppServices.Cache.Enabled = S.CacheAttiva;
+        AggiornaFiduciali();
         _map.OpacitaCatasto = S.OpacitaCatastoPercento / 100.0;
         _map.RimuoviRiempimento = S.FotoSottoParticelle;
         _opacity.Value = S.OpacitaCatastoPercento;
@@ -1586,6 +1614,7 @@ public sealed partial class MainWindow : Window
         }
         _map.Cxf = _cxfGeo.ToList();
         _map.MostraCxf = S.MostraCxf;
+        AggiornaStratoScarti();
         AggiornaFiduciali();
         AggiornaOriginali();
     }
@@ -1672,6 +1701,8 @@ public sealed partial class MainWindow : Window
             comandi.Add(("Riorienta un foglio su punti di appoggio", RiorientaOriginale));
             comandi.Add(("Confronto con la mappa attuale", ConfrontoOriginale));
             comandi.Add(("Ricalco del foglio in DXF", RicalcoOriginaleDxf));
+            if (S.BandaImpiantoChiusa)
+                comandi.Add(("Mostra la banda del confronto", () => { S.BandaImpiantoChiusa = false; S.Save(); AggiornaBandaImpianto(); return Task.CompletedTask; }));
             var sc = await Dialogs.Scelte(this, "Originali d'impianto", "Scegli il comando.",
                 Array.Empty<(string, bool, bool)>(), "Comando:", comandi.Select(c => c.Testo).ToList());
             if (sc is { Voce: >= 0 } v) await comandi[v.Voce].Azione();
@@ -3544,6 +3575,9 @@ public sealed partial class MainWindow : Window
         }
         _pfVisibili.Clear();
         _pfVisibili.AddRange(voci.Where(v => v.Cxf != null || (S.MostraTaf && v.Taf?.Lat != null)));
+        _map.PixelSchermoMm = Math.Clamp(S.PixelSchermoMm, 0.1, 0.6);
+        _map.SimboloFiduciale = S.SimboloFiduciale;
+        _map.DimensioneFiduciale = S.DimensioneFiduciale;
         _map.Fiduciali = _pfVisibili.Select(v => v.Cxf != null ? (v.Nome, v.Cxf.Lat, v.Cxf.Lon, false) : (v.Nome, v.Taf!.Lat!.Value, v.Taf.Lon!.Value, true)).ToList();
         _map.InvalidateVisual();
     }
@@ -3562,6 +3596,7 @@ public sealed partial class MainWindow : Window
         if (ags.Count == 0) return null;
         var rx = new System.Text.RegularExpressions.Regex($@"foglio\s+0*{foglio}(\b|[^0-9])", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
         if (ags.FirstOrDefault(a => rx.IsMatch(a.Nome)) is { } delFoglio) return delFoglio;
+        if (ags.FirstOrDefault(a => a.Nome.EndsWith("– tutti i fogli", StringComparison.Ordinal)) is { } delComune) return delComune;
         if (vicino is { } v)
         {
             AggancioCassini? best = null; double dmin = DistanzaAggancioVicino;

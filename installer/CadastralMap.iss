@@ -1,10 +1,10 @@
 ﻿; Installatore di CADASTRAL-MAP (Inno Setup 6)
 ; Compilazione: eseguire build.ps1 dalla cartella principale, oppure
-;   ISCC.exe /DMyAppVersion=1.8.0 installer\CadastralMap.iss
+;   ISCC.exe /DMyAppVersion=1.8.1 installer\CadastralMap.iss
 ; dopo "dotnet publish" nella cartella publish\.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.8.0"
+  #define MyAppVersion "1.8.1"
 #endif
 #define MyAppName "CADASTRAL-MAP"
 #define MyAppExe "CADASTRAL-MAP.exe"
@@ -53,9 +53,15 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExe}"; Tasks: deskto
 [Run]
 Filename: "{app}\{#MyAppExe}"; Description: "Avvia {#MyAppName}"; Flags: nowait postinstall skipifsilent
 ; dopo un aggiornamento automatico (installazione silenziosa) riapre il programma
-Filename: "{app}\{#MyAppExe}"; Flags: nowait skipifnotsilent runasoriginaluser
+Filename: "{app}\{#MyAppExe}"; Flags: nowait skipifnotsilent runasoriginaluser; Check: DaRiaprire
 
 [Code]
+{ /NORIAPRI: aggiornamento fatto alla chiusura del programma, che quindi non va riaperto }
+function DaRiaprire(): Boolean;
+begin
+  Result := Pos('/NORIAPRI', Uppercase(GetCmdTail)) = 0;
+end;
+
 const
   WebView2Guid = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
 
