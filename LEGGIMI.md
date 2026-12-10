@@ -1,4 +1,4 @@
-# CADASTRAL-MAP 1.4.0
+# CADASTRAL-MAP 1.5.0
 
 Mappa catastale per Windows 10/11, macOS e Linux con ricerca per comune, foglio e particella ed esportazione in scala
 (PDF vettoriale e DXF da AutoCAD 2000 a 2018) per l'inserimento nei disegni.
@@ -9,13 +9,13 @@ Requisiti sul PC:
 - .NET 10 SDK (https://dotnet.microsoft.com/download)
 - Inno Setup 6 (https://jrsoftware.org/isdl.php), solo per creare l'installatore
 
-Doppio clic su **`build.bat`** (oppure, da PowerShell: `.\build.ps1 -Version 1.4.0`).
+Doppio clic su **`build.bat`** (oppure, da PowerShell: `.\build.ps1 -Version 1.5.0`).
 
 Lo script:
 1. collauda il nucleo di calcolo (proiezioni, lettura WFS, PDF e DXF): deve finire con `0 FALLITI`;
 2. compila il programma per win-x64 con .NET incluso (cartella `publish`);
 3. scarica il programma d'installazione ufficiale di Microsoft WebView2 (`installer\redist`);
-4. crea `installer\Output\CADASTRAL-MAP-Setup-1.4.0.exe`.
+4. crea `installer\Output\CADASTRAL-MAP-Setup-1.5.0.exe`.
 
 Per provare senza installatore: `dotnet run --project src\CadastralMap.App`.
 
@@ -49,6 +49,7 @@ errori in `%APPDATA%\CADASTRAL-MAP\errori.log`.
 
 ## Versioni
 
+- **1.5.0** – Originali d'impianto affiancati: ritaglio di ogni originale sul bordo del suo foglio (dal CXF o dalla mappa attuale, con 5 m di margine) e carta trasparente facoltativa (resta l'inchiostro), sulla mappa, nel PDF e nel DXF (PNG con trasparenza). Nuovo "Carica una cartella…" per importare un archivio intero di zip e JPG con JGW, sottocartelle comprese. Guida aggiornata.
 - **1.4.0** – Originali d'impianto: archivio con una cartella per comune ("Archivio per comune…": scarica, togli, apri la cartella); Capri non è più incluso nel programma ma si scarica dal repository (dati/originali), e gli originali delle versioni precedenti vengono spostati da soli. Riorientamento a mano di un foglio su punti di appoggio. Ricalco dei tratti d'inchiostro in polilinee, confronto con la mappa attuale (verde entro 2 m, rosso oltre) e salvataggio in DXF. Nuovo "Tipo mappale…": superficie, avviso sotto i 20 m² con tratteggio, parte fuori dalla particella, sovrapposizione ai fabbricati dei CXF (MA/MC suggerita), confronto con l'originale, distanze dal confine e bozza della riga 7 (bozza di studio, da elaborare in Pregeo). Pannello Strati: confronto e tipo mappale. Guida aggiornata.
 - **1.3.0** – Pannello dei layer (pulsante "Strati"): per foto di fondo, mappa catastale, originali d'impianto, DEM, fogli CXF, punti fiduciali, rilievo sui fiduciali, rilievo DXF/DWG, frazionamento e misure una casella per vederli o nasconderli e un cursore di opacità, ricordati alla riapertura. DXF: posizione geografica facoltativa per il comando GEOLOCALIZZAZIONE di AutoCAD (dal formato 2010), per tutte le origini delle coordinate; schema XML del sistema da ezdxf (MIT). Guida aggiornata.
 - **1.2.0** – Originali d'impianto: "Mostra/nascondi…" con una casella di spunta per ogni foglio, al posto dei nomi da scrivere a mano; nuova "Scheda e centra…" con la tabella dei metadati dell'Agenzia per ogni foglio (ufficio, scala, data dell'orientamento, scarto medio e massimo, sistema del file, dimensione del pixel) e lo stato nel programma, poi centra la mappa sul foglio scelto. Guida aggiornata. Nel repository, il copione del videocorso (docs/VIDEOCORSO.md).
