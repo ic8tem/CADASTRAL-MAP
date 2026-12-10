@@ -35,13 +35,28 @@ public sealed class CatastoService
     }
 
     /// <summary>Tutti i fogli del comune (filtrati per codice catastale).</summary>
+    /// <summary>Errori recenti per comune: per qualche minuto non si richiede di nuovo, così il servizio non viene tempestato.</summary>
+    private readonly Dictionary<string, (DateTime Quando, Exception Errore)> _fogliErrori = new();
+    private static readonly TimeSpan PausaDopoErrore = TimeSpan.FromMinutes(3);
+
     public async Task<List<CadFeature>> FogliAsync(Comune c, CancellationToken ct, IProgress<string>? progress = null, bool bypassCache = false)
     {
         lock (_fogliCache)
+        {
             if (!bypassCache && _fogliCache.TryGetValue(c.Codice, out var cached)) return cached;
+            if (!bypassCache && _fogliErrori.TryGetValue(c.Codice, out var err) && DateTime.UtcNow - err.Quando < PausaDopoErrore)
+                throw new IOException($"Elenco dei fogli di {c.Nome} non disponibile: il servizio dell'Agenzia ha appena dato errore ({err.Errore.Message}). Riprovo tra qualche minuto.", err.Errore);
+        }
         progress?.Report($"Cerco i fogli di {c.Nome}…");
         var box = await IngombroComuneAsync(c, ct);
-        var feats = await _ade.GetFeaturesAsync("CP:CadastralZoning", box, ct, progress: progress, bypassCache: bypassCache);
+        List<CadFeature> feats;
+        try { feats = await _ade.GetFeaturesAsync("CP:CadastralZoning", box, ct, progress: progress, bypassCache: bypassCache); }
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is IOException or HttpRequestException or GmlParser.WfsException or TaskCanceledException)
+        {
+            lock (_fogliCache) _fogliErrori[c.Codice] = (DateTime.UtcNow, ex);
+            throw;
+        }
+        lock (_fogliCache) _fogliErrori.Remove(c.Codice);
         var list = feats.Where(f => f.Ref != null && f.Ref.CodiceComune == c.Codice)
                         .GroupBy(f => f.RefText).Select(g => g.First())
                         .OrderBy(f => f.Ref!.Sezione).ThenBy(f => f.Ref!.Foglio).ThenBy(f => f.Ref!.Allegato).ThenBy(f => f.Ref!.Sviluppo)
