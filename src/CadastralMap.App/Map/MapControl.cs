@@ -223,7 +223,8 @@ public sealed partial class MapControl : Control
             ConStrato(ctx, "rilievodxf", () => DrawRilievoDxf(ctx));
             ConStrato(ctx, "frazionamento", () => DrawFrazionamento(ctx));
             ConStrato(ctx, "misure", () => DrawMisureSalvate(ctx));
-            foreach (var (chiave, linee) in Evidenze) ConStrato(ctx, chiave, () => DrawEvidenze(ctx, linee));
+            foreach (var (chiave, linee) in Evidenze)
+                if (chiave != "sviluppi" || (MostraOriginali && Originali.Count > 0)) ConStrato(ctx, chiave, () => DrawEvidenze(ctx, linee));
             DrawMisura(ctx);
         }
     }

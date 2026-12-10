@@ -25,6 +25,11 @@ Ogni scansione contiene anche il margine, il cartiglio e parte dei fogli confina
 
 Le immagini elaborate si preparano in sottofondo la prima volta (qualche secondo per foglio) e vengono rifatte solo se cambiano la posizione, il bordo o le impostazioni. Nel DXF diventano PNG con la trasparenza.
 
+## Sviluppi
+Alcuni originali contengono uno **sviluppo**: una parte del foglio (per esempio il centro abitato) ridisegnata a scala più grande, come «Sviluppo A Scala di 1:1000», in un riquadro messo in uno spazio libero del foglio, spesso il mare. Lo sviluppo **non è nella sua posizione reale** e non va confrontato con la mappa né usato per riorientare.
+
+Quando prepara gli originali ritagliati, il programma cerca le zone disegnate fuori dal bordo del foglio e controlla se nella mappa attuale il foglio ha uno sviluppo (per esempio 1_Z). Se ne trova, lo segnala con un messaggio e contorna la zona in **arancio** sulla mappa. Con il ritaglio sul bordo del foglio acceso lo sviluppo resta fuori. Per vederlo al suo posto serve il foglio dello sviluppo (es. B696_00010Z), da caricare a parte se l'Agenzia lo fornisce. Il riconoscimento delle zone è automatico: può segnalare anche tabelle o legende disegnate fuori dal foglio.
+
 ## Archivio per comune
 Gli originali stanno nell'archivio sul computer, una cartella per comune (codice catastale, per esempio B696 per Capri). Dal programma non sono più inclusi: da **Originali d'impianto…** → **Archivio per comune…**:
 
