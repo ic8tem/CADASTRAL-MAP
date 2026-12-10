@@ -1193,6 +1193,7 @@ public sealed partial class MainWindow : Window
             Angolo = S.AngoloCartiglio,
             CartiglioSemitrasparente = S.CartiglioSemitrasparente,
             RedattoDa = S.RedattoDa,
+            RigaSistemaCatastale = RigaSistemaCatastale(),
             EsriKey = AppServices.EsriKey,
         };
     }
@@ -1471,13 +1472,13 @@ public sealed partial class MainWindow : Window
     // ------------------------------------------------------------------ pannello dei layer
 
     /// <summary>Strati con visibilità e opacità salvate in <see cref="AppSettings.Strati"/> (gli altri hanno impostazioni proprie).</summary>
-    private static readonly string[] StratiGenerici = { "fondo", "catasto", "dem", "cxf", "fiduciali", "rilievo", "rilievodxf", "frazionamento", "misure", "confronto", "tipomappale", "riorienta" };
+    private static readonly string[] StratiGenerici = { "fondo", "catasto", "dem", "cxf", "scarti", "fiduciali", "rilievo", "rilievodxf", "frazionamento", "misure", "confronto", "tipomappale", "riorienta" };
 
     private StatoStrato Strato(string id)
     {
         if (!S.Strati.TryGetValue(id, out var st))
         {
-            st = new StatoStrato { OpacitaPercento = id == "dem" ? 55 : 100 };
+            st = new StatoStrato { OpacitaPercento = id == "dem" ? 55 : 100, Visibile = id != "scarti" };
             S.Strati[id] = st;
         }
         return st;
@@ -1527,6 +1528,7 @@ public sealed partial class MainWindow : Window
             v => _chkCxfMappa.IsChecked = v,
             () => Strato("cxf").OpacitaPercento,
             p => { Strato("cxf").OpacitaPercento = p; ApplicaStrati(); }),
+        VoceGenerica("scarti", "Scarti CXF / mappa online", "Vertici dei CXF catastali: verdi se coincidono con la mappa dell'Agenzia entro 10 cm, gialli fino a 30 cm, rossi oltre (visibili sotto 1:5.000)"),
         VoceGenerica("fiduciali", "Punti fiduciali", "Fiduciali dei CXF e della TAF (quelli della TAF si escludono anche nel pannello di esportazione)"),
         VoceGenerica("rilievo", "Rilievo sui punti fiduciali", "Punti del rilievo da CSV o libretto Pregeo e contorni della riga 7"),
         VoceGenerica("rilievodxf", "Rilievo DXF/DWG", "Il disegno del rilievo orientato sui punti di appoggio"),
@@ -1553,6 +1555,7 @@ public sealed partial class MainWindow : Window
         await w.ShowDialog(this);
         AppServices.Cache.Days = S.CacheGiorni;
         AppServices.Cache.Enabled = S.CacheAttiva;
+        AggiornaFiduciali();
         _map.OpacitaCatasto = S.OpacitaCatastoPercento / 100.0;
         _map.RimuoviRiempimento = S.FotoSottoParticelle;
         _opacity.Value = S.OpacitaCatastoPercento;
@@ -1586,6 +1589,7 @@ public sealed partial class MainWindow : Window
         }
         _map.Cxf = _cxfGeo.ToList();
         _map.MostraCxf = S.MostraCxf;
+        AggiornaStratoScarti();
         AggiornaFiduciali();
         AggiornaOriginali();
     }
@@ -1672,6 +1676,8 @@ public sealed partial class MainWindow : Window
             comandi.Add(("Riorienta un foglio su punti di appoggio", RiorientaOriginale));
             comandi.Add(("Confronto con la mappa attuale", ConfrontoOriginale));
             comandi.Add(("Ricalco del foglio in DXF", RicalcoOriginaleDxf));
+            if (S.BandaImpiantoChiusa)
+                comandi.Add(("Mostra la banda del confronto", () => { S.BandaImpiantoChiusa = false; S.Save(); AggiornaBandaImpianto(); return Task.CompletedTask; }));
             var sc = await Dialogs.Scelte(this, "Originali d'impianto", "Scegli il comando.",
                 Array.Empty<(string, bool, bool)>(), "Comando:", comandi.Select(c => c.Testo).ToList());
             if (sc is { Voce: >= 0 } v) await comandi[v.Voce].Azione();
@@ -3544,6 +3550,8 @@ public sealed partial class MainWindow : Window
         }
         _pfVisibili.Clear();
         _pfVisibili.AddRange(voci.Where(v => v.Cxf != null || (S.MostraTaf && v.Taf?.Lat != null)));
+        _map.SimboloFiduciale = S.SimboloFiduciale;
+        _map.DimensioneFiduciale = S.DimensioneFiduciale;
         _map.Fiduciali = _pfVisibili.Select(v => v.Cxf != null ? (v.Nome, v.Cxf.Lat, v.Cxf.Lon, false) : (v.Nome, v.Taf!.Lat!.Value, v.Taf.Lon!.Value, true)).ToList();
         _map.InvalidateVisual();
     }
@@ -3562,6 +3570,7 @@ public sealed partial class MainWindow : Window
         if (ags.Count == 0) return null;
         var rx = new System.Text.RegularExpressions.Regex($@"foglio\s+0*{foglio}(\b|[^0-9])", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
         if (ags.FirstOrDefault(a => rx.IsMatch(a.Nome)) is { } delFoglio) return delFoglio;
+        if (ags.FirstOrDefault(a => a.Nome.EndsWith("– tutti i fogli", StringComparison.Ordinal)) is { } delComune) return delComune;
         if (vicino is { } v)
         {
             AggancioCassini? best = null; double dmin = DistanzaAggancioVicino;

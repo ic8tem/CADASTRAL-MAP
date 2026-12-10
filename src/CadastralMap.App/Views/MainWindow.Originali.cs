@@ -37,6 +37,7 @@ public sealed partial class MainWindow
         _searchStatus.Text = messaggio + " (Esc o \"Interrompi\" per finire)";
         _map.Cursor = new Cursor(StandardCursorType.Cross);
         _bandaInterrompi.IsVisible = true;
+        AggiornaBandaImpianto();
         return await presa.Task;
     }
 
@@ -46,6 +47,7 @@ public sealed partial class MainWindow
         _presa = null;
         _map.Cursor = Cursor.Default;
         _bandaInterrompi.IsVisible = false;
+        AggiornaBandaImpianto();
         p?.TrySetResult(null);
     }
 
@@ -55,6 +57,7 @@ public sealed partial class MainWindow
         _presa = null;
         _map.Cursor = Cursor.Default;
         _bandaInterrompi.IsVisible = false;
+        AggiornaBandaImpianto();
         if (_presaSpigolo && _map.VerticiAggancio.Count > 0)
         {
             double tol = 12 * _map.View.Mpp, best = tol * tol;

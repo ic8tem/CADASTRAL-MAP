@@ -115,6 +115,14 @@ public sealed class AppSettings
     public AngoloCartiglio AngoloCartiglio { get; set; } = AngoloCartiglio.BassoDestra;
     public bool CartiglioSemitrasparente { get; set; } = false;
     public string? GrigliatoRoma40 { get; set; }
+    /// <summary>L'avviso sul grigliato Roma40 per i fogli in Gauss-Boaga è già stato mostrato.</summary>
+    public bool AvvisoGrigliatoMostrato { get; set; }
+    /// <summary>La banda del confronto con l'impianto è stata chiusa con "Va bene, chiudi": resta nascosta finché non la si richiama da Impianto.</summary>
+    public bool BandaImpiantoChiusa { get; set; }
+    /// <summary>Simbolo dei punti fiduciali sulla mappa: triangolo, cerchio, rombo o quadrato.</summary>
+    public string SimboloFiduciale { get; set; } = "triangolo";
+    /// <summary>Dimensione del simbolo dei fiduciali (1 = normale, da 0,5 a 3).</summary>
+    public double DimensioneFiduciale { get; set; } = 1.0;
     public string DxfVersione { get; set; } = "R2018";
     public OrigineDxf DxfOrigine { get; set; } = OrigineDxf.BaricentroSelezione;
     /// <summary>Scrive nel DXF la posizione geografica per il comando GEOLOCALIZZAZIONE di AutoCAD (dal formato 2010).</summary>

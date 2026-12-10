@@ -120,6 +120,7 @@ internal static class CxfImport
         S.Save();
         main.AggiornaCxf();
         main.AggiornaCassini();
+        await main.AggiornaAgganciComuneAsync(risultati.Where(v => v.Comune != null && v.Esito?.Aggancio != null).Select(v => v.Comune!.Codice), true);
         if (scelti is { Count: > 0 })
             main.Stato($"Fogli CXF in uso: {scelti.Count}. Fiduciali sulla mappa sotto 1:10.000, geometria del foglio sotto 1:5.000.");
     }
@@ -267,6 +268,42 @@ internal static class CxfImport
             // foglio catastale senza aggancio solo perché la mappa online non ha dato particelle: si riprova da solo
             AggancioDaRifare = e.Aggancio == null && e.Sistema == SistemaCxf.CatastaleLocale && e.ParticelleOnline == 0 && salvato != null,
         });
+        if (e.ScartiVertici.Count > 0)
+        {
+            try
+            {
+                File.WriteAllLines(FileScarti(cxf.NomeMappa), e.ScartiVertici.Select(s =>
+                    string.Create(CultureInfo.InvariantCulture, $"{s.Lat:0.00000000};{s.Lon:0.00000000};{s.Scarto:0.000}")));
+            }
+            catch (IOException) { }
+        }
+    }
+
+    /// <summary>File con gli scarti vertice per vertice tra il CXF e la mappa online (lat;lon;metri).</summary>
+    public static string FileScarti(string nomeMappa) => Path.Combine(CartellaCxf, nomeMappa + ".scarti.csv");
+
+    /// <summary>Scarti dei CXF in uso, per lo strato "scarti".</summary>
+    public static List<(double Lat, double Lon, double Scarto)> LeggiScarti()
+    {
+        var res = new List<(double, double, double)>();
+        foreach (var f in S.FogliCxf.Where(f => f.Usa))
+        {
+            var p = FileScarti(f.NomeMappa);
+            if (!File.Exists(p)) continue;
+            try
+            {
+                foreach (var riga in File.ReadLines(p))
+                {
+                    var c = riga.Split(';');
+                    if (c.Length == 3 && double.TryParse(c[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var la)
+                        && double.TryParse(c[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var lo)
+                        && double.TryParse(c[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var s))
+                        res.Add((la, lo, s));
+                }
+            }
+            catch (IOException) { }
+        }
+        return res;
     }
 
     /// <summary>

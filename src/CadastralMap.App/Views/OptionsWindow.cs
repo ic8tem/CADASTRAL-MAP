@@ -130,6 +130,19 @@ public sealed class OptionsWindow : Window
         var fill = new CheckBox { Content = "Mostra la foto dentro le particelle (toglie il riempimento crema)", IsChecked = S.FotoSottoParticelle };
         fill.IsCheckedChanged += (_, _) => S.FotoSottoParticelle = fill.IsChecked == true;
         p.Children.Add(fill);
+
+        p.Children.Add(H("Punti fiduciali sulla mappa"));
+        var forme = new[] { "triangolo", "cerchio", "rombo", "quadrato" };
+        var forma = new ComboBox { Width = 160, ItemsSource = forme.Select(f => char.ToUpper(f[0]) + f[1..]).ToList(), SelectedIndex = Math.Max(0, Array.IndexOf(forme, S.SimboloFiduciale)) };
+        forma.SelectionChanged += (_, _) => { if (forma.SelectedIndex >= 0) S.SimboloFiduciale = forme[forma.SelectedIndex]; };
+        var dim = new Slider { Minimum = 0.5, Maximum = 3, Value = Math.Clamp(S.DimensioneFiduciale, 0.5, 3), Width = 200, TickFrequency = 0.25, IsSnapToTickEnabled = true };
+        var dimTxt = new TextBlock { Text = $"{S.DimensioneFiduciale:0.00}×", VerticalAlignment = VerticalAlignment.Center, Width = 50 };
+        dim.PropertyChanged += (_, e) => { if (e.Property == Slider.ValueProperty) { S.DimensioneFiduciale = dim.Value; dimTxt.Text = $"{dim.Value:0.00}×"; } };
+        var r5 = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        r5.Children.Add(new TextBlock { Text = "Simbolo:", VerticalAlignment = VerticalAlignment.Center }); r5.Children.Add(forma);
+        r5.Children.Add(new TextBlock { Text = "Dimensione:", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) }); r5.Children.Add(dim); r5.Children.Add(dimTxt);
+        p.Children.Add(r5);
+        p.Children.Add(Note("Rosso per i fiduciali dei CXF, arancio per quelli della TAF. Le etichette compaiono sotto 1:4.000."));
         return p;
     }
 

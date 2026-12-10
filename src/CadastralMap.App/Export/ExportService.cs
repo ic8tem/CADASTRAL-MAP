@@ -25,6 +25,8 @@ public sealed class ExportRequest
     public AngoloCartiglio Angolo { get; init; }
     public bool CartiglioSemitrasparente { get; init; }
     public string RedattoDa { get; init; } = "";
+    /// <summary>Riga del cartiglio con il sistema catastale del comune (aggancio e origine Cassini-Soldner), se noti.</summary>
+    public string? RigaSistemaCatastale { get; init; }
     public string? EsriKey { get; init; }
 }
 
@@ -87,6 +89,7 @@ public static class ExportService
         var refs = r.Selezione.Select(s => s.Ref).Where(x => x != null).Select(x => x!).ToList();
         string fondoTxt = r.IncludiFondo && r.Fondo != null ? (r.FondoDescrizione ?? r.Fondo.Nome) : "";
         m.RigheCartiglio.AddRange(Cartiglio.Costruisci(refs, AppServices.Comuni, r.Scala, r.Zone, fondoTxt, r.RedattoDa, DateTime.Now));
+        if (!string.IsNullOrEmpty(r.RigaSistemaCatastale)) m.RigheCartiglio.Add(r.RigaSistemaCatastale);
         m.Attribuzioni.Add(AdeClient.Attribution);
         if (r.IncludiFondo && r.Fondo != null) m.Attribuzioni.Add(r.Fondo.Attribuzione);
         return m;

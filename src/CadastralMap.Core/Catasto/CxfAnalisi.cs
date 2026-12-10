@@ -63,6 +63,8 @@ public sealed class GeorefCxf
 /// <summary>Risultato del confronto tra un foglio CXF e la mappa online (WFS) dello stesso foglio.</summary>
 public sealed class CxfEsito
 {
+    /// <summary>Per i vertici della mappa online che hanno un vertice del CXF vicino (entro 3 m): posizione in gradi e distanza in metri dopo l'aggancio.</summary>
+    public List<(double Lat, double Lon, double Scarto)> ScartiVertici { get; } = new();
     public string NomeMappa { get; init; } = "";
     public SistemaCxf Sistema { get; init; }
     public int ParticelleCxf { get; init; }
@@ -250,7 +252,24 @@ public static class CxfAnalisi
             return new FiducialeTrovato { Nome = cxf.NomeFiduciale(f), CsX = p.Y, CsY = p.X, Lat = la, Lon = lo };
         }).ToList();
         var georef = new GeorefCxf { Sistema = SistemaCxf.CatastaleLocale, Zona = zona, Scambio = scambio, Helmert = new[] { h2.A, h2.B, h2.C, h2.D } };
-        return Base(null, h2, nVert, sqm, max, null, fid, georef);
+        var esito = Base(null, h2, nVert, sqm, max, null, fid, georef);
+        // scarti vertice per vertice, per lo strato che mostra dove CXF e mappa online coincidono
+        var visti = new HashSet<(long, long)>();
+        foreach (var c in centri)
+        {
+            var cv = cxfPart[c.K].Anelli[0].Select(Cs).ToArray();
+            foreach (var v in OnUtm(onPart[c.K]))
+            {
+                if (!visti.Add(((long)Math.Round(v.X * 100), (long)Math.Round(v.Y * 100)))) continue;
+                var (x, y) = h2.Applica(v.X, v.Y);
+                double bd = double.MaxValue;
+                foreach (var q in cv) bd = Math.Min(bd, (q.X - x) * (q.X - x) + (q.Y - y) * (q.Y - y));
+                if (bd > 9) continue;
+                var (la, lo) = Crs.FromUtm(zona, v.X, v.Y);
+                esito.ScartiVertici.Add((la, lo, Math.Sqrt(bd)));
+            }
+        }
+        return esito;
     }
 
     /// <summary>

@@ -53,6 +53,12 @@ public sealed partial class MapControl : Control
     public CadFeature? Identificata { get; set; }
     /// <summary>Punti fiduciali dai CXF caricati (rossi) e dalla TAF (arancio, solo quelli assenti nei CXF), mostrati sotto 1:10.000.</summary>
     public List<(string Nome, double Lat, double Lon, bool Taf)> Fiduciali { get; set; } = new();
+    /// <summary>Forma del simbolo dei fiduciali: triangolo, cerchio, rombo o quadrato.</summary>
+    public string SimboloFiduciale { get; set; } = "triangolo";
+    /// <summary>Fattore di dimensione del simbolo dei fiduciali (0,5–3).</summary>
+    public double DimensioneFiduciale { get; set; } = 1.0;
+    /// <summary>Scarti tra i vertici dei CXF e quelli della mappa online (gradi, metri), per lo strato "scarti".</summary>
+    public List<(double Lat, double Lon, double Scarto)> ScartiCxf { get; set; } = new();
     /// <summary>Geometria dei CXF in uso (mostrata sotto 1:5.000, testi sotto 1:2.000).</summary>
     public List<CxfGeo> Cxf { get; set; } = new();
     public bool MostraCxf { get; set; } = true;
@@ -217,6 +223,7 @@ public sealed partial class MapControl : Control
             if (StratoVisibile("dem")) DrawDem(ctx);
             if (MostraCatasto && StratoVisibile("catasto") && _catasto != null) DrawPlaced(ctx, _catasto, OpacitaCatasto);
             ConStrato(ctx, "cxf", () => DrawCxf(ctx));
+            ConStrato(ctx, "scarti", () => DrawScarti(ctx));
             DrawSelezione(ctx);
             ConStrato(ctx, "fiduciali", () => DrawFiduciali(ctx));
             ConStrato(ctx, "rilievo", () => DrawRilievo(ctx));
@@ -612,6 +619,22 @@ public sealed partial class MapControl : Control
         }
     }
 
+    /// <summary>Scarti CXF / mappa online: punti verdi entro 10 cm, gialli fino a 30 cm, rossi oltre.</summary>
+    private void DrawScarti(DrawingContext ctx)
+    {
+        if (ScartiCxf.Count == 0 || ScalaVideo > 5000) return;
+        var verde = new SolidColorBrush(Color.FromRgb(0x1E, 0xA0, 0x3C));
+        var giallo = new SolidColorBrush(Color.FromRgb(0xF0, 0xC0, 0x00));
+        var rosso = new SolidColorBrush(Color.FromRgb(0xE0, 0x20, 0x20));
+        double rr = ScalaVideo <= 1000 ? 3.5 : 2.5;
+        foreach (var (lat, lon, s) in ScartiCxf)
+        {
+            var p = LonLatToScreen(lat, lon);
+            if (p.X < -5 || p.Y < -5 || p.X > Bounds.Width + 5 || p.Y > Bounds.Height + 5) continue;
+            ctx.DrawEllipse(s <= 0.10 ? verde : s <= 0.30 ? giallo : rosso, null, new Point(p.X, p.Y), rr, rr);
+        }
+    }
+
     private void DrawFiduciali(DrawingContext ctx)
     {
         if (Fiduciali.Count == 0 || ScalaVideo > 10000) return;
@@ -625,18 +648,35 @@ public sealed partial class MapControl : Control
             var red = taf ? arancio : rosso;
             var p = LonLatToScreen(lat, lon);
             if (p.X < -20 || p.Y < -20 || p.X > Bounds.Width + 20 || p.Y > Bounds.Height + 20) continue;
-            var g = new StreamGeometry();
-            using (var gc = g.Open())
+            double k = Math.Clamp(DimensioneFiduciale, 0.5, 3);
+            if (SimboloFiduciale == "cerchio") ctx.DrawEllipse(red, pen, new Point(p.X, p.Y), 5.5 * k, 5.5 * k);
+            else
             {
-                gc.BeginFigure(new Point(p.X, p.Y - 7), true);
-                gc.LineTo(new Point(p.X + 6, p.Y + 4));
-                gc.LineTo(new Point(p.X - 6, p.Y + 4));
-                gc.EndFigure(true);
+                var g = new StreamGeometry();
+                using (var gc = g.Open())
+                {
+                    switch (SimboloFiduciale)
+                    {
+                        case "rombo":
+                            gc.BeginFigure(new Point(p.X, p.Y - 7 * k), true);
+                            gc.LineTo(new Point(p.X + 6 * k, p.Y)); gc.LineTo(new Point(p.X, p.Y + 7 * k)); gc.LineTo(new Point(p.X - 6 * k, p.Y));
+                            break;
+                        case "quadrato":
+                            gc.BeginFigure(new Point(p.X - 5 * k, p.Y - 5 * k), true);
+                            gc.LineTo(new Point(p.X + 5 * k, p.Y - 5 * k)); gc.LineTo(new Point(p.X + 5 * k, p.Y + 5 * k)); gc.LineTo(new Point(p.X - 5 * k, p.Y + 5 * k));
+                            break;
+                        default:
+                            gc.BeginFigure(new Point(p.X, p.Y - 7 * k), true);
+                            gc.LineTo(new Point(p.X + 6 * k, p.Y + 4 * k)); gc.LineTo(new Point(p.X - 6 * k, p.Y + 4 * k));
+                            break;
+                    }
+                    gc.EndFigure(true);
+                }
+                ctx.DrawGeometry(red, pen, g);
             }
-            ctx.DrawGeometry(red, pen, g);
             if (!etichette) continue;
             var t = new FormattedText(nome, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, tf, 11, red);
-            var r = new Rect(p.X + 8, p.Y - t.Height / 2 - 1, t.Width + 6, t.Height + 2);
+            var r = new Rect(p.X + 2 + 6 * k, p.Y - t.Height / 2 - 1, t.Width + 6, t.Height + 2);
             ctx.DrawRectangle(new SolidColorBrush(Color.FromArgb(210, 255, 255, 255)), null, r, 2, 2);
             ctx.DrawText(t, new Point(r.X + 3, r.Y + 1));
         }
