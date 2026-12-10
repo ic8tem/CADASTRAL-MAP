@@ -219,6 +219,10 @@ public sealed partial class MainWindow : Window
             }, TimeSpan.FromSeconds(12));
             // controllo degli aggiornamenti su GitHub (una volta al giorno, dopo qualche secondo)
             DispatcherTimer.RunOnce(() => _ = AggiornamentiUi.ControllaAsync(this, false, t => _exportStatus.Text = t, Close), TimeSpan.FromSeconds(4));
+            // controllo degli aggiornamenti ogni 30 minuti mentre il programma è aperto
+            var tAgg = new DispatcherTimer { Interval = TimeSpan.FromMinutes(30) };
+            tAgg.Tick += (_, _) => _ = AggiornamentiUi.ControllaAsync(this, false, t => _exportStatus.Text = t, Close);
+            tAgg.Start();
         };
     }
 

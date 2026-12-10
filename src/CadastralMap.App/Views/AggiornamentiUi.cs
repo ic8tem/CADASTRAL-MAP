@@ -16,7 +16,7 @@ internal static class AggiornamentiUi
     public static async Task ControllaAsync(Window owner, bool manuale, Action<string>? stato = null, Action? chiudi = null)
     {
         if (_inCorso) return;
-        if (!manuale && (!S.ControllaAggiornamenti || (DateTime.Now - S.UltimoControlloAggiornamenti).TotalHours < 3)) return;
+        if (!manuale && (!S.ControllaAggiornamenti || (DateTime.Now - S.UltimoControlloAggiornamenti).TotalMinutes < 29)) return;
         // le copie compilate a mano (senza numero della compilazione su GitHub) non controllano da sole
         if (!manuale && AppServices.NumeroCompilazione == null) return;
         _inCorso = true;
