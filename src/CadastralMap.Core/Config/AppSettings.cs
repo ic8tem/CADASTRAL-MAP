@@ -8,6 +8,22 @@ public enum AngoloCartiglio { BassoDestra, BassoSinistra, AltoDestra, AltoSinist
 public enum OrigineDxf { BaricentroSelezione, Utm, GaussBoaga, CassiniSoldner }
 public enum TipoLinea { Continua, Tratteggiata }
 
+/// <summary>
+/// Correzione a mano della posizione di un originale d'impianto: rototraslazione con scala in UTM del fuso
+/// (Est' = A·Est − B·Nord + C, Nord' = B·Est + A·Nord + D), stimata su punti di appoggio.
+/// </summary>
+public sealed class CorrezioneOriginale
+{
+    public int Zona { get; set; }
+    public double A { get; set; } = 1;
+    public double B { get; set; }
+    public double C { get; set; }
+    public double D { get; set; }
+    public int Punti { get; set; }
+    public double ScartoQuadraticoMedio { get; set; }
+    public DateTime Data { get; set; }
+}
+
 /// <summary>Stato di uno strato della mappa nel pannello dei layer.</summary>
 public sealed class StatoStrato
 {
@@ -144,6 +160,8 @@ public sealed class AppSettings
     public bool MostraOriginali { get; set; } = true;
     /// <summary>Pannello dei layer: visibilità e opacità degli strati che non hanno un'impostazione propria (fondo, dem, cxf, fiduciali, rilievo…).</summary>
     public Dictionary<string, StatoStrato> Strati { get; set; } = new();
+    /// <summary>Correzioni a mano della posizione degli originali d'impianto, per nome della mappa (es. B696_000400).</summary>
+    public Dictionary<string, CorrezioneOriginale> CorrezioniOriginali { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public int OpacitaOriginaliPercento { get; set; } = 70;
     /// <summary>Originali d'impianto collegati nel DXF (layer ORIGINALE_IMPIANTO).</summary>
     public bool OriginaliNelDxf { get; set; } = true;

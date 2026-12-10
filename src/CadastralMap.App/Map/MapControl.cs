@@ -219,7 +219,37 @@ public sealed partial class MapControl : Control
             ConStrato(ctx, "rilievodxf", () => DrawRilievoDxf(ctx));
             ConStrato(ctx, "frazionamento", () => DrawFrazionamento(ctx));
             ConStrato(ctx, "misure", () => DrawMisureSalvate(ctx));
+            foreach (var (chiave, linee) in Evidenze) ConStrato(ctx, chiave, () => DrawEvidenze(ctx, linee));
             DrawMisura(ctx);
+        }
+    }
+
+    // ------------------------------------------------------------------ evidenze (confronto originali, tipo mappale, riorientamento)
+
+    /// <summary>Linea da evidenziare sulla mappa, in gradi.</summary>
+    public sealed record LineaEvidenza(List<(double Lat, double Lon)> Punti, Color Colore, double Spessore, bool Tratteggiata = false, bool Chiusa = false);
+
+    /// <summary>Gruppi di linee evidenziate, per strato ("confronto", "tipomappale", "riorienta").</summary>
+    public Dictionary<string, List<LineaEvidenza>> Evidenze { get; } = new();
+
+    private void DrawEvidenze(DrawingContext ctx, List<LineaEvidenza> linee)
+    {
+        if (linee.Count == 0 || ScalaVideo > 25000) return;
+        var dash = new DashStyle(new double[] { 5, 3 }, 0);
+        var penne = new Dictionary<(Color, double, bool), Pen>();
+        foreach (var l in linee)
+        {
+            if (l.Punti.Count < 2) continue;
+            if (!penne.TryGetValue((l.Colore, l.Spessore, l.Tratteggiata), out var pen))
+                penne[(l.Colore, l.Spessore, l.Tratteggiata)] = pen = new Pen(new SolidColorBrush(l.Colore), l.Spessore) { DashStyle = l.Tratteggiata ? dash : null };
+            var prec = LonLatToScreen(l.Punti[0].Lat, l.Punti[0].Lon);
+            for (int i = 1; i < l.Punti.Count; i++)
+            {
+                var p = LonLatToScreen(l.Punti[i].Lat, l.Punti[i].Lon);
+                ctx.DrawLine(pen, prec, p);
+                prec = p;
+            }
+            if (l.Chiusa) ctx.DrawLine(pen, prec, LonLatToScreen(l.Punti[0].Lat, l.Punti[0].Lon));
         }
     }
 

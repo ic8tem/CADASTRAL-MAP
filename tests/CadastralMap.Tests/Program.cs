@@ -116,7 +116,7 @@ int iw = 64, ih = 48; var rgba = new byte[iw * ih * 4];
 for (int y = 0; y < ih; y++) for (int x = 0; x < iw; x++) { int i = (y * iw + x) * 4; rgba[i] = (byte)(x * 4); rgba[i + 1] = (byte)(y * 5); rgba[i + 2] = 128; rgba[i + 3] = 90; }
 model.Vestizioni.Add(new PlacedImage { Data = rgba, PixelWidth = iw, PixelHeight = ih, TopLeft = new PointD(ext.MinX, ext.MaxY), TopRight = new PointD(ext.MaxX, ext.MaxY), BottomLeft = new PointD(ext.MinX, ext.MinY) });
 // originale d'impianto (JPEG in grigio) ruotato, frazionamento, barra di scala e Nord
-var oiJpg = Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "CadastralMap.App", "Assets", "oi"), "*.jpg").OrderBy(f => new FileInfo(f).Length).FirstOrDefault();
+var oiJpg = Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "dati", "originali", "B696"), "*.jpg").OrderBy(f => new FileInfo(f).Length).FirstOrDefault();
 if (oiJpg != null)
 {
     using var fsj = File.OpenRead(oiJpg); var (jw, jh) = OriginaleImpianto.DimensioniJpeg(fsj);
@@ -450,7 +450,7 @@ Console.WriteLine("== Base comune: versioni e impostazioni");
 
 Console.WriteLine("== Originali d'impianto di Capri, origini Cassini, copia offline");
 {
-    string dirOi = Path.Combine("src", "CadastralMap.App", "Assets", "oi");
+    string dirOi = Path.Combine("dati", "originali", "B696");
     for (int up = 0; up < 6 && !Directory.Exists(dirOi); up++) dirOi = Path.Combine("..", dirOi);
     if (Directory.Exists(dirOi))
     {
@@ -974,6 +974,59 @@ Console.WriteLine("== DEM (ASC, HGT, GeoTIFF), profilo e curve");
     var gr = new double?[3, 3]; for (int r = 0; r < 3; r++) for (int c = 0; c < 3; c++) gr[r, c] = c * 10;
     var cv = Dem.Curve(gr, 5);
     Check("DEM: curve di livello", cv.Count(x => x.Quota == 5) == 2 && cv.All(x => x.Quota is 5 or 10 or 15 or 20 || x.Quota == 0) && cv.Where(x => x.Quota == 5).All(x => Math.Abs(x.X1 - 0.5) < 1e-9 && Math.Abs(x.X2 - 0.5) < 1e-9), string.Join(";", cv.Select(x => $"{x.Quota}")));
+}
+
+Console.WriteLine("== Ricalco degli originali d'impianto");
+{
+    // rettangolo disegnato a tratto spesso 3 pixel, pixel di 0,5 m: lati di 40 × 25 m
+    int w = 120, h = 90;
+    var ink = new bool[w * h];
+    void Riga(int x0, int y0, int x1, int y1)
+    {
+        for (int x = Math.Min(x0, x1); x <= Math.Max(x0, x1); x++)
+            for (int y = Math.Min(y0, y1); y <= Math.Max(y0, y1); y++)
+                for (int d = -1; d <= 1; d++)
+                    if (x0 == x1) ink[y * w + x + d] = true; else ink[(y + d) * w + x] = true;
+    }
+    Riga(10, 10, 90, 10); Riga(90, 10, 90, 60); Riga(90, 60, 10, 60); Riga(10, 60, 10, 10);
+    var pl = RicalcoOi.Vettorizza(ink, w, h, (c, r) => new PointD(1000 + c * 0.5, 2000 - r * 0.5), 0.3);
+    double lung = pl.Sum(p => Enumerable.Range(0, p.Length - 1).Sum(i => Math.Sqrt(Math.Pow(p[i + 1].X - p[i].X, 2) + Math.Pow(p[i + 1].Y - p[i].Y, 2))));
+    int vertici = pl.Sum(p => p.Length);
+    Check("Ricalco: rettangolo vettorizzato", pl.Count >= 1 && Math.Abs(lung - 130) < 6 && vertici <= 16, $"{pl.Count} polilinee, {lung:0.0} m, {vertici} vertici");
+    var lati = new List<(PointD, PointD)>
+    {
+        (new PointD(1005, 1995), new PointD(1045, 1995)), (new PointD(1045, 1995), new PointD(1045, 1970)),
+        (new PointD(1045, 1970), new PointD(1005, 1970)),   // manca il lato ovest
+    };
+    var cf = RicalcoOi.Confronta(pl, lati, 2.0);
+    double lDiv = cf.Diversi.Sum(p => Enumerable.Range(0, p.Length - 1).Sum(i => Math.Sqrt(Math.Pow(p[i + 1].X - p[i].X, 2) + Math.Pow(p[i + 1].Y - p[i].Y, 2))));
+    Check("Ricalco: confronto con la mappa", cf.Quota(cf.LunghezzaEntro1) > 0.7 && cf.Quota(cf.LunghezzaEntro1) < 0.9 && Math.Abs(lDiv - 25) < 5,
+          $"{cf.Quota(cf.LunghezzaEntro1):P0} entro 1 m, tratti diversi {lDiv:0.0} m");
+    var dp = RicalcoOi.DouglasPeucker(new[] { new PointD(0, 0), new PointD(1, 0.01), new PointD(2, 0), new PointD(2, 2) }, 0.05);
+    Check("Ricalco: semplificazione", dp.Count == 3);
+}
+
+Console.WriteLine("== Tipo mappale");
+{
+    var particella = new List<PointD[]> { new[] { new PointD(0, 0), new PointD(30, 0), new PointD(30, 20), new PointD(0, 20) } };
+    var esistente = new List<PointD[]> { new[] { new PointD(2, 2), new PointD(10, 2), new PointD(10, 8), new PointD(2, 8) } };
+    // nuovo corpo 4 × 4 m che sporge di 1 m oltre il confine est e si appoggia per 1 m sul fabbricato esistente
+    var ampl = new[] { new PointD(9, 3), new PointD(31, 3), new PointD(31, 7), new PointD(9, 7), new PointD(9, 3) };
+    var esA = TipoMappale.Analizza(ampl, particella, new[] { (IReadOnlyList<PointD[]>)esistente });
+    Check("Tipo mappale: superfici", Math.Abs(esA.Area - 88) < 0.01 && Math.Abs(esA.AreaFuoriParticella - 4) < 0.2 && Math.Abs(esA.AreaSuFabbricati - 4) < 0.2 && esA.NaturaSuggerita == "MA" && !esA.Modesta,
+          $"area {esA.Area:0.00}, fuori {esA.AreaFuoriParticella:0.00}, su fabbricati {esA.AreaSuFabbricati:0.00}, {esA.NaturaSuggerita}");
+    var piccolo = new[] { new PointD(20, 12), new PointD(24, 12), new PointD(24, 16), new PointD(20, 16) };
+    var esP = TipoMappale.Analizza(piccolo, particella, new[] { (IReadOnlyList<PointD[]>)esistente });
+    Check("Tipo mappale: modesta entità e distanze dal confine", esP.Modesta && esP.NaturaSuggerita == "MC" && Math.Abs(esP.Vertici.Min(v => v.DistanzaConfine) - 4) < 1e-6,
+          $"area {esP.Area:0.00}, distanza minima dal confine {esP.Vertici.Min(v => v.DistanzaConfine):0.00}");
+    var ind = new RicalcoOi.IndiceSegmenti(new[] { (new PointD(20, 12), new PointD(24, 12)), (new PointD(24, 12), new PointD(24, 16)) }, 5);
+    var esO = TipoMappale.Analizza(piccolo, particella, Array.Empty<IReadOnlyList<PointD[]>>(), ind);
+    Check("Tipo mappale: confronto con l'originale", esO.QuotaSullOriginale is double q && Math.Abs(q - 0.625) < 0.02, $"{esO.QuotaSullOriginale:P0}");
+    var tr = TipoMappale.Tratteggio(piccolo, 0.5, 45);
+    double lTr = tr.Sum(t => Math.Sqrt(Math.Pow(t.B.X - t.A.X, 2) + Math.Pow(t.B.Y - t.A.Y, 2)));
+    Check("Tipo mappale: tratteggio", tr.Count > 5 && Math.Abs(lTr - 16 / 0.5) < 1.5, $"{tr.Count} segmenti, {lTr:0.0} m");
+    string r7 = TipoMappale.BozzaRiga7(piccolo, "120", "UTM 33N");
+    Check("Tipo mappale: bozza riga 7", r7.Contains("7|4|P01|P02|P03|P04|NC|120|") && r7.StartsWith("BOZZA DI STUDIO") && Pregeo.Contorni(r7.Split('\n')).Count == 1);
 }
 
 Console.WriteLine($"\nEsito: {ok} OK, {fail} FALLITI");

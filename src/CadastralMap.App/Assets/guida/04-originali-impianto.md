@@ -10,15 +10,39 @@ Da **Originali d'impianto…** → **Carica zip o JPG…**, oppure trascinando g
 
 Non sono importabili gli **estratti in PDF** (non georeferenziati) e, per ora, le immagini **TIFF**.
 
+## Archivio per comune
+Gli originali stanno nell'archivio sul computer, una cartella per comune (codice catastale, per esempio B696 per Capri). Dal programma non sono più inclusi: da **Originali d'impianto…** → **Archivio per comune…**:
+
+- **Scarica un comune…** elenca i comuni già pronti nel repository del programma (oggi Capri) e li scarica nell'archivio;
+- **Togli un comune…** cancella dall'archivio gli originali di un comune;
+- **Apri la cartella** mostra l'archivio sul computer.
+
+Gli originali caricati con le versioni precedenti, e quelli di Capri che erano inclusi nel programma, vengono spostati da soli nella cartella del loro comune.
+
 ## Sulla mappa
-Gli originali si posizionano con l'aggancio Cassini-Soldner del comune. La trasparenza si regola nel pannello.
+Gli originali si posizionano con l'aggancio Cassini-Soldner del comune. La trasparenza si regola nel pannello o nel pannello **Strati**.
 
-Dal pulsante **Originali d'impianto…**:
+Da **Originali d'impianto…** → **Altri comandi…**:
 
-- **Mostra/nascondi…** elenca i fogli caricati con una casella ciascuno: senza spunta il foglio resta caricato ma non viene disegnato, né sulla mappa né nelle esportazioni.
-- **Scheda e centra…** apre una tabella con i metadati che l'Agenzia fornisce con ogni foglio (ufficio, scala, data dell'orientamento, scarto medio e massimo della georeferenziazione, sistema del file, dimensione del pixel) e lo stato nel programma; poi si può centrare la mappa su un foglio già posizionato.
+- **Mostra o nascondi i fogli** elenca i fogli caricati con una casella ciascuno: senza spunta il foglio resta caricato ma non viene disegnato, né sulla mappa né nelle esportazioni.
+- **Scheda dei metadati e centra su un foglio** apre una tabella con i metadati che l'Agenzia fornisce con ogni foglio (ufficio, scala, data dell'orientamento, scarto medio e massimo della georeferenziazione, sistema del file, dimensione del pixel) e lo stato nel programma; poi si può centrare la mappa su un foglio già posizionato.
 
 ## Aggancio automatico
 Per un comune senza CXF né origine, **Aggancio automatico** sovrappone i tratti d'inchiostro dell'originale ai confini delle particelle attuali e cerca spostamento, rotazione e scala. Se la sovrapposizione è netta propone di salvare l'aggancio per il comune.
 
 La precisione è quella del disegno, in genere 1-2 m: va bene per vedere l'originale; per i lavori precisi è preferibile l'aggancio dai CXF o dai fiduciali, che il programma usa quando c'è.
+
+## Riorientamento a mano
+Quando un foglio non cade bene sulla mappa (aggancio approssimato, foglio deformato), **Riorienta un foglio su punti di appoggio** lo sposta a mano:
+
+1. scegli il foglio;
+2. per ogni punto, un clic su un punto riconoscibile dell'**originale** (incrocio di confini, spigolo di un fabbricato) e un clic sullo stesso punto della **mappa attuale**, che si aggancia allo spigolo più vicino;
+3. con almeno 2 punti premi **Calcola**: con 3 o più vedi lo scarto di ciascun punto.
+
+La correzione (rotazione, scala e spostamento) vale solo per quel foglio, resta salvata e si toglie dallo stesso comando. Non cambia l'aggancio Cassini-Soldner del comune.
+
+## Confronto con la mappa attuale
+**Confronto con la mappa attuale** ricalca i tratti d'inchiostro del foglio e li confronta con le particelle e il bordo del foglio attuali dell'Agenzia: sulla mappa i tratti entro 2 m sono **verdi**, quelli più lontani **rossi**; una tabella dà la quota dei tratti entro 1, 2 e 5 m. Testi, tratteggi e simboli dell'originale finiscono tra i tratti diversi: contano soprattutto le linee lunghe. Lo strato si spegne dal pannello **Strati**.
+
+## Ricalco in DXF
+**Ricalco del foglio in DXF** trasforma i tratti d'inchiostro in polilinee (layer ORIGINALE_RICALCO) e le salva in DXF, in UTM oppure nelle coordinate del file dell'Agenzia (catastali o Gauss-Boaga). Dopo un confronto, in UTM, i tratti diversi vanno sul layer ORIGINALE_DIVERSO e le linee attuali su MAPPA_ATTUALE. Il ricalco è automatico: va controllato, e non sostituisce un rilievo.
