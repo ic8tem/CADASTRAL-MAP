@@ -1,0 +1,231 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using Avalonia.Platform.Storage;
+using CadastralMap.App.Map;
+using CadastralMap.Core.Catasto;
+using CadastralMap.Core.Geo;
+
+namespace CadastralMap.App.Views;
+
+// Originali d'impianto affiancati: ritaglio sul bordo del foglio e carta trasparente; importazione di un archivio in cartella.
+public sealed partial class MainWindow
+{
+    /// <summary>Immagini elaborate (PNG con trasparenza) per nome della mappa, usate dalla mappa e dalle esportazioni.</summary>
+    private readonly Dictionary<string, (string Chiave, string Png, int W, int H)> _oiElaborati = new(StringComparer.OrdinalIgnoreCase);
+    private int _oiElaborazione;
+
+    private static string CartellaElaborati => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CADASTRAL-MAP", "oi-elaborati");
+
+    /// <summary>Larghezza massima delle immagini elaborate (come il dettaglio della mappa a video).</summary>
+    private const int LarghezzaElaborati = 5000;
+
+    /// <summary>
+    /// Prepara in sottofondo le immagini ritagliate e/o con la carta trasparente degli originali posizionati, poi le mette sulla mappa.
+    /// Le immagini restano in una cartella di lavoro e vengono rifatte solo se cambiano posizione, bordo o impostazioni.
+    /// </summary>
+    private async Task ElaboraOriginali()
+    {
+        int giro = ++_oiElaborazione;
+        if (!S.OriginaliRitaglio && !S.OriginaliCartaTrasparente) { _oiElaborati.Clear(); MettiElaboratiSullaMappa(); return; }
+        var lista = _oiPosizionati.ToList();
+        int zona = _map.View.Zone;
+        var fogliPerComune = new Dictionary<string, IReadOnlyList<CadFeature>?>(StringComparer.OrdinalIgnoreCase);
+        int fatti = 0;
+        foreach (var (o, m) in lista)
+        {
+            if (giro != _oiElaborazione) return; // nel frattempo è partita un'altra elaborazione
+            List<PointD[]>? confine = null;
+            string fonteConfine = "";
+            if (S.OriginaliRitaglio)
+            {
+                (confine, fonteConfine) = await ConfineFoglio(o, zona, fogliPerComune);
+                if (confine == null && !S.OriginaliCartaTrasparente) { _oiElaborati.Remove(o.NomeMappa); continue; }
+            }
+            var tl = U(zona, m.TL); var tr = U(zona, m.TR); var bl = U(zona, m.BL);
+            string chiave = Chiave(o, tl, tr, bl, confine, S.OriginaliCartaTrasparente, S.OriginaliMargineRitaglio);
+            if (_oiElaborati.TryGetValue(o.NomeMappa, out var gia) && gia.Chiave == chiave && File.Exists(gia.Png)) continue;
+            string png = Path.Combine(CartellaElaborati, $"{o.NomeMappa}_{chiave[..16]}.png");
+            try
+            {
+                _searchStatus.Text = $"Preparo l'originale {o.NomeMappa}{(confine != null ? " ritagliato sul bordo del foglio (" + fonteConfine + ")" : "")}…";
+                bool carta = S.OriginaliCartaTrasparente; double margine = S.OriginaliMargineRitaglio;
+                var (w, h) = File.Exists(png) ? DimensioniPng(png) : await Task.Run(() => Elabora(o, tl, tr, bl, confine, margine, carta, png));
+                _oiElaborati[o.NomeMappa] = (chiave, png, w, h);
+                fatti++;
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or UnauthorizedAccessException)
+            {
+                CrashLog.Write(ex);
+                _oiElaborati.Remove(o.NomeMappa);
+            }
+        }
+        if (giro != _oiElaborazione) return;
+        _searchStatus.Text = fatti > 0 ? $"Originali d'impianto preparati: {fatti}." : _searchStatus.Text;
+        MettiElaboratiSullaMappa();
+        PulisciElaborati();
+    }
+
+    private static PointD U(int zona, (double Lat, double Lon) p) { var (e, n) = Crs.ToUtm(zona, p.Lat, p.Lon); return new PointD(e, n); }
+
+    /// <summary>Sostituisce sulla mappa le immagini degli originali con quelle elaborate, dove ci sono.</summary>
+    private void MettiElaboratiSullaMappa()
+    {
+        _map.Originali = _oiPosizionati.Select(x =>
+            _oiElaborati.TryGetValue(x.Oi.NomeMappa, out var el) && File.Exists(el.Png)
+                ? new OiSullaMappa { File = el.Png, Nome = x.Map.Nome, W = el.W, H = el.H, TL = x.Map.TL, TR = x.Map.TR, BL = x.Map.BL }
+                : x.Map).ToList();
+        _map.InvalidateVisual();
+    }
+
+    /// <summary>Bordo del foglio in UTM: dal CXF caricato (CONFINE), altrimenti dalla mappa attuale dell'Agenzia.</summary>
+    private async Task<(List<PointD[]>?, string)> ConfineFoglio(OriginaleImpianto o, int zona, Dictionary<string, IReadOnlyList<CadFeature>?> cache)
+    {
+        string mappa = o.NomeMappa.Length >= 11 ? o.NomeMappa[..11] : o.NomeMappa;
+        var cxf = _cxfGeo.FirstOrDefault(g => string.Equals(g.NomeMappa, mappa, StringComparison.OrdinalIgnoreCase) && g.Confine.Count > 0);
+        if (cxf != null)
+            return (cxf.Confine.Select(r => r.Select(q => { var (e, n) = Crs.ToUtm(zona, q.Y, q.X); return new PointD(e, n); }).ToArray()).ToList(), "CXF");
+        var comune = AppServices.Comuni.ByCode(o.Comune);
+        if (comune == null) return (null, "");
+        if (!cache.TryGetValue(o.Comune, out var fogli))
+        {
+            try
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+                fogli = await AppServices.Catasto.FogliAsync(comune, cts.Token);
+            }
+            catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or OperationCanceledException or GmlParser.WfsException or IOException or InvalidOperationException)
+            {
+                fogli = null;
+            }
+            cache[o.Comune] = fogli;
+        }
+        var fg = fogli?.FirstOrDefault(f => string.Equals(f.RefText, mappa, StringComparison.OrdinalIgnoreCase));
+        if (fg == null) return (null, "");
+        return (fg.Polygons.SelectMany(p => p.Rings).Select(r => r.Select(q => { var (e, n) = Crs.ToUtm(zona, q.Y, q.X); return new PointD(e, n); }).ToArray()).ToList(), "mappa attuale");
+    }
+
+    private static string Chiave(OriginaleImpianto o, PointD tl, PointD tr, PointD bl, List<PointD[]>? confine, bool carta, double margine)
+    {
+        var sb = new StringBuilder();
+        var ci = CultureInfo.InvariantCulture;
+        sb.Append(o.FileImmagine).Append('|').Append(File.GetLastWriteTimeUtc(o.FileImmagine).Ticks).Append('|').Append(carta).Append('|').Append(margine.ToString(ci));
+        foreach (var p in new[] { tl, tr, bl }) sb.Append('|').Append(p.X.ToString("0.00", ci)).Append(',').Append(p.Y.ToString("0.00", ci));
+        if (confine != null)
+            foreach (var r in confine) { sb.Append('#').Append(r.Length); foreach (var p in r) sb.Append(';').Append(p.X.ToString("0.0", ci)).Append(',').Append(p.Y.ToString("0.0", ci)); }
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString())));
+    }
+
+    private static (int W, int H) DimensioniPng(string png)
+    {
+        using var codec = SkiaSharp.SKCodec.Create(png) ?? throw new InvalidDataException("PNG non leggibile");
+        return (codec.Info.Width, codec.Info.Height);
+    }
+
+    /// <summary>Ritaglia (maschera sul bordo del foglio allargato del margine) e/o rende trasparente la carta; salva in PNG.</summary>
+    private static (int W, int H) Elabora(OriginaleImpianto o, PointD tl, PointD tr, PointD bl, List<PointD[]>? confine, double margine, bool carta, string png)
+    {
+        using var codec = SkiaSharp.SKCodec.Create(o.FileImmagine) ?? throw new InvalidDataException("Immagine non leggibile: " + Path.GetFileName(o.FileImmagine));
+        float fattore = (float)Math.Min(1.0, (double)LarghezzaElaborati / Math.Max(1, o.Larghezza));
+        var dim = codec.GetScaledDimensions(fattore);
+        var info = new SkiaSharp.SKImageInfo(dim.Width, dim.Height, SkiaSharp.SKColorType.Rgba8888, SkiaSharp.SKAlphaType.Unpremul);
+        using var bmp = new SkiaSharp.SKBitmap(info);
+        var res = codec.GetPixels(info, bmp.GetPixels());
+        if (res is not (SkiaSharp.SKCodecResult.Success or SkiaSharp.SKCodecResult.IncompleteInput)) throw new InvalidDataException("Immagine non leggibile: " + res);
+        byte[] rgba = bmp.Bytes;
+
+        byte[]? maschera = null;
+        if (confine != null)
+        {
+            var inPixel = ElaborazioneOi.UtmInPixel(tl, tr, bl, dim.Width, dim.Height);
+            double metriPixel = Math.Sqrt((tr.X - tl.X) * (tr.X - tl.X) + (tr.Y - tl.Y) * (tr.Y - tl.Y)) / dim.Width;
+            var mi = new SkiaSharp.SKImageInfo(dim.Width, dim.Height, SkiaSharp.SKColorType.Alpha8, SkiaSharp.SKAlphaType.Premul);
+            using var mb = new SkiaSharp.SKBitmap(mi);
+            using (var canvas = new SkiaSharp.SKCanvas(mb))
+            using (var path = new SkiaSharp.SKPath { FillType = SkiaSharp.SKPathFillType.EvenOdd })
+            using (var paint = new SkiaSharp.SKPaint
+                   {
+                       Color = SkiaSharp.SKColors.White, IsAntialias = true, Style = SkiaSharp.SKPaintStyle.StrokeAndFill,
+                       StrokeWidth = (float)Math.Max(0, 2 * margine / Math.Max(1e-6, metriPixel)), StrokeJoin = SkiaSharp.SKStrokeJoin.Round,
+                   })
+            {
+                canvas.Clear(SkiaSharp.SKColors.Transparent);
+                foreach (var r in confine.Where(r => r.Length >= 3))
+                {
+                    var p0 = inPixel(r[0]);
+                    path.MoveTo((float)p0.X, (float)p0.Y);
+                    for (int i = 1; i < r.Length; i++) { var p = inPixel(r[i]); path.LineTo((float)p.X, (float)p.Y); }
+                    path.Close();
+                }
+                canvas.DrawPath(path, paint);
+            }
+            maschera = mb.Bytes;
+            if (maschera.Length != dim.Width * dim.Height) maschera = null; // righe con riempimento: maschera non usabile
+        }
+        ElaborazioneOi.ApplicaAlfa(rgba, maschera, carta);
+        Directory.CreateDirectory(Path.GetDirectoryName(png)!);
+        using var img = SkiaSharp.SKImage.FromPixelCopy(info, rgba, info.RowBytes);
+        using var data = img.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+        string tmp = png + ".part";
+        using (var fs = File.Create(tmp)) data.SaveTo(fs);
+        File.Move(tmp, png, overwrite: true);
+        return (dim.Width, dim.Height);
+    }
+
+    /// <summary>Cancella le immagini elaborate non più usate.</summary>
+    private void PulisciElaborati()
+    {
+        try
+        {
+            if (!Directory.Exists(CartellaElaborati)) return;
+            var usati = new HashSet<string>(_oiElaborati.Values.Select(v => v.Png), StringComparer.OrdinalIgnoreCase);
+            foreach (var f in Directory.GetFiles(CartellaElaborati, "*.png"))
+                if (!usati.Contains(f) && File.GetLastWriteTimeUtc(f) < DateTime.UtcNow.AddDays(-30)) File.Delete(f);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
+    /// <summary>Immagine dell'originale per le esportazioni: quella elaborata (PNG con trasparenza) se c'è, altrimenti il JPG.</summary>
+    private (string File, int W, int H, bool Png) ImmagineOriginale(OriginaleImpianto o) =>
+        _oiElaborati.TryGetValue(o.NomeMappa, out var el) && File.Exists(el.Png) ? (el.Png, el.W, el.H, true) : (o.FileImmagine, o.Larghezza, o.Altezza, false);
+
+    /// <summary>Pixel RGBA non premoltiplicati di un PNG (per il PDF).</summary>
+    private static byte[] RgbaDaPng(string png)
+    {
+        using var codec = SkiaSharp.SKCodec.Create(png) ?? throw new InvalidDataException("PNG non leggibile");
+        var info = new SkiaSharp.SKImageInfo(codec.Info.Width, codec.Info.Height, SkiaSharp.SKColorType.Rgba8888, SkiaSharp.SKAlphaType.Unpremul);
+        using var bmp = new SkiaSharp.SKBitmap(info);
+        codec.GetPixels(info, bmp.GetPixels());
+        return bmp.Bytes;
+    }
+
+    // ================================================================== archivio in cartella
+
+    /// <summary>Importa tutti gli originali di una cartella e delle sue sottocartelle: zip dell'Agenzia e JPG con il loro JGW.</summary>
+    private async Task ImportaCartellaOriginali()
+    {
+        var cartelle = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Cartella con gli originali d'impianto", AllowMultiple = false });
+        var dir = cartelle.FirstOrDefault()?.TryGetLocalPath();
+        if (dir == null) return;
+        _searchStatus.Text = "Cerco gli originali nella cartella…";
+        var file = await Task.Run(() =>
+        {
+            var l = new List<string>();
+            foreach (var f in Directory.EnumerateFiles(dir, "*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true }))
+            {
+                string e = Path.GetExtension(f).ToLowerInvariant();
+                if (e == ".zip") l.Add(f);
+                else if ((e is ".jpg" or ".jpeg") && (File.Exists(Path.ChangeExtension(f, ".jgw")) || File.Exists(Path.ChangeExtension(f, ".JGW")))) l.Add(f);
+            }
+            return l;
+        });
+        _searchStatus.Text = "";
+        if (file.Count == 0) { await Dialogs.Info(this, "Originali d'impianto", "Nella cartella non ci sono zip né JPG con il file .jgw."); return; }
+        int zip = file.Count(f => f.EndsWith(".zip", StringComparison.OrdinalIgnoreCase));
+        if (!await Dialogs.Confirm(this, "Originali d'impianto",
+                $"Trovati {zip} zip e {file.Count - zip} JPG con il file .jgw. Gli zip senza originali vengono saltati; quelli con i CXF vengono proposti all'importazione dei CXF. " +
+                "Ogni foglio finisce nella cartella del suo comune nell'archivio.", "Importa", "Annulla")) return;
+        await ImportaOriginali(file);
+    }
+}

@@ -8,7 +8,17 @@ Da **Originali d'impianto…** → **Carica zip o JPG…**, oppure trascinando g
 - file con nomi diversi da quelli standard o in sottocartelle;
 - zip che contengono anche i CXF: in quel caso propone di caricarli.
 
+Con **Carica una cartella…** si importa un archivio intero: il programma cerca in tutte le sottocartelle gli zip dell'Agenzia e i JPG accompagnati dal loro file .jgw, e mette ogni foglio nella cartella del suo comune.
+
 Non sono importabili gli **estratti in PDF** (non georeferenziati) e, per ora, le immagini **TIFF**.
+
+## Fogli vicini: ritaglio e carta trasparente
+Ogni scansione contiene anche il margine, il cartiglio e parte dei fogli confinanti, quindi a bordo foglio un originale copre l'altro. Nel pannello di esportazione due caselle risolvono il problema; valgono per la mappa, il PDF e il DXF:
+
+- **Originali ritagliati sul bordo del foglio** (accesa di partenza): ogni originale viene tagliato sul bordo del suo foglio, preso dal CXF se è caricato oppure dalla mappa attuale dell'Agenzia, con 5 m di margine. I fogli vicini si affiancano come un mosaico. Il bordo attuale può differire da quello dell'impianto, se nel tempo i fogli sono stati modificati.
+- **Carta degli originali trasparente**: il bianco della carta diventa trasparente e resta l'inchiostro. Sotto si vede la foto o la mappa, e a bordo foglio si leggono insieme i tratti di entrambi i fogli.
+
+Le immagini elaborate si preparano in sottofondo la prima volta (qualche secondo per foglio) e vengono rifatte solo se cambiano la posizione, il bordo o le impostazioni. Nel DXF diventano PNG con la trasparenza.
 
 ## Archivio per comune
 Gli originali stanno nell'archivio sul computer, una cartella per comune (codice catastale, per esempio B696 per Capri). Dal programma non sono più inclusi: da **Originali d'impianto…** → **Archivio per comune…**:

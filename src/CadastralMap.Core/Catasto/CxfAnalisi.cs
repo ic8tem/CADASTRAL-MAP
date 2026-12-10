@@ -318,6 +318,8 @@ public sealed class CxfGeo
     public List<PointD[]> Linee { get; } = new();
     /// <summary>Fabbricati (bordi con codice "+"), ciascuno con i suoi anelli.</summary>
     public List<List<PointD[]>> Fabbricati { get; } = new();
+    /// <summary>Bordo del foglio (codice CONFINE), anelli in lon/lat.</summary>
+    public List<PointD[]> Confine { get; } = new();
     /// <summary>Testi: posizione, testo, angolo in gradi (antiorario, da Est).</summary>
     public List<(PointD Pos, string Testo, double AngoloGradi)> Testi { get; } = new();
     public List<(PointD Pos, string Codice)> Simboli { get; } = new();
@@ -344,6 +346,7 @@ public sealed class CxfGeo
             geo.Bordi.AddRange(anelli);
             foreach (var r in anelli) box = box.Union(BBox.Of(r));
             if (b.Tipo == "FABBRICATO") geo.Fabbricati.Add(anelli);
+            if (b.Tipo == "CONFINE") geo.Confine.AddRange(anelli);
             if (b.Tipo is "PARTICELLA" or "FABBRICATO")
             {
                 string k = b.Codice.Trim().TrimEnd('+').TrimStart('0').ToUpperInvariant();

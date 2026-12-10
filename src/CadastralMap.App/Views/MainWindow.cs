@@ -465,7 +465,15 @@ public sealed partial class MainWindow : Window
         };
         var rigaOi = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         rigaOi.Children.Add(chkOi); rigaOi.Children.Add(opOi);
+        var chkOiRitaglio = new CheckBox { Content = "Originali ritagliati sul bordo del foglio", IsChecked = S.OriginaliRitaglio, FontSize = 12 };
+        ToolTip.SetTip(chkOiRitaglio, "Ogni originale viene tagliato sul bordo del suo foglio (dal CXF caricato o dalla mappa attuale), con qualche metro di margine: i fogli vicini si affiancano invece di coprirsi. Vale anche per PDF e DXF.");
+        chkOiRitaglio.IsCheckedChanged += (_, _) => { S.OriginaliRitaglio = chkOiRitaglio.IsChecked == true; S.Save(); _ = ElaboraOriginali(); };
+        var chkOiCarta = new CheckBox { Content = "Carta degli originali trasparente (solo inchiostro)", IsChecked = S.OriginaliCartaTrasparente, FontSize = 12 };
+        ToolTip.SetTip(chkOiCarta, "Il bianco della carta diventa trasparente: sotto si vede la foto o la mappa, e a bordo foglio l'inchiostro di entrambi i fogli. Vale anche per PDF e DXF.");
+        chkOiCarta.IsCheckedChanged += (_, _) => { S.OriginaliCartaTrasparente = chkOiCarta.IsChecked == true; S.Save(); _ = ElaboraOriginali(); };
         expPanel.Children.Add(rigaOi);
+        expPanel.Children.Add(chkOiRitaglio);
+        expPanel.Children.Add(chkOiCarta);
         var chkOiDxf = new CheckBox { Content = "Nel DXF gli originali d'impianto (layer ORIGINALE_IMPIANTO)", IsChecked = S.OriginaliNelDxf, FontSize = 12 };
         chkOiDxf.IsCheckedChanged += (_, _) => { S.OriginaliNelDxf = chkOiDxf.IsChecked == true; S.Save(); };
         expPanel.Children.Add(chkOiDxf);
@@ -1319,10 +1327,13 @@ public sealed partial class MainWindow : Window
                 if (!b.Intersects(model.Extent)) continue;
                 try
                 {
-                    model.Originali.Add(new PlacedImage { Data = File.ReadAllBytes(o.FileImmagine), IsJpeg = true, PixelWidth = o.Larghezza, PixelHeight = o.Altezza, TopLeft = tl, TopRight = tr, BottomLeft = bl });
+                    var im = ImmagineOriginale(o);
+                    model.Originali.Add(im.Png
+                        ? new PlacedImage { Data = RgbaDaPng(im.File), IsJpeg = false, PixelWidth = im.W, PixelHeight = im.H, TopLeft = tl, TopRight = tr, BottomLeft = bl }
+                        : new PlacedImage { Data = File.ReadAllBytes(o.FileImmagine), IsJpeg = true, PixelWidth = o.Larghezza, PixelHeight = o.Altezza, TopLeft = tl, TopRight = tr, BottomLeft = bl });
                     model.Attribuzioni.Add($"Originale d'impianto {o.NomeMappa}: Agenzia delle Entrate");
                 }
-                catch (IOException ex) { CrashLog.Write(ex); }
+                catch (Exception ex) when (ex is IOException or InvalidDataException) { CrashLog.Write(ex); }
             }
         }
         foreach (var (a, b) in _map.Frazionamento) model.Frazionamento.Add((U(a), U(b)));
@@ -1581,7 +1592,8 @@ public sealed partial class MainWindow : Window
         _map.Originali = _oiPosizionati.Select(x => x.Map).ToList();
         _map.MostraOriginali = S.MostraOriginali;
         _map.OpacitaOriginali = S.OpacitaOriginaliPercento / 100.0;
-        _map.InvalidateVisual();
+        MettiElaboratiSullaMappa();
+        _ = ElaboraOriginali();
     }
 
     /// <summary>Carica originali d'impianto (zip dell'Agenzia o JPG con JGW) e riepiloga.</summary>
@@ -1600,8 +1612,9 @@ public sealed partial class MainWindow : Window
             "Quelli in coordinate catastali si posizionano con l'aggancio Cassini-Soldner del comune (dai CXF, dai punti fiduciali o dall'origine catastale).\n\n" +
             "Ogni comune ha la sua cartella nell'archivio; da \"Archivio per comune…\" si scaricano i comuni pronti (oggi Capri) e si tolgono quelli che non servono.\n\n" +
             "Originali disponibili:\n" + elenco,
-            new[] { "Carica zip o JPG…", "Archivio per comune…", "Altri comandi…", "OK" });
+            new[] { "Carica zip o JPG…", "Carica una cartella…", "Archivio per comune…", "Altri comandi…", "OK" });
         if (r == "Archivio per comune…") await ArchivioOriginali();
+        else if (r == "Carica una cartella…") await ImportaCartellaOriginali();
         else if (r == "Altri comandi…")
         {
             var comandi = new List<(string Testo, Func<Task> Azione)>();
@@ -1892,8 +1905,9 @@ public sealed partial class MainWindow : Window
             var box = new BBox(Math.Min(Math.Min(a.E, b.E), c.E), Math.Min(Math.Min(a.N, b.N), c.N),
                                Math.Max(Math.Max(a.E, b.E), b.E + c.E - a.E), Math.Max(Math.Max(a.N, b.N), b.N + c.N - a.N));
             if (!box.Intersects(req.Extent)) continue;
-            string nome = basePath + "_OI_" + o.NomeMappa + ".jpg";
-            File.Copy(o.FileImmagine, nome, true);
+            var im = ImmagineOriginale(o);
+            string nome = basePath + "_OI_" + o.NomeMappa + (im.Png ? ".png" : ".jpg");
+            File.Copy(im.File, nome, true);
             (double X, double Y) T(double e, double n) => origine switch
             {
                 OrigineDxf.GaussBoaga => ((Func<(double, double)>)(() => { var (la, lo) = Crs.FromUtm(req.Zone, e, n); var g = Crs.ToGaussBoaga(la, lo); return (g.E, g.N); }))(),
@@ -1902,11 +1916,11 @@ public sealed partial class MainWindow : Window
                 _ => (e, n),
             };
             // file mondo nello stesso sistema del DXF; in catastale è quello originale dell'Agenzia
-            string jgw = Path.ChangeExtension(nome, ".jgw");
-            if (origine == OrigineDxf.CassiniSoldner && o.Sistema == SistemaOi.CassiniSoldner) File.Copy(Path.ChangeExtension(o.FileImmagine, ".jgw"), jgw, true);
-            else File.WriteAllText(jgw, DxfExporter.WorldFile(o.Larghezza, o.Altezza, T(a.E, a.N), T(b.E, b.N), T(c.E, c.N)));
-            res.Add((new DxfImmagine("ORIGINALE_IMPIANTO", Path.GetFileName(nome), o.Larghezza, o.Altezza,
-                new PointD(a.E, a.N), new PointD(b.E, b.N), new PointD(c.E, c.N), false), nome));
+            string jgw = Path.ChangeExtension(nome, im.Png ? ".pgw" : ".jgw");
+            if (!im.Png && origine == OrigineDxf.CassiniSoldner && o.Sistema == SistemaOi.CassiniSoldner) File.Copy(Path.ChangeExtension(o.FileImmagine, ".jgw"), jgw, true);
+            else File.WriteAllText(jgw, DxfExporter.WorldFile(im.W, im.H, T(a.E, a.N), T(b.E, b.N), T(c.E, c.N)));
+            res.Add((new DxfImmagine("ORIGINALE_IMPIANTO", Path.GetFileName(nome), im.W, im.H,
+                new PointD(a.E, a.N), new PointD(b.E, b.N), new PointD(c.E, c.N), im.Png), nome));
         }
         return res;
     }

@@ -158,6 +158,12 @@ public sealed class AppSettings
     public bool MostraTaf { get; set; } = true;
     /// <summary>Originali d'impianto sulla mappa (quelli incorporati e quelli caricati).</summary>
     public bool MostraOriginali { get; set; } = true;
+    /// <summary>Originali d'impianto ritagliati sul bordo del loro foglio (mappa attuale o CXF), per affiancare i fogli vicini.</summary>
+    public bool OriginaliRitaglio { get; set; } = true;
+    /// <summary>Margine del ritaglio oltre il bordo del foglio, in metri.</summary>
+    public double OriginaliMargineRitaglio { get; set; } = 5;
+    /// <summary>Carta degli originali trasparente: resta solo l'inchiostro, a bordo foglio si vedono entrambi i fogli.</summary>
+    public bool OriginaliCartaTrasparente { get; set; }
     /// <summary>Pannello dei layer: visibilità e opacità degli strati che non hanno un'impostazione propria (fondo, dem, cxf, fiduciali, rilievo…).</summary>
     public Dictionary<string, StatoStrato> Strati { get; set; } = new();
     /// <summary>Correzioni a mano della posizione degli originali d'impianto, per nome della mappa (es. B696_000400).</summary>
