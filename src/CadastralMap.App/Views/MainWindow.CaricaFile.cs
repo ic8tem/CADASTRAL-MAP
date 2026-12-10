@@ -80,13 +80,13 @@ public sealed partial class MainWindow
         // 2) originali d'impianto e CXF
         if (L(CaricamentoFile.Tipo.Originale).Count > 0)
         {
-            await ImportaOriginali(L(CaricamentoFile.Tipo.Originale));
+            await ImportaOriginali(L(CaricamentoFile.Tipo.Originale), cxfInArrivo: L(CaricamentoFile.Tipo.Cxf).Count > 0);
             fatti.Add($"Originali d'impianto: {L(CaricamentoFile.Tipo.Originale).Count} importati nell'archivio");
         }
         if (L(CaricamentoFile.Tipo.Cxf).Count > 0)
         {
             await CxfImport.ImportaAsync(this, this, L(CaricamentoFile.Tipo.Cxf));
-            AggiornaOriginali();
+            await DopoCxf();
             fatti.Add($"Fogli CXF: {L(CaricamentoFile.Tipo.Cxf).Count} proposti all'importazione");
         }
 

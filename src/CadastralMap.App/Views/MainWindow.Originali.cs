@@ -159,7 +159,7 @@ public sealed partial class MainWindow
     /// Spiega perché alcuni originali non si vedono (manca l'aggancio Cassini-Soldner del comune) e propone le soluzioni.
     /// Restituisce false se l'utente ha scelto un'azione (il chiamante non deve proseguire con altre finestre).
     /// </summary>
-    private async Task<bool> AiutoSenzaAggancio(List<OriginaleImpianto> senza)
+    private async Task<bool> AiutoSenzaAggancio(List<OriginaleImpianto> senza, bool dopoCxf = false)
     {
         var comuni = senza.Where(o => o.Sistema == SistemaOi.CassiniSoldner).GroupBy(o => o.Comune).ToList();
         if (comuni.Count == 0) return true;
@@ -174,13 +174,18 @@ public sealed partial class MainWindow
         var pulsanti = new List<string>();
         if (pronti.Count > 0) pulsanti.Add("Usa l'aggancio pronto");
         pulsanti.Add("Aggancio automatico");
-        pulsanti.Add("Carica i CXF…");
+        pulsanti.Add(dopoCxf ? "Ricarica i CXF…" : "Carica i CXF…");
         pulsanti.Add("Guida");
         pulsanti.Add("Più tardi");
         var r = await Dialogs.Ask(this, "Perché alcuni originali non si vedono",
             "Questi originali d'impianto sono caricati ma non compaiono sulla mappa:\n" + elenco + "\n\n" +
             "Sono disegnati nelle coordinate catastali del comune (Cassini-Soldner), un sistema locale che va «agganciato» alle coordinate della mappa. " +
             "Finché il comune non ha un aggancio, il programma non sa dove metterli.\n\n" +
+            (dopoCxf ? "I CXF appena caricati non hanno dato l'aggancio. Succede in due casi:\n" +
+                       "• il CXF di quel foglio non è in coordinate catastali (Cassini-Soldner): gli allegati in Gauss-Boaga o i file in ETRS89 non servono per l'aggancio;\n" +
+                       "• la mappa online dell'Agenzia non ha risposto per quel foglio: l'aggancio si calcola confrontando le particelle del CXF con quelle online. " +
+                       "In questo caso ricarica gli stessi CXF più tardi: i file vanno bene.\n" +
+                       "Il motivo preciso è scritto, foglio per foglio, nel riepilogo dell'importazione dei CXF.\n\n" : "") +
             "Come risolvere:\n" +
             (pronti.Count > 0 ? "• Usa l'aggancio pronto: per " + string.Join(", ", pronti.Select(c => c.Nome)) + " il programma ha già un aggancio verificato sui punti fiduciali.\n" : "") +
             "• Aggancio automatico: sovrappone i tratti dell'originale alle particelle attuali e trova la posizione da solo (precisione 1-2 m, qualche secondo per foglio).\n" +
@@ -197,7 +202,7 @@ public sealed partial class MainWindow
                 _searchStatus.Text = $"Aggancio aggiunto: {_oiPosizionati.Count} originali sulla mappa.";
                 return false;
             case "Aggancio automatico": await AgganciaOriginaliAutomatico(senza); return false;
-            case "Carica i CXF…": await CaricaCxf(); AggiornaOriginali(); return false;
+            case "Carica i CXF…": case "Ricarica i CXF…": await CaricaCxf(); return false;
             case "Guida": new GuidaWindow("Originali d'impianto").Show(this); return false;
             default: return true;
         }

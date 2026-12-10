@@ -655,6 +655,7 @@ public sealed partial class MainWindow : Window
             _warn.IsVisible = true;
         }
         UpdateFotoText(null);
+        AggiornaModoCatasto(); // catasto a linee e banda del confronto solo dove ci sono originali sulla mappa
         if (_map.FonteAttiva?.Id == "esri" || _map.SorgenteFondo()?.Id == "esri")
         {
             _esriCts?.Cancel();
@@ -1751,7 +1752,8 @@ public sealed partial class MainWindow : Window
     /// Importa gli originali d'impianto dai file (zip dell'Agenzia così come scaricati, anche annidati o insieme ai CXF, oppure JPG con JGW).
     /// Se negli stessi zip ci sono anche fogli CXF propone di caricarli: danno l'aggancio che serve per posizionare gli originali.
     /// </summary>
-    public async Task ImportaOriginali(IReadOnlyList<string> paths)
+    /// <param name="cxfInArrivo">Vero se nello stesso caricamento ci sono anche CXF: l'aiuto sull'aggancio arriva dopo, con <see cref="DopoCxf"/>.</param>
+    public async Task ImportaOriginali(IReadOnlyList<string> paths, bool cxfInArrivo = false)
     {
         Stato("Importo gli originali d'impianto…");
         var (letti, err) = await Task.Run(() => OriginaliService.Importa(paths));
@@ -1772,6 +1774,7 @@ public sealed partial class MainWindow : Window
                           .Where(p => { try { return OriginaleImpianto.Esamina(p).Cxf > 0; } catch { return false; } }).ToList();
         if (conCxf.Count == 0 && senza.Count > 0)
         {
+            if (cxfInArrivo) { _searchStatus.Text = msg.Split('\n')[0] + " Carico ora i CXF per l'aggancio…"; return; }
             await Dialogs.Info(this, "Originali d'impianto", msg);
             await AiutoSenzaAggancio(senza);
             return;
@@ -1780,7 +1783,7 @@ public sealed partial class MainWindow : Window
         {
             var r = await Dialogs.Ask(this, "Originali d'impianto", msg + "\n\nNegli stessi zip ci sono anche fogli CXF: caricarli ora? Servono per l'aggancio e quindi per posizionare gli originali.",
                 "Carica anche i CXF", "No");
-            if (r == "Carica anche i CXF") { await CxfImport.ImportaAsync(this, this, conCxf); AggiornaOriginali(); }
+            if (r == "Carica anche i CXF") { await CxfImport.ImportaAsync(this, this, conCxf); await DopoCxf(); }
         }
         else await Dialogs.Info(this, "Originali d'impianto", msg);
         if (letti.FirstOrDefault(o => _oiPosizionati.Any(x => x.Oi.NomeMappa == o.NomeMappa)) is { } primo)
@@ -4073,7 +4076,25 @@ public sealed partial class MainWindow : Window
         Piattaforma.ApriUrl(file);
     }
 
-    public Task CaricaCxf() => CxfImport.ImportaAsync(this, this);
+    public async Task CaricaCxf()
+    {
+        await CxfImport.ImportaAsync(this, this);
+        await DopoCxf();
+    }
+
+    /// <summary>
+    /// Dopo ogni caricamento di CXF: riposiziona gli originali d'impianto con gli agganci nuovi e, se quelli dei comuni
+    /// dei CXF restano fuori dalla mappa, spiega perché e propone le soluzioni.
+    /// </summary>
+    public async Task DopoCxf()
+    {
+        AggiornaOriginali();
+        var comuniCxf = S.FogliCxf.Select(f => f.Comune).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var senza = _oiSenzaAggancio.Where(o => comuniCxf.Contains(o.Comune)).ToList();
+        if (senza.Count > 0) await AiutoSenzaAggancio(senza, dopoCxf: true);
+        else if (S.MostraOriginali && _oiPosizionati.Any(p => comuniCxf.Contains(p.Oi.Comune)))
+            _searchStatus.Text = $"Originali d'impianto agganciati: {_oiPosizionati.Count(p => comuniCxf.Contains(p.Oi.Comune))} fogli sulla mappa.";
+    }
 
     /// <summary>Il prossimo clic sulla mappa prende un punto, agganciato allo spigolo di particella più vicino.</summary>
     public void CatturaPunto(Action<double, double, string> fatto, Action<string> stato)

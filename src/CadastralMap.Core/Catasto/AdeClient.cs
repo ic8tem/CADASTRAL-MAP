@@ -180,6 +180,12 @@ public sealed class AdeClient
         Func<CadFeature, bool>? stop, IProgress<string>? progress, bool bypassCache, int maxPages, int livello)
     {
         try { return await GetFeaturesOnlineAsync(typeName, b, ct, stop, progress, bypassCache, maxPages); }
+        catch (RichiestaRifiutataException ex) when (!ct.IsCancellationRequested && (b.MaxX - b.MinX) < 0.002 && (b.MaxY - b.MinY) < 0.002)
+        {
+            // su un'area piccola (un clic sulla mappa) il servizio risponde così quando lì non c'è niente, per esempio in mare
+            HttpFetcher.Log?.Invoke($"WFS: richiesta rifiutata su un'area piccola ({ex.Message}): nessun elemento");
+            return new List<CadFeature>();
+        }
         catch (RichiestaRifiutataException ex) when (livello < 2 && !ct.IsCancellationRequested)
         {
             HttpFetcher.Log?.Invoke($"WFS: richiesta rifiutata ({ex.Message}), divido l'area in quattro (livello {livello + 1})");
