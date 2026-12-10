@@ -89,7 +89,7 @@ public sealed partial class MainWindow
                 int w = Math.Clamp((int)Math.Ceiling(ext.Width / mpp), 1, 2048), h = Math.Clamp((int)Math.Ceiling(ext.Height / mpp), 1, 2048);
                 var url = AdeClient.WmsGetMapUrl("fabbricati", zona, ext, w, h);
                 using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(90));
-                var png = await AppServices.Ade.GetCachedAsync(url, "png", cts.Token);
+                var png = await AppServices.Http.GetCachedAsync(url, "png", cts.Token);
                 double sx = ext.Width / w, sy = ext.Height / h;
                 PointD Angolo(double c, double r) => new(ext.MinX + c * sx, ext.MaxY - r * sy);
                 corpi = await Task.Run(() =>
