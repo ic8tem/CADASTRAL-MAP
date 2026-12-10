@@ -92,6 +92,9 @@ public sealed partial class MainWindow : Window
     private readonly TextBlock _fotoText = new() { FontSize = 12 };
     private readonly Avalonia.Controls.Shapes.Ellipse _statoDot = new() { Width = 11, Height = 11, Fill = Brushes.Gray, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _statoText = new() { FontSize = 12, Text = "Catasto: …" };
+    /// <summary>Cronometro dell'attesa delle risposte dell'Agenzia, aggiornato ogni secondo.</summary>
+    private readonly TextBlock _attesaText = new() { FontSize = 12, IsVisible = false, Foreground = new SolidColorBrush(Color.FromRgb(0xB0, 0x60, 0x00)), Margin = new Thickness(8, 0, 0, 0) };
+    private readonly DispatcherTimer _attesaTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly Border _warn = new() { Background = new SolidColorBrush(Color.FromRgb(0xF2, 0x8C, 0x28)), Padding = new Thickness(8, 2), CornerRadius = new CornerRadius(4), IsVisible = false };
     private readonly TextBlock _warnText = new() { Foreground = Brushes.White, FontWeight = FontWeight.SemiBold, FontSize = 12 };
 
@@ -552,6 +555,16 @@ public sealed partial class MainWindow : Window
         right.Children.Add(Sep());
         right.Children.Add(_statoDot);
         right.Children.Add(_statoText);
+        right.Children.Add(_attesaText);
+        _attesaTimer.Tick += (_, _) =>
+        {
+            var (n, t) = HttpFetcher.InAttesa("agenziaentrate");
+            if (n == 0 || t.TotalSeconds < 1.5) { _attesaText.IsVisible = false; return; }
+            _attesaText.Text = $"⏱ attendo l'Agenzia da {t.TotalSeconds:0} s" + (n > 1 ? $" ({n} richieste)" : "") +
+                               (t.TotalSeconds >= 20 ? " – il servizio è lento, riprovo da solo" : "");
+            _attesaText.IsVisible = true;
+        };
+        _attesaTimer.Start();
         DockPanel.SetDock(right, Dock.Right);
         bar.Children.Add(right);
         return new Border

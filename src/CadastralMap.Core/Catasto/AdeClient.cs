@@ -35,6 +35,17 @@ public sealed class HttpFetcher
 
     public HttpClient Raw => _http;
 
+    /// <summary>Richieste in corso: identificativo → (host, inizio). Serve al cronometro dell'attesa nella barra in basso.</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<long, (string Host, DateTime Inizio)> _inCorso = new();
+    private static long _prossima;
+
+    /// <summary>Quante richieste verso un host (o parte del nome) sono in corso, e da quanto aspetta la più vecchia.</summary>
+    public static (int Numero, TimeSpan Attesa) InAttesa(string host)
+    {
+        var l = _inCorso.Values.Where(v => v.Host.Contains(host, StringComparison.OrdinalIgnoreCase)).ToList();
+        return l.Count == 0 ? (0, TimeSpan.Zero) : (l.Count, DateTime.UtcNow - l.Min(v => v.Inizio));
+    }
+
     /// <summary>Registro facoltativo delle richieste (url, esito, byte, durata).</summary>
     public static Action<string>? Log { get; set; }
 
@@ -49,7 +60,10 @@ public sealed class HttpFetcher
         {
             ct.ThrowIfCancellationRequested();
             if (i > 0) await Task.Delay(TimeSpan.FromSeconds(Math.Pow(2, i - 1)), ct);
-            await _gate.WaitAsync(ct);
+            long idRichiesta = Interlocked.Increment(ref _prossima);
+            _inCorso[idRichiesta] = (Uri.TryCreate(url, UriKind.Absolute, out var uh) ? uh.Host : "", DateTime.UtcNow);
+            try { await _gate.WaitAsync(ct); }
+            catch { _inCorso.TryRemove(idRichiesta, out _); throw; }
             var sw = Stopwatch.StartNew();
             using var tcs = CancellationTokenSource.CreateLinkedTokenSource(ct);
             tcs.CancelAfter(TimeoutTentativo);
@@ -71,7 +85,7 @@ public sealed class HttpFetcher
                 report?.Invoke(sw.Elapsed, false);
                 Log?.Invoke($"ERR tentativo {i + 1}/{attempts} {sw.ElapsedMilliseconds,6} ms  {last.Message}  {Trim(url)}");
             }
-            finally { _gate.Release(); }
+            finally { _gate.Release(); _inCorso.TryRemove(idRichiesta, out _); }
         }
         var host = Uri.TryCreate(url, UriKind.Absolute, out var u) ? u.Host : "server";
         var req = System.Text.RegularExpressions.Regex.Match(url, @"REQUEST=(\w+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase).Groups[1].Value;
@@ -145,7 +159,7 @@ public sealed class AdeClient
     public async Task<List<CadFeature>> GetFeaturesAsync(string typeName, BBox lonLat, CancellationToken ct,
         Func<CadFeature, bool>? stop = null, IProgress<string>? progress = null, bool bypassCache = false, int maxPages = 200)
     {
-        try { return await GetFeaturesOnlineAsync(typeName, lonLat, ct, stop, progress, bypassCache, maxPages); }
+        try { return await GetFeaturesSuddivisoAsync(typeName, lonLat, ct, stop, progress, bypassCache, maxPages, 0); }
         catch (Exception ex) when (!ct.IsCancellationRequested && Riserva != null && ex is IOException or HttpRequestException or TaskCanceledException or GmlParser.WfsException)
         {
             List<CadFeature>? r = null;
@@ -156,6 +170,35 @@ public sealed class AdeClient
             return r;
         }
     }
+
+    /// <summary>
+    /// Il WFS dell'Agenzia rifiuta alcune richieste con un errore di servizio (ServiceException "InvalidFormat", per esempio
+    /// su aree estese): ripetere la stessa richiesta non serve. In quel caso l'area viene divisa in quattro e i pezzi uniti
+    /// (al massimo due livelli), togliendo i doppioni.
+    /// </summary>
+    private async Task<List<CadFeature>> GetFeaturesSuddivisoAsync(string typeName, BBox b, CancellationToken ct,
+        Func<CadFeature, bool>? stop, IProgress<string>? progress, bool bypassCache, int maxPages, int livello)
+    {
+        try { return await GetFeaturesOnlineAsync(typeName, b, ct, stop, progress, bypassCache, maxPages); }
+        catch (RichiestaRifiutataException ex) when (livello < 2 && !ct.IsCancellationRequested)
+        {
+            HttpFetcher.Log?.Invoke($"WFS: richiesta rifiutata ({ex.Message}), divido l'area in quattro (livello {livello + 1})");
+            double mx = (b.MinX + b.MaxX) / 2, my = (b.MinY + b.MaxY) / 2;
+            var pezzi = new[] { new BBox(b.MinX, b.MinY, mx, my), new BBox(mx, b.MinY, b.MaxX, my), new BBox(b.MinX, my, mx, b.MaxY), new BBox(mx, my, b.MaxX, b.MaxY) };
+            var tutti = new List<CadFeature>();
+            var visti = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var pz in pezzi)
+            {
+                foreach (var f in await GetFeaturesSuddivisoAsync(typeName, pz, ct, stop, progress, bypassCache, maxPages, livello + 1))
+                    if (visti.Add(f.Id.Length > 0 ? f.Id : f.RefText)) tutti.Add(f);
+                if (stop != null && tutti.Any(stop)) break;
+            }
+            return tutti;
+        }
+    }
+
+    /// <summary>Il WFS ha rifiutato la richiesta con un errore di servizio: ripeterla uguale non serve.</summary>
+    public sealed class RichiestaRifiutataException(string message) : IOException(message);
 
     /// <summary>Copia sul computer da usare quando il WFS non risponde (null se non copre l'area).</summary>
     public Func<string, BBox, List<CadFeature>?>? Riserva { get; set; }
@@ -189,6 +232,12 @@ public sealed class AdeClient
                     _http.Cache.Remove(url, ".gml");
                     string pezzo = new string(text.Take(160).Select(c => char.IsControl(c) ? ' ' : c).ToArray()).Trim();
                     HttpFetcher.Log?.Invoke($"WFS anomalo ({bytes.Length} byte, tentativo {tentativo}): {pezzo}");
+                    // errore di servizio esplicito (es. InvalidFormat): al secondo uguale non si insiste
+                    if (text.Contains("ServiceException", StringComparison.Ordinal) && tentativo >= 2)
+                    {
+                        var m = System.Text.RegularExpressions.Regex.Match(text, @"CDATA\[(.*?)\]\]", System.Text.RegularExpressions.RegexOptions.Singleline);
+                        throw new RichiestaRifiutataException(m.Success ? m.Groups[1].Value.Trim() : "richiesta rifiutata dal servizio");
+                    }
                     if (tentativo >= 4)
                         throw new IOException($"Il servizio WFS dell'Agenzia delle Entrate ha risposto in modo anomalo ({bytes.Length} byte) per 4 volte: riprova tra qualche minuto.");
                     await Task.Delay(1000 * tentativo, ct);
