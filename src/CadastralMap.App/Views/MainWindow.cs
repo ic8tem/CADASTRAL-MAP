@@ -1235,7 +1235,7 @@ public sealed partial class MainWindow : Window
 
     // ================================================================== esportazione
 
-    private ExportRequest? BuildRequest(int scala, BBox? estensione = null)
+    private ExportRequest? BuildRequest(int scala, BBox? estensione = null, StyleSet? stili = null, bool senzaImmagini = false)
     {
         var src = _map.SorgenteFondo();
         return new ExportRequest
@@ -1243,12 +1243,12 @@ public sealed partial class MainWindow : Window
             Zone = _map.View.Zone,
             Extent = estensione ?? _map.View.Extent,
             Scala = scala,
-            Stili = S.Stile,
+            Stili = stili ?? S.Stile,
             Selezione = _sel.Select(s => s.F).ToList(),
             Fondo = src,
             FondoDescrizione = FondoDescrizione(),
-            IncludiFondo = _chkFondo.IsChecked == true && src != null,
-            IncludiVestizioni = _chkVest.IsChecked == true,
+            IncludiFondo = !senzaImmagini && _chkFondo.IsChecked == true && src != null,
+            IncludiVestizioni = !senzaImmagini && _chkVest.IsChecked == true,
             Numeri = _chkNum.IsChecked == true,
             Crocette = _chkCroc.IsChecked == true,
             Cartiglio = _chkCart.IsChecked == true,
@@ -1256,6 +1256,10 @@ public sealed partial class MainWindow : Window
             CartiglioSemitrasparente = S.CartiglioSemitrasparente,
             RedattoDa = S.RedattoDa,
             RigaSistemaCatastale = RigaSistemaCatastale(),
+            Intestazione = S.CartiglioIntestazione,
+            Committente = S.CartiglioCommittente,
+            Pratica = S.CartiglioPratica,
+            Note = S.CartiglioNote,
             EsriKey = AppServices.EsriKey,
         };
     }
@@ -1341,18 +1345,33 @@ public sealed partial class MainWindow : Window
         var scala = CurrentScale();
         if (scala == null) { await Dialogs.Info(this, "Scala", "Inserisci una scala valida (da 1 a 5.000)."); return; }
         // estratto di mappa: elementi da aggiungere a richiesta e formato fisso del foglio
+        bool oiInVista = S.MostraOriginali && OriginaliInVista();
         var opz = await Dialogs.Scelte(this, "Estratto di mappa in PDF", "Cosa aggiungere alla tavola:", new[]
         {
             ("Rilievo DXF orientato e punti di appoggio", _pdfRilievo, _rilievo != null),
             ("Tabella delle superfici (particelle selezionate e parti del frazionamento)", _pdfTabella, _sel.Count > 0 || _ultimoFraz != null),
             ("Formato fisso: la tavola ha la misura del foglio, centrata sulla vista", _pdfFormato, true),
+            ("Tavola in più: originale d'impianto da solo", _pdfTavolaOi, oiInVista),
+            ("Tavola in più: confronto (originale sotto, catasto attuale in rosso)", _pdfTavolaConfronto, oiInVista),
         }, "Formato:", FormatiFissi, _pdfFormatoVoce);
         if (opz is not { } o) return;
         (_pdfRilievo, _pdfTabella, _pdfFormato, _pdfFormatoVoce) = (o.Scelte[0] && _rilievo != null, o.Scelte[1], o.Scelte[2], Math.Max(0, o.Voce));
+        (_pdfTavolaOi, _pdfTavolaConfronto) = (o.Scelte[3] && oiInVista, o.Scelte[4] && oiInVista);
         BBox? estFisso = null;
         if (_pdfFormato)
         {
-            var (wmm, hmm) = _pdfFormatoVoce switch { 1 => (297.0, 210.0), 2 => (297.0, 420.0), 3 => (420.0, 297.0), _ => (210.0, 297.0) };
+            if (_pdfFormatoVoce >= MisureFormati.Length)
+            {
+                var t = await Dialogs.Input(this, "Formato su misura", "Larghezza × altezza del foglio in millimetri (per esempio 500 x 700):",
+                    $"{_pdfSuMisura.W.ToString("0", It)} x {_pdfSuMisura.H.ToString("0", It)}");
+                if (t == null) return;
+                var pz = t.ToLowerInvariant().Replace("×", "x").Split('x', StringSplitOptions.TrimEntries);
+                if (pz.Length != 2 || !double.TryParse(pz[0], NumberStyles.Float, It, out var lw) || !double.TryParse(pz[1], NumberStyles.Float, It, out var lh)
+                    || lw < 50 || lh < 50 || lw > 5000 || lh > 5000)
+                { await Dialogs.Info(this, "Formato su misura", "Scrivi due misure tra 50 e 5000 mm, per esempio 500 x 700."); return; }
+                _pdfSuMisura = (lw, lh);
+            }
+            var (wmm, hmm) = _pdfFormatoVoce < MisureFormati.Length ? MisureFormati[_pdfFormatoVoce] : _pdfSuMisura;
             var ex = _map.View.Extent;
             double cxm = (ex.MinX + ex.MaxX) / 2, cym = (ex.MinY + ex.MaxY) / 2, wm = wmm / 1000 * scala.Value, hm = hmm / 1000 * scala.Value;
             estFisso = new BBox(cxm - wm / 2, cym - hm / 2, cxm + wm / 2, cym + hm / 2);
@@ -1370,11 +1389,39 @@ public sealed partial class MainWindow : Window
             var model = await Task.Run(() => ExportService.BuildModelAsync(req, true, progress, ct), ct);
             if (!await CheckCartiglioOverlap(model)) { SetBusy(false, "Esportazione annullata."); return; }
             AggiungiAlModelloPdf(model);
+            AggiungiLegenda(model);
+            var tavole = new List<ExportModel> { model };
+            if (_pdfTavolaOi || _pdfTavolaConfronto)
+            {
+                ExportMsg("Preparo le tavole dell'originale d'impianto…");
+                if (_pdfTavolaOi)
+                {
+                    var t2 = await Task.Run(() => ExportService.BuildModelAsync(BuildRequest(scala.Value, estFisso, null, true)!, true, progress, ct), ct);
+                    t2.Particelle.Clear(); t2.LineeCxf.Clear(); t2.TestiCxf.Clear();
+                    AggiungiAlModelloPdf(t2, soloOriginali: true);
+                    t2.OpacitaOriginali = 1;
+                    if (t2.RigheCartiglio.Count > 0) t2.RigheCartiglio[0] = "ORIGINALE D'IMPIANTO";
+                    AggiungiLegenda(t2);
+                    tavole.Add(t2);
+                }
+                if (_pdfTavolaConfronto)
+                {
+                    var rossi = S.Stile.Clone("Confronto");
+                    rossi.Particelle.Colore = "#E00000"; rossi.Numeri.Colore = "#E00000";
+                    var t3 = await Task.Run(() => ExportService.BuildModelAsync(BuildRequest(scala.Value, estFisso, rossi, true)!, true, progress, ct), ct);
+                    AggiungiAlModelloPdf(t3, soloOriginali: true);
+                    t3.OpacitaOriginali = 1;
+                    if (t3.RigheCartiglio.Count > 0) t3.RigheCartiglio[0] = "CONFRONTO CON L'ORIGINALE D'IMPIANTO";
+                    AggiungiLegenda(t3);
+                    tavole.Add(t3);
+                }
+            }
             ExportMsg("Scrivo il PDF…");
-            await Task.Run(() => { using var fs = File.Create(path); PdfExporter.Export(model, fs); }, ct);
+            await Task.Run(() => { using var fs = File.Create(path); PdfExporter.Export(tavole, fs); }, ct);
             SetBusy(false, $"PDF salvato: {Path.GetFileName(path)}");
             var r = await Dialogs.Ask(this, "PDF esportato",
-                $"Foglio {PaperSize.Descrivi(model.PaperWidthMm / 10, model.PaperHeightMm / 10)} in scala 1:{scala.Value.ToString("N0", It)}.\n\n{path}\n\n" +
+                $"Foglio {PaperSize.Descrivi(model.PaperWidthMm / 10, model.PaperHeightMm / 10)} in scala 1:{scala.Value.ToString("N0", It)}" +
+                (tavole.Count > 1 ? $", {tavole.Count} tavole (una per pagina)" : "") + $".\n\n{path}\n\n" +
                 "In AutoCAD usa PDFIMPORT con l'opzione dei livelli PDF: le particelle diventano polilinee in scala sulla carta (1 unità = 1 mm a 1:" + scala.Value.ToString("N0", It) + ").",
                 "Apri cartella", "OK");
             if (r == "Apri cartella") OpenFolder(path);
@@ -1388,15 +1435,20 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private static readonly string[] FormatiFissi = { "A4 verticale", "A4 orizzontale", "A3 verticale", "A3 orizzontale" };
-    private bool _pdfRilievo = true, _pdfTabella, _pdfFormato;
+    private static readonly string[] FormatiFissi = { "A4 verticale", "A4 orizzontale", "A3 verticale", "A3 orizzontale",
+        "A2 verticale", "A2 orizzontale", "A1 verticale", "A1 orizzontale", "A0 verticale", "A0 orizzontale", "Su misura (mm)…" };
+    private static readonly (double W, double H)[] MisureFormati = { (210, 297), (297, 210), (297, 420), (420, 297), (420, 594), (594, 420), (594, 841), (841, 594), (841, 1189), (1189, 841) };
+    private (double W, double H) _pdfSuMisura = (500, 700);
+    private bool _pdfRilievo = true, _pdfTabella, _pdfFormato, _pdfTavolaOi, _pdfTavolaConfronto;
     private int _pdfFormatoVoce;
 
     /// <summary>Estratto di mappa: originali d'impianto visibili sotto la mappa e linee di frazionamento sopra, rilievo e tabella a richiesta.</summary>
-    private void AggiungiAlModelloPdf(ExportModel model)
+    private void AggiungiAlModelloPdf(ExportModel model, bool soloOriginali = false)
     {
         PointD U((double Lat, double Lon) g) { var (e, n) = Crs.ToUtm(model.Zone, g.Lat, g.Lon); return new PointD(e, n); }
         var it = CultureInfo.GetCultureInfo("it-IT");
+        if (!soloOriginali)
+        {
         if (_pdfRilievo && _rilievo is { } ril && _map.RilievoDxf is { } rd)
         {
             foreach (var l in rd.Linee) model.RilievoLinee.Add((l.Punti.Select(q => U((q.Y, q.X))).ToList(), l.Chiusa));
@@ -1416,6 +1468,7 @@ public sealed partial class MainWindow : Window
             }
             if (_ultimoFraz is { } fz)
                 foreach (var (n, a) in fz.Parti) model.TabellaSuperfici.Add(new[] { $"Part. {fz.Particella} – parte {n}", a.ToString("N2", it) });
+        }
         }
         if (S.MostraOriginali)
         {
@@ -1446,8 +1499,26 @@ public sealed partial class MainWindow : Window
                 catch (Exception ex) when (ex is IOException or InvalidDataException) { CrashLog.Write(ex); }
             }
         }
+        if (soloOriginali) return;
         foreach (var (a, b) in _map.Frazionamento) model.Frazionamento.Add((U(a), U(b)));
         foreach (var (t, lat, lon) in _map.FrazionamentoEtichette) model.FrazionamentoTesti.Add((U((lat, lon)), t));
+    }
+
+    /// <summary>Legenda degli elementi davvero presenti nella tavola, in fondo al cartiglio (se richiesta).</summary>
+    private static void AggiungiLegenda(ExportModel m)
+    {
+        if (!S.CartiglioLegenda || m.RigheCartiglio.Count == 0) return;
+        var voci = new List<string>();
+        if (m.Fogli.Count > 0) voci.Add("limite di foglio");
+        if (m.Particelle.Any(p => !p.Selezionata)) voci.Add(m.Stili.Particelle.Colore.Equals("#E00000", StringComparison.OrdinalIgnoreCase) ? "particelle attuali (rosso)" : "particelle");
+        if (m.Particelle.Any(p => p.Selezionata)) voci.Add("particelle selezionate (campite)");
+        if (m.Originali.Count > 0) voci.Add("originale d'impianto");
+        if (m.Vestizioni.Count > 0) voci.Add("fabbricati, strade e acque");
+        if (m.Fondo.Count > 0) voci.Add("fondo fotografico");
+        if (m.LineeCxf.Count > 0) voci.Add("geometria CXF");
+        if (m.Frazionamento.Count > 0) voci.Add("linee di frazionamento");
+        if (m.RilievoLinee.Count > 0) voci.Add("rilievo (viola) e punti di appoggio (verde)");
+        if (voci.Count > 0) m.RigheCartiglio.Insert(m.RigheCartiglio.Count - 1, "Legenda: " + string.Join(", ", voci));
     }
 
     private async Task ExportDxf()

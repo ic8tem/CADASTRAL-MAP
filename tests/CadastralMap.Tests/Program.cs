@@ -1198,5 +1198,19 @@ Console.WriteLine("== Corpi di fabbrica di una particella");
     Check("KMZ: doc.kml e immagini", zz.GetEntry("doc.kml") != null && zz.GetEntry("files/catasto.png")?.Length == 3);
 }
 
+// ---------------------------------------------------------------- PDF a più pagine
+{
+    var pw = new CadastralMap.Core.Export.PdfWriter(595, 842);
+    string l1 = pw.Layer("Fondo");
+    pw.Rect(10, 10, 50, 50); pw.Stroke();
+    pw.NuovaPagina(842, 595);
+    string l2 = pw.Layer("Fondo");
+    pw.Rect(20, 20, 50, 50); pw.Stroke();
+    using var msp = new MemoryStream(); pw.WriteTo(msp);
+    var txt = System.Text.Encoding.Latin1.GetString(msp.ToArray());
+    Check("PDF: due pagine con misure diverse e livello condiviso", txt.Contains("/Count 2") && txt.Contains("/MediaBox [0 0 595 842]") && txt.Contains("/MediaBox [0 0 842 595]") && l1 == l2
+          && System.Text.RegularExpressions.Regex.Matches(txt, "/Type /OCG").Count == 1);
+}
+
 Console.WriteLine($"\nEsito: {ok} OK, {fail} FALLITI");
 return fail == 0 ? 0 : 1;

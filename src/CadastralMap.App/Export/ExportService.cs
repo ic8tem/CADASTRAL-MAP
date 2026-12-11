@@ -27,6 +27,10 @@ public sealed class ExportRequest
     public string RedattoDa { get; init; } = "";
     /// <summary>Riga del cartiglio con il sistema catastale del comune (aggancio e origine Cassini-Soldner), se noti.</summary>
     public string? RigaSistemaCatastale { get; init; }
+    public string Intestazione { get; init; } = "";
+    public string Committente { get; init; } = "";
+    public string Pratica { get; init; } = "";
+    public string Note { get; init; } = "";
     public string? EsriKey { get; init; }
 }
 
@@ -90,6 +94,12 @@ public static class ExportService
         string fondoTxt = r.IncludiFondo && r.Fondo != null ? (r.FondoDescrizione ?? r.Fondo.Nome) : "";
         m.RigheCartiglio.AddRange(Cartiglio.Costruisci(refs, AppServices.Comuni, r.Scala, r.Zone, fondoTxt, r.RedattoDa, DateTime.Now));
         if (!string.IsNullOrEmpty(r.RigaSistemaCatastale)) m.RigheCartiglio.Add(r.RigaSistemaCatastale);
+        // intestazione dello studio subito sotto il titolo, poi committente, pratica e note
+        var extra = r.Intestazione.Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
+        if (r.Committente.Trim().Length > 0) extra.Add("Committente: " + r.Committente.Trim());
+        if (r.Pratica.Trim().Length > 0) extra.Add("Pratica: " + r.Pratica.Trim());
+        if (r.Note.Trim().Length > 0) extra.Add("Note: " + r.Note.Trim());
+        if (m.RigheCartiglio.Count > 0) m.RigheCartiglio.InsertRange(1, extra);
         m.Attribuzioni.Add(AdeClient.Attribution);
         if (r.IncludiFondo && r.Fondo != null) m.Attribuzioni.Add(r.Fondo.Attribuzione);
         return m;

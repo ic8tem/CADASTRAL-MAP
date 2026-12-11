@@ -9,11 +9,26 @@ public static class PdfExporter
 {
     private const double PtPerMm = 72.0 / 25.4;
 
-    public static void Export(ExportModel m, Stream output)
+    public static void Export(ExportModel m, Stream output) => Export(new[] { m }, output);
+
+    /// <summary>Più tavole nello stesso PDF, una per pagina (ognuna con la sua misura).</summary>
+    public static void Export(IReadOnlyList<ExportModel> tavole, Stream output)
+    {
+        PdfWriter? pdf = null;
+        foreach (var m in tavole)
+        {
+            double wPt = m.PaperWidthMm * PtPerMm, hPt = m.PaperHeightMm * PtPerMm;
+            if (Math.Max(wPt, hPt) > 14400.0001) throw new InvalidOperationException("Il foglio supera il limite del formato PDF (508 cm).");
+            if (pdf == null) pdf = new PdfWriter(wPt, hPt) { Title = "Estratto cartografico catastale" };
+            else pdf.NuovaPagina(wPt, hPt);
+            Disegna(pdf, m);
+        }
+        pdf?.WriteTo(output);
+    }
+
+    private static void Disegna(PdfWriter pdf, ExportModel m)
     {
         double wPt = m.PaperWidthMm * PtPerMm, hPt = m.PaperHeightMm * PtPerMm;
-        if (Math.Max(wPt, hPt) > 14400.0001) throw new InvalidOperationException("Il foglio supera il limite del formato PDF (508 cm).");
-        var pdf = new PdfWriter(wPt, hPt) { Title = "Estratto cartografico catastale" };
         var st = m.Stili;
         double k = 1000.0 / m.Scala * PtPerMm; // punti per metro reale
         (double X, double Y) P(PointD p) => ((p.X - m.Extent.MinX) * k, (p.Y - m.Extent.MinY) * k);
@@ -224,7 +239,6 @@ public static class PdfExporter
         DrawCartiglio(pdf, m, wPt, hPt);
 
         pdf.Restore();
-        pdf.WriteTo(output);
     }
 
     /// <summary>Tabella delle superfici in alto a sinistra (in alto a destra se lì c'è il cartiglio), sotto le attribuzioni.</summary>

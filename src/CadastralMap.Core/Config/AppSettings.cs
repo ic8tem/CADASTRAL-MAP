@@ -132,6 +132,13 @@ public sealed class AppSettings
     /// <summary>Mostra la foto dentro le particelle (riempimento crema reso trasparente).</summary>
     public bool FotoSottoParticelle { get; set; } = true;
     public string RedattoDa { get; set; } = "";
+    /// <summary>Intestazione del cartiglio (studio, tecnico, albo…), una o più righe.</summary>
+    public string CartiglioIntestazione { get; set; } = "";
+    public string CartiglioCommittente { get; set; } = "";
+    public string CartiglioPratica { get; set; } = "";
+    public string CartiglioNote { get; set; } = "";
+    /// <summary>Legenda degli elementi presenti nella tavola, in fondo al cartiglio.</summary>
+    public bool CartiglioLegenda { get; set; } = true;
     public bool CartiglioAttivo { get; set; } = true;
     public AngoloCartiglio AngoloCartiglio { get; set; } = AngoloCartiglio.BassoDestra;
     public bool CartiglioSemitrasparente { get; set; } = false;
