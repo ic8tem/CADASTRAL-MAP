@@ -539,6 +539,11 @@ public sealed partial class MainWindow : Window
         var btns = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), ColumnSpacing = 6 };
         btns.Children.Add(_btnPdf);
         Grid.SetColumn(_btnDxf, 1); btns.Children.Add(_btnDxf);
+        var btnKmz = new Button { Content = "Esporta per Google Earth (KMZ)…", HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center };
+        ToolTip.SetTip(btnKmz, "Particelle, fogli, fiduciali, mappa catastale e originali della zona inquadrata in un file KMZ da aprire in Google Earth");
+        btnKmz.Click += (_, _) => _ = ExportKmz();
+        btns.RowDefinitions = new RowDefinitions("Auto,Auto"); btns.RowSpacing = 6;
+        Grid.SetRow(btnKmz, 1); Grid.SetColumnSpan(btnKmz, 2); btns.Children.Add(btnKmz);
 
         var p = new StackPanel { Spacing = 6 };
         p.Children.Add(Dialogs.Title("Scala di esportazione"));

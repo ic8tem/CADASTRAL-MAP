@@ -1182,5 +1182,21 @@ Console.WriteLine("== Corpi di fabbrica di una particella");
     Check("Fiduciali: ordinati per distanza con direzione", pr[0].Nome == "A" && Math.Abs(pr.First(p => p.Nome == "N").Azimut) < 1e-9 && Math.Abs(pr.First(p => p.Nome == "SE").Azimut - 125.54) < 0.1);
 }
 
+// ---------------------------------------------------------------- KML / KMZ per Google Earth
+{
+    var anello = new List<(double, double)> { (40.55, 14.22), (40.55, 14.221), (40.551, 14.221), (40.551, 14.22) };
+    var cart = new List<CadastralMap.Core.Export.KmlExport.CartellaPoligoni>
+    {
+        new("Particelle", "ffd400", 1.5, "ffffff", 0, new List<CadastralMap.Core.Export.KmlExport.Poligono> { new("1010 & <x>", "B696_000200.1010", new List<IReadOnlyList<(double, double)>> { anello }) }),
+    };
+    var imm = new List<CadastralMap.Core.Export.KmlExport.Immagine> { new("Mappa", "files/catasto.png", new byte[] { 1, 2, 3 }, (40.55, 14.22), (40.55, 14.221), (40.551, 14.221), (40.551, 14.22)) };
+    var kml = CadastralMap.Core.Export.KmlExport.Kml("Prova", "descr", cart, new List<CadastralMap.Core.Export.KmlExport.Segnaposto> { new("PF01/0020", 40.5505, 14.2205, null) }, imm);
+    var xd = new System.Xml.XmlDocument(); xd.LoadXml(kml);
+    Check("KML: XML valido, poligono chiuso e testo protetto", kml.Contains("1010 &amp; &lt;x&gt;") && kml.Contains("14.22,40.55,0 14.221,40.55,0 14.221,40.551,0 14.22,40.551,0 14.22,40.55,0") && kml.Contains("<gx:LatLonQuad>"));
+    Check("KML: colore aabbggrr", CadastralMap.Core.Export.KmlExport.Colore("ff2020", 0.25) == "402020ff" && CadastralMap.Core.Export.KmlExport.Colore("00c0ff", 1) == "ffffc000");
+    using var zz = new System.IO.Compression.ZipArchive(new MemoryStream(CadastralMap.Core.Export.KmlExport.Kmz(kml, imm)));
+    Check("KMZ: doc.kml e immagini", zz.GetEntry("doc.kml") != null && zz.GetEntry("files/catasto.png")?.Length == 3);
+}
+
 Console.WriteLine($"\nEsito: {ok} OK, {fail} FALLITI");
 return fail == 0 ? 0 : 1;
