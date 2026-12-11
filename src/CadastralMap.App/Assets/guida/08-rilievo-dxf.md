@@ -29,3 +29,10 @@ Meglio i **punti triplici** (cerchi verdi): vertici dove si incontrano tre o pi�
 Rotazione, scala (rigida o con fattore di scala), scarto su ogni punto e scarto quadratico medio. Con **Togli un punto…** escludi un punto con scarto grande. Da **Rilievo DXF…** puoi poi vedere gli **scostamenti** tra vertici del rilievo e vertici della mappa ed **esportare il rilievo orientato** in DXF.
 
 Gli scarti misurano l'accordo tra rilievo e mappa, che ha la sua tolleranza grafica: l'inquadramento valido resta quello sui fiduciali in Pregeo.
+
+## Osnap (aggancio ai punti)
+Come nei programmi CAD, il clic si aggancia ai punti notevoli della geometria vicina al cursore (entro 12 pixel). Le fonti sono tre: la **mappa dell'Agenzia** (le particelle che si vedono nella mappa WMS, lette dal servizio come vettori), i **CXF** caricati e il **rilievo DXF**. Un segno sotto il cursore dice che cosa si sta agganciando e da dove:
+
+- quadrato: **vertice**; triangolo: **punto medio**; croce: **intersezione**; clessidra: **sulla linea** (punto più vicino); ⊥: **perpendicolare** dal punto precedente; cerchio rosso: **punto fiduciale**.
+
+Durante i punti di appoggio del rilievo, il riorientamento degli originali e gli sviluppi l'osnap è sempre attivo; nelle misure si accende e si spegne con **F3** o dal clic destro sulla mappa → **Osnap**, dove si scelgono anche i modi e le fonti. Per gli appoggi del rilievo i punti triplici restano i preferiti; se vicino al clic non ce n'è uno, vale l'osnap.
