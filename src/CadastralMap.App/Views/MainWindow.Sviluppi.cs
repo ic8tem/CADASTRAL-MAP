@@ -156,7 +156,7 @@ public partial class MainWindow
                                                     mp.TL.Lon + (mp.TR.Lon - mp.TL.Lon) * c / mp.W + (mp.BL.Lon - mp.TL.Lon) * r / mp.H);
         var (tl0, tr0, bl0) = (Pf(x0, y0), Pf(x1, y0), Pf(x0, y1));
         var sulFoglio = (tl0.Item1, tl0.Item2, tr0.Item1, tr0.Item2, bl0.Item1, bl0.Item2);
-        var g = new SviluppoGuidaWindow($"Applica lo sviluppo – {NomeOriginale(oi)}") { WindowStartupLocation = WindowStartupLocation.Manual };
+        var g = new SviluppoGuidaWindow($"Applica lo sviluppo – {NomeOriginale(oi)}") { WindowStartupLocation = Avalonia.Controls.WindowStartupLocation.Manual };
         g.Position = new Avalonia.PixelPoint(Math.Max(0, Position.X + (int)((Bounds.Width - 540) * RenderScaling)), Position.Y + (int)(90 * RenderScaling));
         _guida = g;
         var candidati = new List<PosizioneSviluppo>();
