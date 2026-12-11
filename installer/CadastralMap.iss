@@ -1,10 +1,10 @@
 ﻿; Installatore di CADASTRAL-MAP (Inno Setup 6)
 ; Compilazione: eseguire build.ps1 dalla cartella principale, oppure
-;   ISCC.exe /DMyAppVersion=1.9.0 installer\CadastralMap.iss
+;   ISCC.exe /DMyAppVersion=1.9.1 installer\CadastralMap.iss
 ; dopo "dotnet publish" nella cartella publish\.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.9.0"
+  #define MyAppVersion "1.9.1"
 #endif
 #define MyAppName "CADASTRAL-MAP"
 #define MyAppExe "CADASTRAL-MAP.exe"

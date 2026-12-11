@@ -2,7 +2,7 @@
 rem Compila CADASTRAL-MAP e crea l'installatore (richiede .NET 10 SDK e Inno Setup 6)
 setlocal
 cd /d "%~dp0"
-set VERSIONE=1.9.0
+set VERSIONE=1.9.1
 if not "%~1"=="" set VERSIONE=%~1
 echo Compilazione di CADASTRAL-MAP %VERSIONE%...
 powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-ChildItem -Recurse | Unblock-File"
