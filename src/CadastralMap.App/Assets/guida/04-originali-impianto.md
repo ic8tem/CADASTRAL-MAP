@@ -33,7 +33,14 @@ Alcuni originali contengono uno **sviluppo**: una parte del foglio (per esempio 
 Quando prepara gli originali ritagliati, il programma cerca le zone disegnate fuori dal bordo del foglio e controlla se nella mappa attuale il foglio ha uno sviluppo (per esempio 1_Z). Se ne trova, lo segnala con un messaggio e contorna la zona in **arancio** sulla mappa. Con il ritaglio sul bordo del foglio acceso lo sviluppo resta fuori. Il riconoscimento delle zone è automatico: può segnalare anche tabelle o legende disegnate fuori dal foglio.
 
 ### Rimettere uno sviluppo al suo posto
-Da **Altri comandi…** → **Applica uno sviluppo** (o dal messaggio che segnala gli sviluppi): scegli il riquadro, poi fai clic su un punto riconoscibile dello sviluppo (spigolo di particella o di fabbricato) e sullo stesso punto della mappa attuale, che si aggancia agli spigoli; ripeti per almeno 2 punti, meglio 3 lontani tra loro. Il riquadro viene ritagliato dall'originale, spostato, ruotato e scalato al suo posto, e compare sopra l'originale, nel PDF e nel DXF. Con 3 o più punti il programma indica gli scarti; dal rapporto di scala ricava anche la scala dello sviluppo. Dallo stesso comando lo si riposiziona o lo si toglie.
+Da **Altri comandi…** → **Applica uno sviluppo** (o dal messaggio che segnala gli sviluppi) si apre una procedura guidata, in una finestra accanto alla mappa che non la blocca:
+
+1. **Lo sviluppo**: la finestra lo mostra intero e la mappa ti porta dove è disegnato nel foglio (che non è il suo posto vero).
+2. **Ricerca automatica**: il programma scarica le particelle attuali del foglio, ricava i tratti dello sviluppo e li confronta con i lati delle particelle, provando le scale tipiche (metà, due quinti, un terzo, un quarto, un quinto di quella del foglio) e tutte le posizioni nel foglio. Poi ti porta sulla mappa nel punto proposto e ti dice quanta parte dei tratti coincide con le linee di oggi; con la trasparenza confronti a occhio. Puoi passare alla proposta successiva.
+3. **Punti**: se la proposta è vicina ma non perfetta, o non c'è, fai clic su un punto riconoscibile **sull'immagine dello sviluppo** nella finestra e poi sullo **stesso punto sulla mappa** (si aggancia agli spigoli); con 2 punti la posizione si vede già, meglio 3 o 4 lontani tra loro.
+4. **Conferma**: la finestra riassume posizione e scala dello sviluppo; con **Salva** compare sempre sopra l'originale, nel PDF e nel DXF.
+
+Dallo stesso comando lo si riposiziona o lo si toglie.
 
 ## Archivio per comune
 Gli originali stanno nell'archivio sul computer, una cartella per comune (codice catastale, per esempio B696 per Capri). Dal programma non sono più inclusi: da **Originali d'impianto…** → **Archivio per comune…**:

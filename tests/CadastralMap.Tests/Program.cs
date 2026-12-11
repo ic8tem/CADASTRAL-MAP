@@ -1212,5 +1212,31 @@ Console.WriteLine("== Corpi di fabbrica di una particella");
           && System.Text.RegularExpressions.Regex.Matches(txt, "/Type /OCG").Count == 1);
 }
 
+// ---------------------------------------------------------------- riconoscimento della posizione di uno sviluppo
+{
+    // "particelle" irregolari su 600 x 600 m; lo sviluppo è la zona 200..320 E, 300..400 N disegnata a 0,2 m/pixel (metà del foglio a 0,4)
+    var rndS = new Random(11);
+    var lati = new List<(PointD, PointD)>();
+    for (int i = 0; i < 260; i++)
+    {
+        double e0 = rndS.NextDouble() * 600, n0 = rndS.NextDouble() * 600, l = 15 + rndS.NextDouble() * 50, a = rndS.NextDouble() * Math.PI;
+        lati.Add((new PointD(e0, n0), new PointD(e0 + l * Math.Cos(a), n0 + l * Math.Sin(a))));
+    }
+    double mppS = 0.2; double E0 = 200, N0 = 400; int wS = 600, hS = 500;
+    var inchiostro = new List<(double, double)>();
+    foreach (var (pa, pb) in lati)
+        for (int k = 0; k <= 60; k++)
+        {
+            double e = pa.X + (pb.X - pa.X) * k / 60, n = pa.Y + (pb.Y - pa.Y) * k / 60;
+            double x = (e - E0) / mppS, y = (N0 - n) / mppS;
+            if (x > 30 && y > 30 && x < wS - 30 && y < hS - 30) inchiostro.Add((x, y));
+        }
+    var trovati = RiconoscimentoSviluppo.Cerca(inchiostro, wS, hS, 0.4, 0, lati, new BBox(0, 0, 600, 600), CancellationToken.None,
+        rapporti: new[] { 0.5, 0.25 });
+    var best = trovati.FirstOrDefault();
+    Check("Sviluppo: posizione e scala ritrovate dalle forme", best != null && Math.Abs(best.E - E0) < 1.5 && Math.Abs(best.N - N0) < 1.5 && Math.Abs(best.Rapporto - 0.5) < 0.02 && best.Coincidenza > 0.8,
+          best == null ? "nessuna" : $"E {best.E:0.0} N {best.N:0.0} rapporto {best.Rapporto:0.000} coincidenza {best.Coincidenza:P0}");
+}
+
 Console.WriteLine($"\nEsito: {ok} OK, {fail} FALLITI");
 return fail == 0 ? 0 : 1;

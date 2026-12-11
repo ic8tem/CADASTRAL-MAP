@@ -1,4 +1,4 @@
-# CADASTRAL-MAP 1.9.0
+# CADASTRAL-MAP 1.9.1
 
 Mappa catastale per Windows 10/11, macOS e Linux con ricerca per comune, foglio e particella ed esportazione in scala
 (PDF vettoriale e DXF da AutoCAD 2000 a 2018) per l'inserimento nei disegni.
@@ -9,13 +9,13 @@ Requisiti sul PC:
 - .NET 10 SDK (https://dotnet.microsoft.com/download)
 - Inno Setup 6 (https://jrsoftware.org/isdl.php), solo per creare l'installatore
 
-Doppio clic su **`build.bat`** (oppure, da PowerShell: `.\build.ps1 -Version 1.9.0`).
+Doppio clic su **`build.bat`** (oppure, da PowerShell: `.\build.ps1 -Version 1.9.1`).
 
 Lo script:
 1. collauda il nucleo di calcolo (proiezioni, lettura WFS, PDF e DXF): deve finire con `0 FALLITI`;
 2. compila il programma per win-x64 con .NET incluso (cartella `publish`);
 3. scarica il programma d'installazione ufficiale di Microsoft WebView2 (`installer\redist`);
-4. crea `installer\Output\CADASTRAL-MAP-Setup-1.9.0.exe`.
+4. crea `installer\Output\CADASTRAL-MAP-Setup-1.9.1.exe`.
 
 Per provare senza installatore: `dotnet run --project src\CadastralMap.App`.
 
@@ -49,6 +49,7 @@ errori in `%APPDATA%\CADASTRAL-MAP\errori.log`.
 
 ## Versioni
 
+- **1.9.1** – Sviluppi degli originali d'impianto: procedura guidata in 4 passi in una finestra accanto alla mappa. Il programma cerca da solo dove va lo sviluppo confrontando i suoi tratti con le particelle di oggi (scale tipiche, piccole rotazioni, tutte le posizioni del foglio), porta la mappa sul punto proposto e indica quanta parte coincide; si può passare alla proposta successiva o correggere con punti presi sull'immagine dello sviluppo e sulla mappa, poi confermare e salvare.
 - **1.9.0** – Esportazione per Google Earth (KMZ/KML) della zona inquadrata: particelle, fogli, fiduciali, mappa catastale e originali d'impianto. Stampe: formati da A4 ad A0 o su misura, più tavole nello stesso PDF (originale d'impianto e confronto con il catasto attuale in rosso), cartiglio con intestazione, committente, pratica e note, legenda degli elementi presenti. Sviluppi degli originali rimessi al loro posto con punti di appoggio (anche in PDF e DXF). Attese dell'Agenzia: pulsante Interrompi, avviso a fine attesa, copia del comune sul computer usata per prima. Fiduciali: confronto TAF / CXF in tabella, proposta dei fiduciali per il rilievo, scheda con i fiduciali vicini e salvataggio in PDF. Guida aggiornata.
 - **1.8.1** – Aggiornamento automatico: controllo un minuto dopo l'avvio e poi ogni 30 minuti; su Windows (programma installato) la versione nuova si scarica in sottofondo e si installa alla chiusura. Importazione dei CXF senza blocchi con l'Agenzia lenta (al massimo 90 s di attesa per foglio, poi l'aggancio si completa in sottofondo) e pagine del WFS rifiutate riprovate senza ricominciare. Aggancio unico del comune da tutti i CXF catastali, con scarti per foglio e origine Cassini-Soldner stimata (anche nel cartiglio di PDF e DXF); strato "Scarti CXF / mappa online". Avviso per i fogli in Gauss-Boaga senza grigliato Roma40. Banda del confronto con l'impianto chiudibile con "Va bene, chiudi". Simbolo dei fiduciali a scelta (triangolo, cerchio, rombo, quadrato) e dimensione regolabile. Scala a video impostabile con un clic sulla scala, con taratura del pixel dello schermo. Corretto un errore nel riorientamento. Guida aggiornata.
 - **1.8.0** – Agganci Cassini-Soldner: se la mappa online dell'Agenzia non risponde mentre si caricano i CXF catastali, il CXF resta caricato e l'aggancio si ritenta da solo (dopo l'avvio e ogni 10 minuti), con avviso quando riesce; l'analisi dei CXF si fa anche con l'Agenzia irraggiungibile. Archivio per comune con lo stato di ogni comune (originali sulla mappa, senza aggancio, nascosti, aggancio usato) e nuovo menu "Agganci…" per risolvere, esportare e importare un aggancio in un file .aggancio.json, leggibile anche dall'indice degli originali del repository. Ogni originale usa l'aggancio del suo foglio, poi quello da CXF più vicino, poi quello attivo; la Scheda degli originali mostra quale. Guida aggiornata.
