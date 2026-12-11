@@ -1505,7 +1505,7 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>Legenda degli elementi davvero presenti nella tavola, in fondo al cartiglio (se richiesta).</summary>
-    private static void AggiungiLegenda(ExportModel m)
+    private void AggiungiLegenda(ExportModel m)
     {
         if (!S.CartiglioLegenda || m.RigheCartiglio.Count == 0) return;
         var voci = new List<string>();
