@@ -203,6 +203,7 @@ public sealed partial class MainWindow : Window
         KeyDown += (_, e) =>
         {
             if (e.Key == Key.F1) { new GuidaWindow().Show(this); e.Handled = true; }
+            else if (e.Key == Key.F3) { CambiaOsnap(); e.Handled = true; }
             else if (e.Key == Key.S && e.KeyModifiers.HasFlag(KeyModifiers.Control)) { _ = SalvaProgetto(false); e.Handled = true; }
             else if (e.Key == Key.Escape && _presa != null) { AnnullaPresa(); e.Handled = true; }
             else if (e.Key == Key.Escape && _cattura != null) { AnnullaCattura(); e.Handled = true; }
@@ -723,6 +724,7 @@ public sealed partial class MainWindow : Window
         }
         UpdateFotoText(null);
         AggiornaModoCatasto(); // catasto a linee e banda del confronto solo dove ci sono originali sulla mappa
+        if (_map.AgganciaMappa && (_map.MisuraAttiva || _presa != null || _appoggio != null)) _ = AggiornaVerticiAggancio(false);
         if (_map.FonteAttiva?.Id == "esri" || _map.SorgenteFondo()?.Id == "esri")
         {
             _esriCts?.Cancel();
@@ -2845,6 +2847,8 @@ public sealed partial class MainWindow : Window
         else if (scelta != "Inizia") return;
         _appoggio = new StatoAppoggio();
         await CaricaVerticiMappa();
+        _map.AgganciaMappa = true; // durante gli appoggi l'osnap è sempre attivo (mappa dell'Agenzia e CXF)
+        _ = AggiornaVerticiAggancio(true);
         AggiornaRilievoSullaMappa();
         TestoAppoggio();
     }
@@ -2926,6 +2930,11 @@ public sealed partial class MainWindow : Window
         }
         PointD mappa; bool triplice; string nota;
         if (vb != null) { mappa = vb.P; triplice = vb.Triplice; nota = (vb.Triplice ? "punto triplice" : "vertice") + " tra " + string.Join(", ", vb.Etichette.Select(x => x.Split('.').Last())); }
+        else if (_map.Osnap(clic) is { } os && os.Fonte != FonteOsnap.Rilievo)
+        {
+            var (la, lo) = Crs.FromUtm(_map.View.Zone, os.E, os.N);
+            mappa = r.DaGradi(la, lo); triplice = false; nota = Osnap.Descrivi(os).ToLowerInvariant();
+        }
         else
         {
             var (lat, lon) = Crs.FromUtm(_map.View.Zone, e, n);
@@ -3017,6 +3026,7 @@ public sealed partial class MainWindow : Window
         if (_appoggio == null) return;
         _appoggio = null;
         _map.VerticiMappa = new();
+        _map.AgganciaMappa = _map.MisuraAttiva && S.AgganciaMappa;
         if (annulla) _searchStatus.Text = "Punti di appoggio interrotti.";
         AggiornaRilievoSullaMappa();
     }
@@ -3499,8 +3509,7 @@ public sealed partial class MainWindow : Window
         mLinea.Click += (_, _) => AvviaMisura(MapControl.TipoMisura.Linea);
         var mArea = new MenuItem { Header = "Misura area" };
         mArea.Click += (_, _) => AvviaMisura(MapControl.TipoMisura.Area);
-        var mSnap = new MenuItem { Header = "Aggancia ai vertici della mappa catastale", ToggleType = MenuItemToggleType.CheckBox, IsChecked = S.AgganciaMappa };
-        mSnap.Click += (_, _) => { S.AgganciaMappa = !S.AgganciaMappa; S.Save(); };
+        var mSnap = MenuOsnap();
         var mCoord = new MenuItem { Header = "Copia le coordinate di questo punto" };
         mCoord.Click += (_, _) => _ = CopyCoords(e, n);
         var mInfo = new MenuItem { Header = "Coordinate di questo punto (gradi, UTM, MGRS, geoide)…" };
@@ -3533,21 +3542,42 @@ public sealed partial class MainWindow : Window
         }
         double mx = vb.Width * 0.3, my = vb.Height * 0.3;
         var area = new BBox(vb.MinX - mx, vb.MinY - my, vb.MaxX + mx, vb.MaxY + my);
+        var segmenti = new List<SegmentoOsnap>();
+        void Linea(IReadOnlyList<PointD> pts, bool chiusa, FonteOsnap fonte)
+        {
+            int n = pts.Count;
+            for (int i = 0; i + 1 < n || (chiusa && i < n && n > 2); i++)
+            {
+                var a = pts[i]; var b = pts[(i + 1) % n];
+                if (Math.Max(a.X, b.X) < area.MinX || Math.Min(a.X, b.X) > area.MaxX || Math.Max(a.Y, b.Y) < area.MinY || Math.Min(a.Y, b.Y) > area.MaxY) continue;
+                var (e1, n1) = Crs.ToUtm(zona, a.Y, a.X); var (e2, n2) = Crs.ToUtm(zona, b.Y, b.X);
+                if (Math.Abs(e1 - e2) + Math.Abs(n1 - n2) > 1e-4) segmenti.Add(new SegmentoOsnap(e1, n1, e2, n2, fonte));
+                if (i + 1 >= n) break;
+            }
+        }
         foreach (var g in _map.Cxf)
             if (g.Ingombro.Intersects(area))
-                foreach (var r in g.Bordi) foreach (var q in r) if (q.X >= area.MinX && q.X <= area.MaxX && q.Y >= area.MinY && q.Y <= area.MaxY) Add(q.Y, q.X);
-        if (_map.RilievoDxf is { } rd) foreach (var v in rd.Vertici()) Add(v.Y, v.X);
+            {
+                foreach (var r in g.Bordi) { Linea(r, true, FonteOsnap.Cxf); foreach (var q in r) if (q.X >= area.MinX && q.X <= area.MaxX && q.Y >= area.MinY && q.Y <= area.MaxY) Add(q.Y, q.X); }
+                foreach (var l in g.Linee) Linea(l, false, FonteOsnap.Cxf);
+            }
+        if (_map.RilievoDxf is { } rd)
+        {
+            foreach (var v in rd.Vertici()) Add(v.Y, v.X);
+            foreach (var l in rd.Linee) Linea(l.Punti, l.Chiusa, FonteOsnap.Rilievo);
+        }
         if (_map.ScalaVideo <= 5000)
         {
             try
             {
                 var feats = await AppServices.Ade.GetFeaturesAsync("CP:CadastralParcel", area, CancellationToken.None);
-                foreach (var f in feats) foreach (var poly in f.Polygons) foreach (var r in poly.Rings) foreach (var q in r) Add(q.Y, q.X);
+                foreach (var f in feats) foreach (var poly in f.Polygons) foreach (var r in poly.Rings) { Linea(r, true, FonteOsnap.Mappa); foreach (var q in r) Add(q.Y, q.X); }
             }
             catch (Exception ex) when (ex is IOException or System.Net.Http.HttpRequestException or TaskCanceledException or GmlParser.WfsException) { CrashLog.Write(ex); }
         }
         _bboxAggancio = area;
         _map.VerticiAggancio = lista;
+        _map.SegmentiOsnap = segmenti;
     }
 
     private void FineMisura(bool cancella = false)
@@ -3716,6 +3746,9 @@ public sealed partial class MainWindow : Window
         _pfVisibili.Clear();
         _pfVisibili.AddRange(voci.Where(v => v.Cxf != null || (S.MostraTaf && v.Taf?.Lat != null)));
         _map.PixelSchermoMm = Math.Clamp(S.PixelSchermoMm, 0.1, 0.6);
+        _map.InPresa ??= () => _presa != null || _appoggio != null || _cattura != null;
+        _map.ModiOsnap = (ModoOsnap)S.OsnapModi;
+        _map.FontiOsnap = (FonteOsnap)S.OsnapFonti;
         _map.SimboloFiduciale = S.SimboloFiduciale;
         _map.DimensioneFiduciale = S.DimensioneFiduciale;
         _map.Fiduciali = _pfVisibili.Select(v => v.Cxf != null ? (v.Nome, v.Cxf.Lat, v.Cxf.Lon, false) : (v.Nome, v.Taf!.Lat!.Value, v.Taf.Lon!.Value, true)).ToList();

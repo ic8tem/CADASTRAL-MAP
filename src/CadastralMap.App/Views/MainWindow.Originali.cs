@@ -31,7 +31,7 @@ public sealed partial class MainWindow
         var presa = new TaskCompletionSource<(double E, double N)?>();
         _presa = presa;
         _presaSpigolo = spigolo;
-        if (spigolo) await AggiornaVerticiAggancio(true);
+        if (spigolo) { _map.AgganciaMappa = true; _map.PuntoPrecedente = null; await AggiornaVerticiAggancio(true); }
         // nel frattempo la presa può essere stata annullata (Esc, Interrompi, Esci dal confronto)
         if (_presa != presa) return await presa.Task;
         _searchStatus.Text = messaggio + " (Esc o \"Interrompi\" per finire)";
@@ -46,6 +46,7 @@ public sealed partial class MainWindow
         var p = _presa;
         _presa = null;
         _map.Cursor = Cursor.Default;
+        _map.AgganciaMappa = _map.MisuraAttiva && S.AgganciaMappa;
         _bandaInterrompi.IsVisible = false;
         AggiornaBandaImpianto();
         p?.TrySetResult(null);
@@ -58,15 +59,8 @@ public sealed partial class MainWindow
         _map.Cursor = Cursor.Default;
         _bandaInterrompi.IsVisible = false;
         AggiornaBandaImpianto();
-        if (_presaSpigolo && _map.VerticiAggancio.Count > 0)
-        {
-            double tol = 12 * _map.View.Mpp, best = tol * tol;
-            foreach (var v in _map.VerticiAggancio)
-            {
-                double d = (v.E - e) * (v.E - e) + (v.N - n) * (v.N - n);
-                if (d < best) { best = d; (e, n) = (v.E, v.N); }
-            }
-        }
+        if (_presaSpigolo && _map.Osnap(_map.SchermoDaUtm(e, n)) is { } os) (e, n) = (os.E, os.N);
+        _map.AgganciaMappa = _map.MisuraAttiva && S.AgganciaMappa;
         p.TrySetResult((e, n));
         return Task.CompletedTask;
     }

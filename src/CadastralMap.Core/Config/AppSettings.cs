@@ -189,6 +189,10 @@ public sealed class AppSettings
     public List<Preferito> Preferiti { get; set; } = new();
     /// <summary>Misura: aggancio ai vertici della mappa catastale (facoltativo).</summary>
     public bool AgganciaMappa { get; set; }
+    /// <summary>Modi dell'osnap (vertici, punti medi, intersezioni, linea, fiduciali, perpendicolare).</summary>
+    public int OsnapModi { get; set; } = 63;
+    /// <summary>Fonti dell'osnap: 1 mappa dell'Agenzia, 2 CXF, 4 rilievo.</summary>
+    public int OsnapFonti { get; set; } = 7;
     public bool DxfUsaCxf { get; set; } = true;
     /// <summary>Cartella con i PDF delle monografie dei punti fiduciali (es. B696-0040-12.pdf).</summary>
     public string? CartellaMonografie { get; set; }

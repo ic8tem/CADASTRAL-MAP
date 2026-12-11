@@ -1238,5 +1238,27 @@ Console.WriteLine("== Corpi di fabbrica di una particella");
           best == null ? "nessuna" : $"E {best.E:0.0} N {best.N:0.0} rapporto {best.Rapporto:0.000} coincidenza {best.Coincidenza:P0}");
 }
 
+// ---------------------------------------------------------------- osnap
+{
+    var segs = new List<SegmentoOsnap>
+    {
+        new(0, 0, 10, 0, FonteOsnap.Mappa), new(5, -5, 5, 5, FonteOsnap.Cxf), new(20, 0, 20, 10, FonteOsnap.Rilievo),
+    };
+    var fids = new List<(double, double)> { (30, 30) };
+    var v = Osnap.Cerca(segs, fids, 9.7, 0.2, 1, ModoOsnap.Tutti, FonteOsnap.Tutte);
+    var mi = Osnap.Cerca(segs, fids, 2.6, 0.3, 1, ModoOsnap.Tutti, FonteOsnap.Mappa);
+    var ix = Osnap.Cerca(segs, fids, 5.3, 0.4, 1, ModoOsnap.Tutti, FonteOsnap.Tutte);
+    var vi = Osnap.Cerca(segs, fids, 7.5, 0.4, 1, ModoOsnap.Tutti, FonteOsnap.Mappa);
+    var fi = Osnap.Cerca(segs, fids, 30.4, 29.8, 1, ModoOsnap.Tutti, FonteOsnap.Tutte);
+    var pe = Osnap.Cerca(segs, fids, 20.3, 4.2, 1, ModoOsnap.Perpendicolare, FonteOsnap.Tutte, (15, 4));
+    var no = Osnap.Cerca(segs, fids, 20.3, 4.2, 1, ModoOsnap.Tutti, FonteOsnap.Mappa);
+    Check("Osnap: vertice, intersezione, sulla linea, fiduciale, perpendicolare, fonti",
+        v is { Modo: ModoOsnap.Vertice, E: 10, N: 0 } && ix is { Modo: ModoOsnap.Intersezione, E: 5, N: 0 } && vi is { Modo: ModoOsnap.Vicino } && Math.Abs(vi.E - 7.5) < 1e-9 && vi.N == 0
+        && fi is { Modo: ModoOsnap.Fiduciale } && pe is { Modo: ModoOsnap.Perpendicolare, E: 20, N: 4 } && no == null && mi == null,
+        $"{v?.Modo} {ix?.Modo} {vi?.Modo} {fi?.Modo} {pe?.Modo} {no?.Modo} {mi?.Modo}");
+    var md = Osnap.Cerca(segs, fids, 2.6, 0.3, 3, ModoOsnap.Tutti, FonteOsnap.Mappa);
+    Check("Osnap: punto medio preferito alla linea", md is { Modo: ModoOsnap.PuntoMedio, E: 5, N: 0 } || md is { Modo: ModoOsnap.Intersezione }, md?.Modo.ToString() ?? "");
+}
+
 Console.WriteLine($"\nEsito: {ok} OK, {fail} FALLITI");
 return fail == 0 ? 0 : 1;

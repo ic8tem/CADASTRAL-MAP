@@ -101,6 +101,68 @@ public sealed partial class MapControl : Control
     public List<(double E, double N)> VerticiAggancio { get; set; } = new();
     /// <summary>Aggancio sotto il cursore: 1 = primo punto (chiude l'area), 2 = vertice della mappa.</summary>
     private (double E, double N, int Tipo)? _aggancio;
+    /// <summary>Lati per l'osnap (mappa dell'Agenzia, CXF, rilievo) in UTM del fuso della vista.</summary>
+    public List<SegmentoOsnap> SegmentiOsnap { get; set; } = new();
+    public ModoOsnap ModiOsnap { get; set; } = ModoOsnap.Tutti;
+    public FonteOsnap FontiOsnap { get; set; } = FonteOsnap.Tutte;
+    /// <summary>Vero quando si sta prendendo un punto (appoggi, riorientamento, sviluppi…): il segno dell'osnap segue il cursore.</summary>
+    public Func<bool>? InPresa { get; set; }
+    /// <summary>Punto precedente della presa in corso, per la perpendicolare.</summary>
+    public (double E, double N)? PuntoPrecedente { get; set; }
+    private PuntoOsnap? _osnapCorrente;
+
+    /// <summary>Osnap vicino al punto dello schermo (entro 12 pixel), con i modi e le fonti scelti.</summary>
+    public PuntoOsnap? Osnap(Point pos, (double E, double N)? precedente = null)
+    {
+        if (!AgganciaMappa) return null;
+        var (ge, gn) = View.ToGround(pos.X, pos.Y);
+        double tol = 12 * View.Mpp;
+        var fid = new List<(double E, double N)>();
+        if (ModiOsnap.HasFlag(ModoOsnap.Fiduciale))
+            foreach (var f in Fiduciali)
+            {
+                var (fe, fn) = Crs.ToUtm(View.Zone, f.Lat, f.Lon);
+                if (Math.Abs(fe - ge) <= tol && Math.Abs(fn - gn) <= tol) fid.Add((fe, fn));
+            }
+        var p = CadastralMap.Core.Geo.Osnap.Cerca(SegmentiOsnap, fid, ge, gn, tol, ModiOsnap, FontiOsnap, precedente ?? PuntoPrecedente);
+        if (p != null || SegmentiOsnap.Count > 0) return p;
+        // senza lati (ancora da scaricare) restano i vertici
+        double best = tol * tol; (double E, double N)? b = null;
+        foreach (var v in VerticiAggancio)
+        {
+            double d = (v.E - ge) * (v.E - ge) + (v.N - gn) * (v.N - gn);
+            if (d < best) { best = d; b = v; }
+        }
+        return b is { } q ? new PuntoOsnap(q.E, q.N, ModoOsnap.Vertice, FonteOsnap.Nessuna) : null;
+    }
+
+    private void DrawOsnap(DrawingContext ctx)
+    {
+        if (_osnapCorrente is not { } o) return;
+        var (x, y) = View.ToScreen(o.E, o.N);
+        var c = new Point(x, y);
+        var col = o.Modo == ModoOsnap.Fiduciale ? Color.FromRgb(0xE0, 0x20, 0x20) : Color.FromRgb(0x00, 0xA0, 0x30);
+        var pen = new Pen(new SolidColorBrush(col), 2.5);
+        const double r = 7;
+        switch (o.Modo)
+        {
+            case ModoOsnap.Vertice: ctx.DrawRectangle(null, pen, new Rect(x - r, y - r, 2 * r, 2 * r)); break;
+            case ModoOsnap.PuntoMedio:
+                ctx.DrawLine(pen, new Point(x, y - r), new Point(x + r, y + r)); ctx.DrawLine(pen, new Point(x + r, y + r), new Point(x - r, y + r)); ctx.DrawLine(pen, new Point(x - r, y + r), new Point(x, y - r)); break;
+            case ModoOsnap.Intersezione: ctx.DrawLine(pen, new Point(x - r, y - r), new Point(x + r, y + r)); ctx.DrawLine(pen, new Point(x - r, y + r), new Point(x + r, y - r)); break;
+            case ModoOsnap.Vicino:
+                ctx.DrawLine(pen, new Point(x - r, y - r), new Point(x + r, y - r)); ctx.DrawLine(pen, new Point(x + r, y - r), new Point(x - r, y + r));
+                ctx.DrawLine(pen, new Point(x - r, y + r), new Point(x + r, y + r)); ctx.DrawLine(pen, new Point(x + r, y + r), new Point(x - r, y - r)); break;
+            case ModoOsnap.Perpendicolare:
+                ctx.DrawLine(pen, new Point(x - r, y + r), new Point(x + r, y + r)); ctx.DrawLine(pen, new Point(x - r, y + r), new Point(x - r, y - r));
+                ctx.DrawLine(pen, new Point(x - r, y), new Point(x, y)); ctx.DrawLine(pen, new Point(x, y), new Point(x, y + r)); break;
+            default: ctx.DrawEllipse(null, pen, c, r + 1, r + 1); break;
+        }
+        var ft = new FormattedText(CadastralMap.Core.Geo.Osnap.Descrivi(o), CultureInfo.CurrentCulture, FlowDirection.LeftToRight, new Typeface("Segoe UI, Inter, sans-serif"), 11, Brushes.Black);
+        var tp = new Point(x + 12, y + 10);
+        ctx.FillRectangle(new SolidColorBrush(Color.FromArgb(0xE0, 0xFF, 0xFF, 0xE0)), new Rect(tp.X - 3, tp.Y - 1, ft.Width + 6, ft.Height + 2), 3);
+        ctx.DrawText(ft, tp);
+    }
 
     /// <summary>Punto agganciato vicino al punto dello schermo (entro 12 pixel), se c'è.</summary>
     public (double E, double N, int Tipo)? Aggancio(Point pos)
@@ -110,18 +172,8 @@ public sealed partial class MapControl : Control
             var (x0, y0) = View.ToScreen(Misura[0].E, Misura[0].N);
             if (Math.Abs(x0 - pos.X) <= 12 && Math.Abs(y0 - pos.Y) <= 12) return (Misura[0].E, Misura[0].N, 1);
         }
-        if (!AgganciaMappa || VerticiAggancio.Count == 0) return null;
-        var (ge, gn) = View.ToGround(pos.X, pos.Y);
-        double tol = 12 * View.Mpp, best = tol * tol;
-        (double E, double N)? b = null;
-        foreach (var v in VerticiAggancio)
-        {
-            double dx = v.E - ge, dy = v.N - gn;
-            if (Math.Abs(dx) > tol || Math.Abs(dy) > tol) continue;
-            double d = dx * dx + dy * dy;
-            if (d < best) { best = d; b = v; }
-        }
-        return b is { } q ? (q.E, q.N, 2) : null;
+        var o = Osnap(pos, Misura.Count > 0 ? Misura[^1] : null);
+        return o is { } q ? (q.E, q.N, 2) : null;
     }
 
     public Point SchermoDaUtm(double e, double n)
@@ -242,6 +294,7 @@ public sealed partial class MapControl : Control
             foreach (var (chiave, linee) in Evidenze)
                 if (chiave != "sviluppi" || (MostraOriginali && Originali.Count > 0)) ConStrato(ctx, chiave, () => DrawEvidenze(ctx, linee));
             DrawMisura(ctx);
+            DrawOsnap(ctx);
         }
     }
 
@@ -540,7 +593,7 @@ public sealed partial class MapControl : Control
     private void DrawMisura(DrawingContext ctx)
     {
         // segno di aggancio (osnap): quadrato verde sul vertice di mappa, cerchio blu sul primo punto per chiudere l'area
-        if (MisuraAttiva && _aggancio is { } ag)
+        if (MisuraAttiva && _aggancio is { Tipo: 1 } ag)
         {
             var (ax, ay) = View.ToScreen(ag.E, ag.N);
             if (ag.Tipo == 1) ctx.DrawEllipse(null, new Pen(new SolidColorBrush(Color.FromRgb(0x00, 0x60, 0xE0)), 2.5), new Point(ax, ay), 9, 9);
@@ -1049,9 +1102,16 @@ public sealed partial class MapControl : Control
         if (MisuraAttiva)
         {
             _aggancio = Aggancio(pos);
+            _osnapCorrente = _aggancio is { Tipo: 2 } ? Osnap(pos, Misura.Count > 0 ? Misura[^1] : null) : null;
             _cursoreMisura = _aggancio is { } a ? new Point(View.ToScreen(a.E, a.N).X, View.ToScreen(a.E, a.N).Y) : pos;
             InvalidateVisual();
         }
+        else if (InPresa?.Invoke() == true && AgganciaMappa)
+        {
+            _osnapCorrente = Osnap(pos);
+            InvalidateVisual();
+        }
+        else if (_osnapCorrente != null) { _osnapCorrente = null; InvalidateVisual(); }
     }
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
