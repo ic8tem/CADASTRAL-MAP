@@ -1254,7 +1254,7 @@ Console.WriteLine("== Corpi di fabbrica di una particella");
     var no = Osnap.Cerca(segs, fids, 20.3, 4.2, 1, ModoOsnap.Tutti, FonteOsnap.Mappa);
     Check("Osnap: vertice, intersezione, sulla linea, fiduciale, perpendicolare, fonti",
         v is { Modo: ModoOsnap.Vertice, E: 10, N: 0 } && ix is { Modo: ModoOsnap.Intersezione, E: 5, N: 0 } && vi is { Modo: ModoOsnap.Vicino } && Math.Abs(vi.E - 7.5) < 1e-9 && vi.N == 0
-        && fi is { Modo: ModoOsnap.Fiduciale } && pe is { Modo: ModoOsnap.Perpendicolare, E: 20, N: 4 } && no == null && mi == null,
+        && fi is { Modo: ModoOsnap.Fiduciale } && pe is { Modo: ModoOsnap.Perpendicolare, E: 20, N: 4 } && no == null && mi is { Modo: ModoOsnap.Vicino },
         $"{v?.Modo} {ix?.Modo} {vi?.Modo} {fi?.Modo} {pe?.Modo} {no?.Modo} {mi?.Modo}");
     var md = Osnap.Cerca(segs, fids, 2.6, 0.3, 3, ModoOsnap.Tutti, FonteOsnap.Mappa);
     Check("Osnap: punto medio preferito alla linea", md is { Modo: ModoOsnap.PuntoMedio, E: 5, N: 0 } || md is { Modo: ModoOsnap.Intersezione }, md?.Modo.ToString() ?? "");

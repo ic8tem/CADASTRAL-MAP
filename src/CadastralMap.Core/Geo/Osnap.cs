@@ -55,10 +55,13 @@ public static class Osnap
         if (modi == ModoOsnap.Nessuno) return null;
         double t2 = tol * tol;
         PuntoOsnap? best = null; double bd = double.MaxValue;
+        // a parità di posizione vale il modo più significativo: fiduciale, vertice, intersezione, punto medio, perpendicolare, linea
+        static int Rango(ModoOsnap m) => m switch { ModoOsnap.Fiduciale => 0, ModoOsnap.Vertice => 1, ModoOsnap.Intersezione => 2, ModoOsnap.PuntoMedio => 3, ModoOsnap.Perpendicolare => 4, _ => 5 };
         void Prova(double x, double y, ModoOsnap m, FonteOsnap f)
         {
             double d = (x - e) * (x - e) + (y - n) * (y - n);
-            if (d <= t2 && d < bd) { bd = d; best = new PuntoOsnap(x, y, m, f); }
+            if (d > t2) return;
+            if (d < bd - 1e-9 || (d <= bd + 1e-9 && best != null && Rango(m) < Rango(best.Modo))) { bd = d; best = new PuntoOsnap(x, y, m, f); }
         }
         if (modi.HasFlag(ModoOsnap.Fiduciale)) foreach (var (x, y) in fiduciali) Prova(x, y, ModoOsnap.Fiduciale, FonteOsnap.Nessuna);
 
