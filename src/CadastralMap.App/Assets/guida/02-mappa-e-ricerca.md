@@ -62,3 +62,11 @@ Il cursore **Catasto** regola la trasparenza della mappa catastale sopra l'ortof
 Il pulsante **Strati** apre il pannello dei layer: per ogni strato (foto di fondo, mappa catastale, originali d'impianto, DEM, fogli CXF, punti fiduciali, rilievo sui fiduciali, rilievo DXF/DWG, frazionamento, misure) una casella per vederlo o nasconderlo e un cursore per l'opacità. Le modifiche si vedono subito e restano alla riapertura del programma. **Ripristina** torna a tutti gli strati visibili con l'opacità di partenza.
 
 Il pannello vale per la mappa a video: cosa finisce nel PDF e nel DXF si sceglie con le caselle del pannello di esportazione. Le immagini Esri non vengono salvate né conservate dal programma.
+
+## Attese dell'Agenzia
+Il servizio dell'Agenzia a volte è lento. Nella barra in basso un cronometro mostra da quanto si aspetta; dopo 5 secondi compare **Interrompi**, che smette di aspettare: il programma continua con i dati che ha e, se c'è, con la copia del comune sul computer. Quando un'attesa di almeno 30 secondi finisce, una notifica in alto a destra lo segnala.
+
+Con **Copia sul computer…** si salvano particelle e fogli di un comune. Con l'opzione **Usa per prima la copia del comune sul computer** (Opzioni → Generale, attiva di partenza) ricerca, clic sulla mappa, CXF e frazionamento usano la copia senza aspettare l'Agenzia, quando copre la zona; la mappa a video resta quella online. Rifai la copia ogni tanto per avere le ultime variazioni.
+
+## Scala a video
+Un clic sulla scala nella barra in basso permette di scriverla (per esempio 1000). Per farla corrispondere a un righello sullo schermo, tara la dimensione del pixel in Opzioni → Generale.

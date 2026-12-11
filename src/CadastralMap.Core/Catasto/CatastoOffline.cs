@@ -107,6 +107,21 @@ public sealed class CatastoOffline
     }
 
     /// <summary>Elementi salvati che toccano l'area (come il WFS: CP:CadastralParcel o CP:CadastralZoning); null se nessun comune salvato copre l'area.</summary>
+    /// <summary>
+    /// Come <see cref="Cerca"/>, ma solo se il centro dell'area cade dentro un foglio di un comune salvato (la copia lo copre davvero);
+    /// altrimenti null, e si usa il servizio online.
+    /// </summary>
+    public List<CadFeature>? CercaSeCoperta(string typeName, BBox lonLat)
+    {
+        var c = lonLat.Center;
+        foreach (var cod in Comuni)
+        {
+            var (_, f) = Carica(cod);
+            if (f.Any(z => z.Bounds.Contains(c.X, c.Y) && z.Contains(c.X, c.Y))) return Cerca(typeName, lonLat);
+        }
+        return null;
+    }
+
     public List<CadFeature>? Cerca(string typeName, BBox lonLat)
     {
         bool fogli = typeName.Contains("Zoning", StringComparison.OrdinalIgnoreCase);

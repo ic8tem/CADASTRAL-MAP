@@ -127,6 +127,11 @@ public sealed class OptionsWindow : Window
         r3.Children.Add(load); r3.Children.Add(remove);
         p.Children.Add(gridPath); p.Children.Add(r3);
 
+        var pref = new CheckBox { Content = "Usa per prima la copia del comune sul computer, senza aspettare l'Agenzia (se il comune è salvato)", IsChecked = S.PreferisciCopiaOffline };
+        pref.IsCheckedChanged += (_, _) => S.PreferisciCopiaOffline = pref.IsChecked == true;
+        p.Children.Add(pref);
+        p.Children.Add(Note("Vale per particelle e fogli (ricerca, clic sulla mappa, CXF, frazionamento); la mappa a video resta quella online. La copia si fa da \"Copia sul computer…\": rifalla ogni tanto per avere le ultime variazioni."));
+
         p.Children.Add(H("Cartografia catastale a video"));
         var op = new Slider { Minimum = 0, Maximum = 100, Value = S.OpacitaCatastoPercento, Width = 260 };
         op.PropertyChanged += (_, e) => { if (e.Property == Slider.ValueProperty) S.OpacitaCatastoPercento = (int)op.Value; };
@@ -172,6 +177,23 @@ public sealed class OptionsWindow : Window
         var who = new TextBox { Text = S.RedattoDa, Width = 420, Watermark = "Nome e cognome – lascia vuoto per non stamparlo" };
         who.TextChanged += (_, _) => S.RedattoDa = who.Text ?? "";
         p.Children.Add(who);
+        p.Children.Add(H("Intestazione (studio, tecnico, albo – una o più righe)"));
+        var inte = new TextBox { Text = S.CartiglioIntestazione, Width = 420, Height = 70, AcceptsReturn = true, TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+        inte.TextChanged += (_, _) => S.CartiglioIntestazione = inte.Text ?? "";
+        p.Children.Add(inte);
+        TextBox Campo(string valore, string segnaposto, Action<string> salva)
+        {
+            var t = new TextBox { Text = valore, Width = 420, Watermark = segnaposto };
+            t.TextChanged += (_, _) => salva(t.Text ?? "");
+            return t;
+        }
+        p.Children.Add(H("Committente, pratica e note (restano finché non li cambi)"));
+        p.Children.Add(Campo(S.CartiglioCommittente, "Committente – vuoto per non stamparlo", v => S.CartiglioCommittente = v));
+        p.Children.Add(Campo(S.CartiglioPratica, "Numero o nome della pratica", v => S.CartiglioPratica = v));
+        p.Children.Add(Campo(S.CartiglioNote, "Note", v => S.CartiglioNote = v));
+        var leg = new CheckBox { Content = "Legenda degli elementi presenti nella tavola", IsChecked = S.CartiglioLegenda };
+        leg.IsCheckedChanged += (_, _) => S.CartiglioLegenda = leg.IsChecked == true;
+        p.Children.Add(leg);
         p.Children.Add(H("Posizione"));
         var corner = new ComboBox { Width = 220 };
         foreach (var t in new[] { "In basso a destra", "In basso a sinistra", "In alto a destra", "In alto a sinistra" }) corner.Items.Add(t);

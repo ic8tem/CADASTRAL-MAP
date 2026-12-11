@@ -46,6 +46,16 @@ public sealed class HttpFetcher
         return l.Count == 0 ? (0, TimeSpan.Zero) : (l.Count, DateTime.UtcNow - l.Min(v => v.Inizio));
     }
 
+    private static CancellationTokenSource _interruzione = new();
+
+    /// <summary>Interrompe tutte le richieste in corso (pulsante "Interrompi" della barra in basso): chi aspettava riceve un annullamento.</summary>
+    public static void InterrompiTutto()
+    {
+        var vecchia = Interlocked.Exchange(ref _interruzione, new CancellationTokenSource());
+        try { vecchia.Cancel(); } catch (AggregateException) { }
+        Log?.Invoke("Attese interrotte dall'utente");
+    }
+
     /// <summary>Registro facoltativo delle richieste (url, esito, byte, durata).</summary>
     public static Action<string>? Log { get; set; }
 
@@ -55,6 +65,8 @@ public sealed class HttpFetcher
     /// <summary>Scarica con fino a <paramref name="attempts"/> tentativi (attese 1, 2, 4, 8 s).</summary>
     public async Task<byte[]> GetBytesAsync(string url, CancellationToken ct, int attempts = 4, Action<TimeSpan, bool>? report = null)
     {
+        using var conInterruzione = CancellationTokenSource.CreateLinkedTokenSource(ct, _interruzione.Token);
+        ct = conInterruzione.Token;
         Exception? last = null;
         for (int i = 0; i < attempts; i++)
         {
@@ -159,6 +171,17 @@ public sealed class AdeClient
     public async Task<List<CadFeature>> GetFeaturesAsync(string typeName, BBox lonLat, CancellationToken ct,
         Func<CadFeature, bool>? stop = null, IProgress<string>? progress = null, bool bypassCache = false, int maxPages = 200)
     {
+        // copia del comune sul computer da usare per prima (più veloce dell'Agenzia), se copre l'area
+        if (!bypassCache && Preferita != null)
+        {
+            List<CadFeature>? pr = null;
+            try { pr = Preferita(typeName, lonLat); } catch { }
+            if (pr is { Count: > 0 })
+            {
+                PreferitaUsata?.Invoke();
+                return pr;
+            }
+        }
         try { return await GetFeaturesSuddivisoAsync(typeName, lonLat, ct, stop, progress, bypassCache, maxPages, 0); }
         catch (Exception ex) when (!ct.IsCancellationRequested && Riserva != null && ex is IOException or HttpRequestException or TaskCanceledException or GmlParser.WfsException)
         {
@@ -208,6 +231,10 @@ public sealed class AdeClient
 
     /// <summary>Copia sul computer da usare quando il WFS non risponde (null se non copre l'area).</summary>
     public Func<string, BBox, List<CadFeature>?>? Riserva { get; set; }
+    /// <summary>Copia sul computer da usare prima del servizio online (null se non copre l'area o se non va usata).</summary>
+    public Func<string, BBox, List<CadFeature>?>? Preferita { get; set; }
+    /// <summary>Avvisa che i dati vengono dalla copia sul computer usata per prima.</summary>
+    public event Action? PreferitaUsata;
     /// <summary>Avvisa che è stata usata la copia sul computer.</summary>
     public event Action? RiservaUsata;
 

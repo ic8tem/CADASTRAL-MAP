@@ -25,6 +25,27 @@ public sealed class CorrezioneOriginale
 }
 
 /// <summary>Stato di uno strato della mappa nel pannello dei layer.</summary>
+/// <summary>
+/// Sviluppo di un originale d'impianto rimesso al suo posto: riquadro dell'immagine originale (pixel del JPG) e posizione
+/// dei suoi spigoli sulla mappa (gradi ETRS89), ricavata da punti di appoggio.
+/// </summary>
+public sealed class SviluppoApplicato
+{
+    public string NomeMappa { get; set; } = "";
+    public int X0 { get; set; }
+    public int Y0 { get; set; }
+    public int X1 { get; set; }
+    public int Y1 { get; set; }
+    public double TLLat { get; set; }
+    public double TLLon { get; set; }
+    public double TRLat { get; set; }
+    public double TRLon { get; set; }
+    public double BLLat { get; set; }
+    public double BLLon { get; set; }
+    /// <summary>Descrizione dell'appoggio (punti, scala, scarti).</summary>
+    public string? Nota { get; set; }
+}
+
 public sealed class StatoStrato
 {
     public bool Visibile { get; set; } = true;
@@ -111,12 +132,21 @@ public sealed class AppSettings
     /// <summary>Mostra la foto dentro le particelle (riempimento crema reso trasparente).</summary>
     public bool FotoSottoParticelle { get; set; } = true;
     public string RedattoDa { get; set; } = "";
+    /// <summary>Intestazione del cartiglio (studio, tecnico, albo…), una o più righe.</summary>
+    public string CartiglioIntestazione { get; set; } = "";
+    public string CartiglioCommittente { get; set; } = "";
+    public string CartiglioPratica { get; set; } = "";
+    public string CartiglioNote { get; set; } = "";
+    /// <summary>Legenda degli elementi presenti nella tavola, in fondo al cartiglio.</summary>
+    public bool CartiglioLegenda { get; set; } = true;
     public bool CartiglioAttivo { get; set; } = true;
     public AngoloCartiglio AngoloCartiglio { get; set; } = AngoloCartiglio.BassoDestra;
     public bool CartiglioSemitrasparente { get; set; } = false;
     public string? GrigliatoRoma40 { get; set; }
     /// <summary>L'avviso sul grigliato Roma40 per i fogli in Gauss-Boaga è già stato mostrato.</summary>
     public bool AvvisoGrigliatoMostrato { get; set; }
+    /// <summary>Sviluppi degli originali d'impianto rimessi al loro posto.</summary>
+    public List<SviluppoApplicato> SviluppiApplicati { get; set; } = new();
     /// <summary>La banda del confronto con l'impianto è stata chiusa con "Va bene, chiudi": resta nascosta finché non la si richiama da Impianto.</summary>
     public bool BandaImpiantoChiusa { get; set; }
     /// <summary>Simbolo dei punti fiduciali sulla mappa: triangolo, cerchio, rombo o quadrato.</summary>
@@ -193,6 +223,8 @@ public sealed class AppSettings
     public Dictionary<string, string> OriginiCassini { get; set; } = new();
     /// <summary>Usa la copia sul computer quando il WFS dell'Agenzia non risponde.</summary>
     public bool UsaCopiaOffline { get; set; } = true;
+    /// <summary>Usa la copia del comune sul computer per prima, senza aspettare l'Agenzia (la mappa a video resta online).</summary>
+    public bool PreferisciCopiaOffline { get; set; } = true;
 
     [JsonIgnore]
     public StyleSet Stile => Stili.FirstOrDefault(s => s.Nome == StileAttivo) ?? Stili.FirstOrDefault() ?? StyleSet.Predefinito();

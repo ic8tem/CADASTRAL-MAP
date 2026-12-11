@@ -16,8 +16,18 @@ public sealed class PdfWriter
     private readonly List<(string Name, int Obj)> _images = new();
     private readonly Dictionary<string, (string Name, int Obj)> _gstates = new();
     private readonly StringBuilder _content = new();
-    public double WidthPt { get; }
-    public double HeightPt { get; }
+    private readonly Dictionary<string, string> _nomiLivelli = new();
+    public double WidthPt { get; private set; }
+    public double HeightPt { get; private set; }
+    private readonly List<(double W, double H, string Content)> _pagine = new();
+
+    /// <summary>Chiude la pagina corrente e ne apre una nuova (risorse in comune: font, immagini, livelli).</summary>
+    public void NuovaPagina(double widthPt, double heightPt)
+    {
+        _pagine.Add((WidthPt, HeightPt, _content.ToString()));
+        _content.Clear();
+        WidthPt = widthPt; HeightPt = heightPt;
+    }
     public string Title { get; set; } = "";
 
     public PdfWriter(double widthPt, double heightPt)
@@ -56,9 +66,12 @@ public sealed class PdfWriter
     /// <summary>Registra un livello (OCG) e restituisce il nome di risorsa da usare in BeginLayer.</summary>
     public string Layer(string nome)
     {
+        // un livello con lo stesso nome vale per tutte le pagine
+        if (_nomiLivelli.TryGetValue(nome, out var gia)) return gia;
         int id = Add($"<< /Type /OCG /Name {PdfString(nome)} >>");
         string res = "OC" + (_ocgs.Count + 1);
         _ocgs.Add((res, id));
+        _nomiLivelli[nome] = res;
         return res;
     }
 
@@ -184,7 +197,8 @@ public sealed class PdfWriter
 
     public void WriteTo(Stream output)
     {
-        int contentId = AddStream("/Filter /FlateDecode", Deflate(Encoding.Latin1.GetBytes(ToWinAnsi(_content.ToString()))));
+        var pagine = _pagine.Append((WidthPt, HeightPt, _content.ToString())).ToList();
+        var contenuti = pagine.Select(p => AddStream("/Filter /FlateDecode", Deflate(Encoding.Latin1.GetBytes(ToWinAnsi(p.Item3))))).ToList();
         var res = new StringBuilder("<< ");
         if (_fonts.Count > 0) res.Append("/Font << ").Append(string.Join(" ", _fonts.Select(f => $"/F{f.Value} {f.Value} 0 R"))).Append(" >> ");
         if (_images.Count > 0) res.Append("/XObject << ").Append(string.Join(" ", _images.Select(i => $"/{i.Name} {i.Obj} 0 R"))).Append(" >> ");
@@ -193,8 +207,11 @@ public sealed class PdfWriter
         res.Append(">>");
 
         int pagesId = Reserve();
-        int pageId = Add($"<< /Type /Page /Parent {pagesId} 0 R /MediaBox [0 0 {N(WidthPt)} {N(HeightPt)}] /Resources {res} /Contents {contentId} 0 R >>");
-        Set(pagesId, $"<< /Type /Pages /Kids [{pageId} 0 R] /Count 1 >>");
+        int resId = Add(res.ToString());
+        var kids = new List<int>();
+        for (int i = 0; i < pagine.Count; i++)
+            kids.Add(Add($"<< /Type /Page /Parent {pagesId} 0 R /MediaBox [0 0 {N(pagine[i].Item1)} {N(pagine[i].Item2)}] /Resources {resId} 0 R /Contents {contenuti[i]} 0 R >>"));
+        Set(pagesId, $"<< /Type /Pages /Kids [{string.Join(" ", kids.Select(k => $"{k} 0 R"))}] /Count {kids.Count} >>");
         string ocProps = "";
         if (_ocgs.Count > 0)
         {

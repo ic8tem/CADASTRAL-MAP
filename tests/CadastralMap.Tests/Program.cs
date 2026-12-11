@@ -1168,5 +1168,49 @@ Console.WriteLine("== Corpi di fabbrica di una particella");
     Check("Origine stimata: affidabile e riconoscibile", ec.OrigineAffidabile && AggancioComune.Stimata(ec.Origine!.Testo) && !AggancioComune.Stimata("+proj=cass +lat_0=40"));
 }
 
+// ---------------------------------------------------------------- proposta dei fiduciali per il rilievo
+{
+    // quattro fiduciali vicini tutti a Nord-Est e tre più lontani attorno: vanno scelti quelli che circondano la zona
+    var pfs = new List<(string, double, double)>
+    {
+        ("A", 100, 100), ("B", 120, 90), ("C", 90, 130), ("D", 140, 140),
+        ("N", 0, 400), ("SO", -350, -250), ("SE", 350, -250),
+    };
+    var pr = SceltaFiduciali.Proponi(pfs, 0, 0);
+    var sc3 = pr.Where(p => p.Scelto).Select(p => p.Nome).OrderBy(x => x).ToList();
+    Check("Fiduciali: proposti tre che circondano la zona", sc3.Count == 3 && SceltaFiduciali.VarcoMassimo(pr.Where(p => p.Scelto)) < 180, string.Join(",", sc3));
+    Check("Fiduciali: ordinati per distanza con direzione", pr[0].Nome == "A" && Math.Abs(pr.First(p => p.Nome == "N").Azimut) < 1e-9 && Math.Abs(pr.First(p => p.Nome == "SE").Azimut - 125.54) < 0.1);
+}
+
+// ---------------------------------------------------------------- KML / KMZ per Google Earth
+{
+    var anello = new List<(double, double)> { (40.55, 14.22), (40.55, 14.221), (40.551, 14.221), (40.551, 14.22) };
+    var cart = new List<CadastralMap.Core.Export.KmlExport.CartellaPoligoni>
+    {
+        new("Particelle", "ffd400", 1.5, "ffffff", 0, new List<CadastralMap.Core.Export.KmlExport.Poligono> { new("1010 & <x>", "B696_000200.1010", new List<IReadOnlyList<(double, double)>> { anello }) }),
+    };
+    var imm = new List<CadastralMap.Core.Export.KmlExport.Immagine> { new("Mappa", "files/catasto.png", new byte[] { 1, 2, 3 }, (40.55, 14.22), (40.55, 14.221), (40.551, 14.221), (40.551, 14.22)) };
+    var kml = CadastralMap.Core.Export.KmlExport.Kml("Prova", "descr", cart, new List<CadastralMap.Core.Export.KmlExport.Segnaposto> { new("PF01/0020", 40.5505, 14.2205, null) }, imm);
+    var xd = new System.Xml.XmlDocument(); xd.LoadXml(kml);
+    Check("KML: XML valido, poligono chiuso e testo protetto", kml.Contains("1010 &amp; &lt;x&gt;") && kml.Contains("14.22,40.55,0 14.221,40.55,0 14.221,40.551,0 14.22,40.551,0 14.22,40.55,0") && kml.Contains("<gx:LatLonQuad>"));
+    Check("KML: colore aabbggrr", CadastralMap.Core.Export.KmlExport.Colore("ff2020", 0.25) == "402020ff" && CadastralMap.Core.Export.KmlExport.Colore("00c0ff", 1) == "ffffc000");
+    using var zz = new System.IO.Compression.ZipArchive(new MemoryStream(CadastralMap.Core.Export.KmlExport.Kmz(kml, imm)));
+    Check("KMZ: doc.kml e immagini", zz.GetEntry("doc.kml") != null && zz.GetEntry("files/catasto.png")?.Length == 3);
+}
+
+// ---------------------------------------------------------------- PDF a più pagine
+{
+    var pw = new CadastralMap.Core.Export.PdfWriter(595, 842);
+    string l1 = pw.Layer("Fondo");
+    pw.Rect(10, 10, 50, 50); pw.Stroke();
+    pw.NuovaPagina(842, 595);
+    string l2 = pw.Layer("Fondo");
+    pw.Rect(20, 20, 50, 50); pw.Stroke();
+    using var msp = new MemoryStream(); pw.WriteTo(msp);
+    var txt = System.Text.Encoding.Latin1.GetString(msp.ToArray());
+    Check("PDF: due pagine con misure diverse e livello condiviso", txt.Contains("/Count 2") && txt.Contains("/MediaBox [0 0 595 842]") && txt.Contains("/MediaBox [0 0 842 595]") && l1 == l2
+          && System.Text.RegularExpressions.Regex.Matches(txt, "/Type /OCG").Count == 1);
+}
+
 Console.WriteLine($"\nEsito: {ok} OK, {fail} FALLITI");
 return fail == 0 ? 0 : 1;

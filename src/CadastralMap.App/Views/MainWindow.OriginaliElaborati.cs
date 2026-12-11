@@ -77,7 +77,7 @@ public sealed partial class MainWindow
         _map.Originali = _oiPosizionati.Select(x =>
             _oiElaborati.TryGetValue(x.Oi.NomeMappa, out var el) && File.Exists(el.Png)
                 ? new OiSullaMappa { File = el.Png, Nome = x.Map.Nome, W = el.W, H = el.H, TL = x.Map.TL, TR = x.Map.TR, BL = x.Map.BL }
-                : x.Map).ToList();
+                : x.Map).Concat(SviluppiSullaMappa()).ToList();
         _map.InvalidateVisual();
     }
 
@@ -236,12 +236,15 @@ public sealed partial class MainWindow
         _map.Evidenze["sviluppi"] = segni;
         _map.InvalidateVisual();
         if (righe.Count == 0) return;
-        await Dialogs.Info(this, "Sviluppi negli originali d'impianto",
+        var r = await Dialogs.Ask(this, "Sviluppi negli originali d'impianto",
             "Negli originali ci sono probabilmente degli sviluppi:\n" + string.Join("\n", righe) + "\n\n" +
             "Uno sviluppo è una parte del foglio ridisegnata a scala più grande (per esempio 1:1000 su un foglio 1:2000) in un riquadro, " +
             "di solito in uno spazio libero del foglio, come il mare. Non è nella sua posizione reale: non va confrontato con la mappa né usato per riorientare. " +
-            "Con «Originali ritagliati sul bordo del foglio» acceso resta fuori dalla mappa. Per vederlo al suo posto serve il foglio dello sviluppo " +
-            "(es. B696_00010Z), da caricare a parte se l'Agenzia lo fornisce.");
+            "Con «Originali ritagliati sul bordo del foglio» acceso resta fuori dalla mappa.\n\n" +
+            "Per rimetterlo al suo posto: «Applica uno sviluppo», poi 2-3 clic su punti riconoscibili dello sviluppo e gli stessi punti sulla mappa attuale " +
+            "(si ritrova anche in Impianto → Altri comandi).",
+            "Applica uno sviluppo…", "Più tardi");
+        if (r == "Applica uno sviluppo…") await ApplicaSviluppo();
     }
 
     /// <summary>Cancella le immagini elaborate non più usate.</summary>

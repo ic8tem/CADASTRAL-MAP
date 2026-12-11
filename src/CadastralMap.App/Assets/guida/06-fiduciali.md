@@ -16,3 +16,11 @@ Il file **DIS** contiene le distanze misurate tra coppie di fiduciali, con il lo
 
 ## Monografie
 La **monografia** descrive il punto (foto, posizione, schizzo). Dalla scheda del fiduciale si scarica il PDF dal servizio pubblico dell'Agenzia.
+
+## Strumenti sui fiduciali
+Dalla finestra **Fiduciali TAF** → **Strumenti…**:
+
+- **Confronto TAF / CXF (tabella)**: per ogni fiduciale disegnato nei CXF del comune, la distanza dalle coordinate ufficiali della TAF; coerente entro 1 m, da verificare fino a 10 m, anomalo oltre. La tabella si ordina e si esporta in CSV.
+- **Fiduciali per il rilievo delle particelle selezionate**: elenca i fiduciali più vicini al centro della zona selezionata con distanza e direzione, e propone i tre che la circondano meglio (collegati in verde sulla mappa). È una proposta geometrica: verifica con le monografie che i punti esistano e siano utilizzabili.
+
+Nella scheda di un fiduciale (clic sul simbolo) ci sono anche i fiduciali più vicini con distanza e direzione, e **Salva scheda PDF…** per stamparla.
