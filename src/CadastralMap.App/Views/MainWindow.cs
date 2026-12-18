@@ -475,7 +475,7 @@ public sealed partial class MainWindow : Window
         scaleRow.Children.Add(_scaleBox);
         scaleRow.Children.Add(_scalePresets);
 
-        var exp = new Expander { Header = "Contenuto ed esportazione DXF", HorizontalAlignment = HorizontalAlignment.Stretch };
+        var exp = new Expander { Header = "Contenuto, originali ed esportazione", HorizontalAlignment = HorizontalAlignment.Stretch };
         var expPanel = new StackPanel { Spacing = 4 };
         foreach (var c in new[] { _chkFondo, _chkVest, _chkNum, _chkCroc, _chkCart }) { c.FontSize = 12; expPanel.Children.Add(c); }
         var chkCxfMappa = _chkCxfMappa;
@@ -550,7 +550,8 @@ public sealed partial class MainWindow : Window
         var bOi = new Button { Content = "Originali d'impianto…", FontSize = 12, HorizontalAlignment = HorizontalAlignment.Stretch };
         ToolTip.SetTip(bOi, "Mappe storiche dell'impianto (JPG + JGW dell'Agenzia): caricarle, vederle, nasconderle");
         bOi.Click += (_, _) => _ = GestisciOriginali();
-        expPanel.Children.Add(ConAiuto(bOi, "Originali d'impianto"));
+        var wOi = ConAiuto(bOi, "Originali d'impianto");
+        expPanel.Children.Add(wOi);
         var bRil = new Button { Content = "Rilievo sui punti fiduciali (CSV, Pregeo)…", FontSize = 12, HorizontalAlignment = HorizontalAlignment.Stretch };
         ToolTip.SetTip(bRil, "Rototraslazione ai minimi quadrati di un rilievo sui fiduciali della TAF: CSV (nome;x;y;z;note) o libretto Pregeo (.dat, PDF di Pregeo)");
         bRil.Click += (_, _) => _ = RilievoSuFiduciali();
@@ -559,7 +560,30 @@ public sealed partial class MainWindow : Window
         bTaf.Click += (_, _) => _ = GestisciTaf();
         expPanel.Children.Add(ConAiuto(bTaf, "Punti fiduciali"));
         expPanel.Children.Add(ConAiuto(bRil, "Rilievo sui punti fiduciali"));
-        exp.Content = expPanel;
+        // il pannello diviso in tre schede: Mappa, Originali d'impianto, Esportazione
+        var inOriginali = new HashSet<Control> { rigaOi, chkOiRitaglio, chkOiCarta, chkOiBianca, chkLinee, chkRosse, rigaCamp, wOi };
+        var inEsportazione = new HashSet<Control> { chkCxfDxf, _dxfVersion, _dxfOrigin, _dxfBaricentro, chkGeo, chkOiDxf };
+        var figli = expPanel.Children.ToList();
+        expPanel.Children.Clear();
+        var pMappa = new StackPanel { Spacing = 4, Margin = new Thickness(0, 6, 0, 0) };
+        var pOri = new StackPanel { Spacing = 4, Margin = new Thickness(0, 6, 0, 0) };
+        var pEsp = new StackPanel { Spacing = 4, Margin = new Thickness(0, 6, 0, 0) };
+        for (int i = 0; i < figli.Count; i++)
+        {
+            var c = figli[i];
+            // un'etichetta va nella scheda del controllo che la segue
+            var rif = c is TextBlock && i + 1 < figli.Count ? figli[i + 1] : c;
+            (inOriginali.Contains(rif) ? pOri : inEsportazione.Contains(rif) ? pEsp : pMappa).Children.Add(c);
+        }
+        exp.Content = new TabControl
+        {
+            ItemsSource = new[]
+            {
+                new TabItem { Header = "Mappa", FontSize = 13, Content = pMappa },
+                new TabItem { Header = "Originali", FontSize = 13, Content = pOri },
+                new TabItem { Header = "Esportazione", FontSize = 13, Content = pEsp },
+            },
+        };
 
         var btns = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), ColumnSpacing = 6 };
         btns.Children.Add(_btnPdf);
