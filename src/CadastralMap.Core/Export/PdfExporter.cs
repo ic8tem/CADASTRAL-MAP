@@ -198,6 +198,34 @@ public static class PdfExporter
             pdf.EndLayer();
         }
 
+        // ---- Misure
+        if (m.Misure.Count > 0)
+        {
+            var l = pdf.Layer("Misure");
+            pdf.BeginLayer(l);
+            pdf.Save();
+            pdf.StrokeColor("#E06000"); pdf.LineWidth(0.3 * PtPerMm); pdf.NoDash();
+            string fm = pdf.Font("Helvetica-Bold");
+            double szm = 2.2 * PtPerMm / 0.72;
+            foreach (var (punti, area, testo) in m.Misure)
+            {
+                if (punti.Count < 2) continue;
+                var p0 = P(punti[0]); pdf.MoveTo(p0.X, p0.Y);
+                foreach (var q in punti.Skip(1)) { var pq = P(q); pdf.LineTo(pq.X, pq.Y); }
+                if (area) pdf.LineTo(p0.X, p0.Y);
+                pdf.Stroke();
+                var pl = P(punti[^1]);
+                (double X, double Y) pos = area ? (punti.Average(q => P(q).X), punti.Average(q => P(q).Y)) : (pl.X, pl.Y);
+                double tw = PdfWriter.TextWidth("Helvetica-Bold", testo, szm);
+                pdf.Save(); pdf.SetGState(pdf.Opacity(0.85, 1)); pdf.FillColor("#FFFFFF");
+                pdf.Rect(pos.X - tw / 2 - 2, pos.Y - szm * 0.45, tw + 4, szm * 1.25); pdf.Fill(); pdf.Restore();
+                pdf.FillColor("#C05000");
+                pdf.Text(fm, "Helvetica-Bold", szm, pos.X - tw / 2, pos.Y - szm * 0.3, testo);
+            }
+            pdf.Restore();
+            pdf.EndLayer();
+        }
+
         // ---- Rilievo DXF orientato
         if (m.RilievoLinee.Count > 0 || m.Appoggi.Count > 0)
         {

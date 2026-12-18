@@ -76,4 +76,54 @@ public partial class MainWindow
             " È una proposta geometrica: controlla con le monografie che i punti siano esistenti e visibili, e le regole dell'Agenzia sul rilievo.",
             new[] { "Fiduciale", "Distanza (m)", "Direzione", "Proposta" }, righe).Show(this);
     }
+
+    /// <summary>Clic destro: fiduciali più vicini al punto, con distanza e direzione.</summary>
+    private void FiducialiVicini(double e, double n)
+    {
+        int z = _map.View.Zone;
+        var righe = _pfVisibili.Select(v => (v.Nome, La: v.Cxf?.Lat ?? v.Taf?.Lat, Lo: v.Cxf?.Lon ?? v.Taf?.Lon, Taf: v.Taf != null))
+            .Where(v => v.La != null && v.Lo != null)
+            .Select(v => { var (pe, pn) = Crs.ToUtm(z, v.La!.Value, v.Lo!.Value); return (v.Nome, D: Math.Sqrt((pe - e) * (pe - e) + (pn - n) * (pn - n)), Az: (Math.Atan2(pe - e, pn - n) * 180 / Math.PI + 360) % 360, v.Taf); })
+            .GroupBy(v => v.Nome).Select(g => g.First()).OrderBy(v => v.D).Take(12)
+            .Select(v => new[] { v.Nome, v.D.ToString("0", It), v.Az.ToString("0", It) + "°", v.Taf ? "TAF" : "CXF" }).ToList();
+        new TabellaWindow("Fiduciali vicini al punto", "Distanza in metri e direzione dal Nord in senso orario, dal punto cliccato sulla mappa.",
+            new[] { "Fiduciale", "Distanza (m)", "Direzione", "Da" }, righe).Show(this);
+    }
+
+    /// <summary>Clic destro: identifica la particella nel punto e ne mostra i dati.</summary>
+    private async Task DatiParticellaQui(double e, double n)
+    {
+        var (lat, lon) = Crs.FromUtm(_map.View.Zone, e, n);
+        _searchStatus.Text = "Identifico la particella…";
+        try
+        {
+            var (p, _) = await Task.Run(() => AppServices.Ade.IdentifyAsync(lon, lat, CancellationToken.None));
+            if (p == null) { _searchStatus.Text = "Nessuna particella in questo punto."; return; }
+            _searchStatus.Text = "";
+            await MostraDatiParticella(p);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { _searchStatus.Text = "Particella non identificata: " + ex.Message; }
+    }
+
+    /// <summary>TAF scaricate dal sito dell'Agenzia più vecchie di 30 giorni: si riscaricano da sole, in sottofondo.</summary>
+    private async Task AggiornaTafAutomatica()
+    {
+        if (!S.TafAutomatica) return;
+        var vecchie = S.Taf.Where(t => !string.IsNullOrEmpty(t.Ufficio) && t.Comuni.Count > 0 && (DateTime.Now - t.Aggiornata).TotalDays > 30).ToList();
+        int fatte = 0;
+        foreach (var t in vecchie)
+        {
+            try
+            {
+                var (nt, err) = await TafService.ScaricaAsync(t.Comuni[0]);
+                if (nt != null && err == null) fatte++;
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException) { CrashLog.Write(ex); }
+        }
+        if (fatte > 0)
+        {
+            AggiornaFiduciali();
+            _searchStatus.Text = $"TAF dei fiduciali aggiornata da sola ({fatte} {(fatte == 1 ? "provincia" : "province")}): era più vecchia di un mese.";
+        }
+    }
 }

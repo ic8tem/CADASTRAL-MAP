@@ -15,7 +15,7 @@ public partial class MainWindow
     private bool _svInPreparazione;
 
     private static string FileSviluppo(SviluppoApplicato sv, bool carta) =>
-        Path.Combine(CartellaElaborati, $"{sv.NomeMappa}_sv_{sv.X0}_{sv.Y0}_{sv.X1}_{sv.Y1}{(carta ? "_c" : "")}.png");
+        Path.Combine(CartellaElaborati, $"{sv.NomeMappa}_sv_{sv.X0}_{sv.Y0}_{sv.X1}_{sv.Y1}{(carta ? "_c" : "")}{(AppServices.Settings.OriginaliCartaBianca ? "_b" : "")}.png");
 
     private static OiSullaMappa ComeImmagine(SviluppoApplicato sv, string file) => new()
     {
@@ -71,11 +71,12 @@ public partial class MainWindow
         using (var c = new SkiaSharp.SKCanvas(dst))
             c.DrawBitmap(src, new SkiaSharp.SKRect(x0, y0, x1, y1), new SkiaSharp.SKRect(0, 0, info.Width, info.Height));
         var rgba = dst.Bytes;
-        ElaborazioneOi.ApplicaAlfa(rgba, null, carta);
+        if (carta || AppServices.Settings.OriginaliCartaBianca) { ElaborazioneOi.SbiancaCarta(rgba, info.Width, info.Height); ElaborazioneOi.AlfaDaBianco(rgba, null, carta); }
+        else ElaborazioneOi.ApplicaAlfa(rgba, null, false);
         Directory.CreateDirectory(Path.GetDirectoryName(png)!);
         using var img = SkiaSharp.SKImage.FromPixelCopy(info, rgba, info.RowBytes);
         using var data = img.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
-        string tmp = png + ".part";
+        string tmp = png + "." + Guid.NewGuid().ToString("N")[..8] + ".part";
         using (var fs = File.Create(tmp)) data.SaveTo(fs);
         File.Move(tmp, png, overwrite: true);
     }

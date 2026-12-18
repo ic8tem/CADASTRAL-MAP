@@ -174,7 +174,12 @@ public sealed partial class MainWindow : Window
         _map.PointerLeft += () => { _utmText.Text = "UTM  —"; _gbText.Text = "Gauss-Boaga  —"; };
         _map.GroundClicked += (e, n, ctrl) => _ = OnMapClick(e, n, ctrl);
         AppServices.Ade.RiservaUsata += () => Dispatcher.UIThread.Post(() =>
-            _statoText.Text = "Catasto: non risponde – dati dalla copia sul computer");
+        {
+            // Agenzia ferma: avviso ben visibile, per un minuto
+            _statoText.Text = "⚠ L'Agenzia non risponde: dati dalla copia del comune sul computer (possono non essere aggiornati)";
+            _statoText.Background = new SolidColorBrush(Color.FromRgb(0xFF, 0xE0, 0x60));
+            DispatcherTimer.RunOnce(() => _statoText.Background = null, TimeSpan.FromSeconds(60));
+        });
         AppServices.Ade.PreferitaUsata += () => Dispatcher.UIThread.Post(() =>
             _statoText.Text = "Catasto: particelle dalla copia sul computer");
         _map.GroundRightClicked += (e, n) => { if (_map.MisuraAttiva) FineMisura(); else MenuMappa(e, n); };
@@ -203,6 +208,7 @@ public sealed partial class MainWindow : Window
         KeyDown += (_, e) =>
         {
             if (e.Key == Key.F1) { new GuidaWindow().Show(this); e.Handled = true; }
+            else if (e.Key == Key.F3) { CambiaOsnap(); e.Handled = true; }
             else if (e.Key == Key.S && e.KeyModifiers.HasFlag(KeyModifiers.Control)) { _ = SalvaProgetto(false); e.Handled = true; }
             else if (e.Key == Key.Escape && _presa != null) { AnnullaPresa(); e.Handled = true; }
             else if (e.Key == Key.Escape && _cattura != null) { AnnullaCattura(); e.Handled = true; }
@@ -222,6 +228,13 @@ public sealed partial class MainWindow : Window
             AggiornaCassini();
             AggiornaCxf();
             DispatcherTimer.RunOnce(() => _ = ControllaCxfAsync(), TimeSpan.FromSeconds(8));
+            DispatcherTimer.RunOnce(() => _ = AggiornaTafAutomatica(), TimeSpan.FromSeconds(90));
+            if (AppSettings.Ripristino is { } rip)
+                DispatcherTimer.RunOnce(() => _ = Dialogs.Info(this, "Impostazioni ripristinate",
+                    "Il file delle impostazioni era rovinato (forse per una chiusura improvvisa o un'interruzione di corrente). " +
+                    (rip.DaCopia ? $"Il programma è ripartito dalla copia di sicurezza del {rip.DataCopia:dd/MM/yyyy HH:mm}: agganci, CXF, sviluppi e cartiglio sono quelli di quel momento."
+                                 : "Non c'era una copia di sicurezza: il programma riparte con le impostazioni di serie.") +
+                    $"\n\nIl file rovinato è stato messo da parte: {rip.FileRovinato}"), TimeSpan.FromSeconds(1.5));
             // fogli CXF rimasti senza aggancio perché l'Agenzia non rispondeva: si riprova dopo l'avvio e ogni 10 minuti
             DispatcherTimer.RunOnce(() => _ = RiprovaAgganciCxfAsync(), TimeSpan.FromSeconds(40));
             var tRiprova = new DispatcherTimer { Interval = TimeSpan.FromMinutes(10) };
@@ -462,7 +475,7 @@ public sealed partial class MainWindow : Window
         scaleRow.Children.Add(_scaleBox);
         scaleRow.Children.Add(_scalePresets);
 
-        var exp = new Expander { Header = "Contenuto ed esportazione DXF", HorizontalAlignment = HorizontalAlignment.Stretch };
+        var exp = new Expander { Header = "Contenuto, originali ed esportazione", HorizontalAlignment = HorizontalAlignment.Stretch };
         var expPanel = new StackPanel { Spacing = 4 };
         foreach (var c in new[] { _chkFondo, _chkVest, _chkNum, _chkCroc, _chkCart }) { c.FontSize = 12; expPanel.Children.Add(c); }
         var chkCxfMappa = _chkCxfMappa;
@@ -511,6 +524,10 @@ public sealed partial class MainWindow : Window
         expPanel.Children.Add(rigaOi);
         expPanel.Children.Add(chkOiRitaglio);
         expPanel.Children.Add(chkOiCarta);
+        var chkOiBianca = new CheckBox { Content = "Carta degli originali bianca (via il giallo, il rosso dei fabbricati resta)", IsChecked = S.OriginaliCartaBianca, FontSize = 12 };
+        ToolTip.SetTip(chkOiBianca, "Il giallo e le macchie del foglio antico diventano bianco, zona per zona; l'inchiostro e le campiture rosse dei fabbricati restano come sono. Con la carta trasparente il rosso resta pieno. Vale anche per PDF, DXF e Google Earth.");
+        chkOiBianca.IsCheckedChanged += (_, _) => { S.OriginaliCartaBianca = chkOiBianca.IsChecked == true; S.Save(); _ = ElaboraOriginali(); };
+        expPanel.Children.Add(chkOiBianca);
         var chkLinee = new CheckBox { Content = "Sopra gli originali, catasto attuale a sole linee", IsChecked = S.CatastoSoloLineeSuOriginali, FontSize = 12 };
         ToolTip.SetTip(chkLinee, "Con gli originali d'impianto sulla mappa, il catasto attuale perde i riempimenti (particelle, fabbricati, strade): restano confini, numeri e simboli sopra l'originale, per vedere cosa è cambiato e se gli allineamenti coincidono.");
         var chkRosse = new CheckBox { Content = "Linee del catasto attuale in rosso", IsChecked = S.CatastoLineeRosse, FontSize = 12, Margin = new Thickness(20, 0, 0, 0) };
@@ -519,13 +536,22 @@ public sealed partial class MainWindow : Window
         chkRosse.IsEnabled = S.CatastoSoloLineeSuOriginali;
         expPanel.Children.Add(chkLinee);
         expPanel.Children.Add(chkRosse);
+        var voCamp = new[] { "azzurro", "verde", "viola", "grigio", "nessuna", "arancio" };
+        var cbCamp = new ComboBox { ItemsSource = new[] { "azzurre", "verdi", "viola", "grigie", "nessuna campitura", "arancio (come la mappa)" }, SelectedIndex = Math.Max(0, Array.IndexOf(voCamp, S.CampituraFabbricatiAttuali)), FontSize = 12, MinWidth = 170 };
+        cbCamp.SelectionChanged += (_, _) => { if (cbCamp.SelectedIndex >= 0) { S.CampituraFabbricatiAttuali = voCamp[cbCamp.SelectedIndex]; S.Save(); AggiornaModoCatasto(); } };
+        var rigaCamp = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(20, 0, 0, 0) };
+        rigaCamp.Children.Add(new TextBlock { Text = "Campiture dei fabbricati attuali:", FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
+        rigaCamp.Children.Add(cbCamp);
+        ToolTip.SetTip(rigaCamp, "Sopra gli originali, i fabbricati di oggi in un colore diverso dal rosso dei fabbricati dell'impianto");
+        expPanel.Children.Add(rigaCamp);
         var chkOiDxf = new CheckBox { Content = "Nel DXF gli originali d'impianto (layer ORIGINALE_IMPIANTO)", IsChecked = S.OriginaliNelDxf, FontSize = 12 };
         chkOiDxf.IsCheckedChanged += (_, _) => { S.OriginaliNelDxf = chkOiDxf.IsChecked == true; S.Save(); };
         expPanel.Children.Add(chkOiDxf);
         var bOi = new Button { Content = "Originali d'impianto…", FontSize = 12, HorizontalAlignment = HorizontalAlignment.Stretch };
         ToolTip.SetTip(bOi, "Mappe storiche dell'impianto (JPG + JGW dell'Agenzia): caricarle, vederle, nasconderle");
         bOi.Click += (_, _) => _ = GestisciOriginali();
-        expPanel.Children.Add(ConAiuto(bOi, "Originali d'impianto"));
+        var wOi = ConAiuto(bOi, "Originali d'impianto");
+        expPanel.Children.Add(wOi);
         var bRil = new Button { Content = "Rilievo sui punti fiduciali (CSV, Pregeo)…", FontSize = 12, HorizontalAlignment = HorizontalAlignment.Stretch };
         ToolTip.SetTip(bRil, "Rototraslazione ai minimi quadrati di un rilievo sui fiduciali della TAF: CSV (nome;x;y;z;note) o libretto Pregeo (.dat, PDF di Pregeo)");
         bRil.Click += (_, _) => _ = RilievoSuFiduciali();
@@ -534,7 +560,30 @@ public sealed partial class MainWindow : Window
         bTaf.Click += (_, _) => _ = GestisciTaf();
         expPanel.Children.Add(ConAiuto(bTaf, "Punti fiduciali"));
         expPanel.Children.Add(ConAiuto(bRil, "Rilievo sui punti fiduciali"));
-        exp.Content = expPanel;
+        // il pannello diviso in tre schede: Mappa, Originali d'impianto, Esportazione
+        var inOriginali = new HashSet<Control> { rigaOi, chkOiRitaglio, chkOiCarta, chkOiBianca, chkLinee, chkRosse, rigaCamp, wOi };
+        var inEsportazione = new HashSet<Control> { chkCxfDxf, _dxfVersion, _dxfOrigin, _dxfBaricentro, chkGeo, chkOiDxf };
+        var figli = expPanel.Children.ToList();
+        expPanel.Children.Clear();
+        var pMappa = new StackPanel { Spacing = 4, Margin = new Thickness(0, 6, 0, 0) };
+        var pOri = new StackPanel { Spacing = 4, Margin = new Thickness(0, 6, 0, 0) };
+        var pEsp = new StackPanel { Spacing = 4, Margin = new Thickness(0, 6, 0, 0) };
+        for (int i = 0; i < figli.Count; i++)
+        {
+            var c = figli[i];
+            // un'etichetta va nella scheda del controllo che la segue
+            var rif = c is TextBlock && i + 1 < figli.Count ? figli[i + 1] : c;
+            (inOriginali.Contains(rif) ? pOri : inEsportazione.Contains(rif) ? pEsp : pMappa).Children.Add(c);
+        }
+        exp.Content = new TabControl
+        {
+            ItemsSource = new[]
+            {
+                new TabItem { Header = "Mappa", FontSize = 13, Content = pMappa },
+                new TabItem { Header = "Originali", FontSize = 13, Content = pOri },
+                new TabItem { Header = "Esportazione", FontSize = 13, Content = pEsp },
+            },
+        };
 
         var btns = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), ColumnSpacing = 6 };
         btns.Children.Add(_btnPdf);
@@ -723,6 +772,7 @@ public sealed partial class MainWindow : Window
         }
         UpdateFotoText(null);
         AggiornaModoCatasto(); // catasto a linee e banda del confronto solo dove ci sono originali sulla mappa
+        if (_map.AgganciaMappa && (_map.MisuraAttiva || _presa != null || _appoggio != null)) _ = AggiornaVerticiAggancio(false);
         if (_map.FonteAttiva?.Id == "esri" || _map.SorgenteFondo()?.Id == "esri")
         {
             _esriCts?.Cancel();
@@ -1344,6 +1394,7 @@ public sealed partial class MainWindow : Window
     {
         var scala = CurrentScale();
         if (scala == null) { await Dialogs.Info(this, "Scala", "Inserisci una scala valida (da 1 a 5.000)."); return; }
+        if (!await SceltaStrati("PDF")) return;
         // estratto di mappa: elementi da aggiungere a richiesta e formato fisso del foglio
         bool oiInVista = S.MostraOriginali && OriginaliInVista();
         var opz = await Dialogs.Scelte(this, "Estratto di mappa in PDF", "Cosa aggiungere alla tavola:", new[]
@@ -1440,6 +1491,39 @@ public sealed partial class MainWindow : Window
     private static readonly (double W, double H)[] MisureFormati = { (210, 297), (297, 210), (297, 420), (420, 297), (420, 594), (594, 420), (594, 841), (841, 594), (841, 1189), (1189, 841) };
     private (double W, double H) _pdfSuMisura = (500, 700);
     private bool _pdfRilievo = true, _pdfTabella, _pdfFormato, _pdfTavolaOi, _pdfTavolaConfronto;
+    private bool _espMisure = true, _espFrazionamento = true, _espOriginali = true;
+
+    /// <summary>
+    /// Prima di ogni esportazione: elenco degli strati da mettere, con la spunta dell'ultima volta. Le scelte aggiornano le caselle
+    /// del pannello (fondo, vestizioni, numeri, crocette, cartiglio, CXF) e quelle dell'esportazione (originali, misure, frazionamento).
+    /// </summary>
+    private async Task<bool> SceltaStrati(string formato)
+    {
+        bool pdf = formato == "PDF";
+        bool oi = S.MostraOriginali && _oiPosizionati.Count > 0;
+        var voci = new (string, bool, bool)[]
+        {
+            ("Fondo (foto o mappa)", _chkFondo.IsChecked == true, _chkFondo.IsEnabled),
+            ("Vestizioni catastali (fabbricati, strade, acque)", _chkVest.IsChecked == true, true),
+            ("Numeri di particella", _chkNum.IsChecked == true, true),
+            ("Crocette con le coordinate", _chkCroc.IsChecked == true, true),
+            ("Cartiglio", _chkCart.IsChecked == true, true),
+            ("Geometria dei CXF caricati", S.MostraCxf, S.FogliCxf.Count > 0),
+            ("Originali d'impianto e sviluppi", pdf ? _espOriginali : S.OriginaliNelDxf, oi),
+            ("Misure salvate", _espMisure, _map.MisureSalvate.Count > 0 && pdf),
+            ("Frazionamento", _espFrazionamento, _map.Frazionamento.Count > 0),
+        };
+        var r = await Dialogs.Scelte(this, $"Esporta {formato}: cosa mettere", "Strati da esportare (la spunta è quella dell'ultima volta):", voci);
+        if (r is not { } s) return false;
+        var c = s.Scelte;
+        _chkFondo.IsChecked = c[0]; _chkVest.IsChecked = c[1]; _chkNum.IsChecked = c[2]; _chkCroc.IsChecked = c[3]; _chkCart.IsChecked = c[4];
+        if (S.FogliCxf.Count > 0 && S.MostraCxf != c[5]) _chkCxfMappa.IsChecked = c[5];
+        if (oi) { if (pdf) _espOriginali = c[6]; else S.OriginaliNelDxf = c[6]; }
+        if (pdf && _map.MisureSalvate.Count > 0) _espMisure = c[7];
+        if (_map.Frazionamento.Count > 0) _espFrazionamento = c[8];
+        S.Save();
+        return true;
+    }
     private int _pdfFormatoVoce;
 
     /// <summary>Estratto di mappa: originali d'impianto visibili sotto la mappa e linee di frazionamento sopra, rilievo e tabella a richiesta.</summary>
@@ -1470,7 +1554,7 @@ public sealed partial class MainWindow : Window
                 foreach (var (n, a) in fz.Parti) model.TabellaSuperfici.Add(new[] { $"Part. {fz.Particella} – parte {n}", a.ToString("N2", it) });
         }
         }
-        if (S.MostraOriginali)
+        if (S.MostraOriginali && _espOriginali)
         {
             model.OpacitaOriginali = S.OpacitaOriginaliPercento / 100.0;
             foreach (var (o, m) in _oiPosizionati)
@@ -1500,8 +1584,13 @@ public sealed partial class MainWindow : Window
             }
         }
         if (soloOriginali) return;
-        foreach (var (a, b) in _map.Frazionamento) model.Frazionamento.Add((U(a), U(b)));
-        foreach (var (t, lat, lon) in _map.FrazionamentoEtichette) model.FrazionamentoTesti.Add((U((lat, lon)), t));
+        if (_espFrazionamento)
+        {
+            foreach (var (a, b) in _map.Frazionamento) model.Frazionamento.Add((U(a), U(b)));
+            foreach (var (t, lat, lon) in _map.FrazionamentoEtichette) model.FrazionamentoTesti.Add((U((lat, lon)), t));
+        }
+        if (_espMisure)
+            foreach (var (punti, area, testo) in _map.MisureSalvate) model.Misure.Add((punti.Select(q => U(q)).ToList(), area, testo));
     }
 
     /// <summary>Legenda degli elementi davvero presenti nella tavola, in fondo al cartiglio (se richiesta).</summary>
@@ -1525,8 +1614,16 @@ public sealed partial class MainWindow : Window
     {
         var scala = CurrentScale();
         if (scala == null) { await Dialogs.Info(this, "Scala", "Inserisci una scala valida (da 1 a 5.000)."); return; }
+        if (!await SceltaStrati("DXF")) return;
         if (!await PreChecks(scala.Value, pdf: false)) return;
         var req = BuildRequest(scala.Value)!;
+        // coordinate del DXF: chieste a ogni esportazione, proposta l'ultima scelta
+        var nomiOrig = new List<string> { "UTM ETRF2000 (coordinate reali)", "Gauss-Boaga (coordinate reali)", "Catastali Cassini-Soldner" + (S.Aggancio != null ? $" (aggancio «{S.Aggancio.Nome}»)" : " (serve un aggancio)"), "0,0 nel baricentro della selezione" };
+        var valori = new[] { OrigineDxf.Utm, OrigineDxf.GaussBoaga, OrigineDxf.CassiniSoldner, OrigineDxf.BaricentroSelezione };
+        var sco = await Dialogs.Scelte(this, "Coordinate del DXF", "In che coordinate scrivere il disegno?", Array.Empty<(string, bool, bool)>(), "Coordinate:", nomiOrig, Math.Max(0, Array.IndexOf(valori, S.DxfOrigine)));
+        if (sco is not { Voce: >= 0 } so) return;
+        S.DxfOrigine = valori[so.Voce]; S.Save();
+        _dxfOrigin.SelectedIndex = (int)S.DxfOrigine;
         var origine = S.DxfOrigine;
         if (origine == OrigineDxf.BaricentroSelezione && req.Selezione.Count == 0 &&
             !await Dialogs.Confirm(this, "Nessuna particella selezionata", "Senza particelle selezionate l'origine 0,0 sarà al centro della vista. Continuare?"))
@@ -2415,6 +2512,20 @@ public sealed partial class MainWindow : Window
             FrazParticella = _ultimoFraz?.Particella ?? "",
             FrazParti = _ultimoFraz?.Parti.Select(p => new[] { (double)p.Numero, p.Area }).ToList() ?? new(),
         };
+        var nomiOi = _oiPosizionati.Select(p => p.Oi.NomeMappa).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        d.Originali = new OriginaliDati
+        {
+            Mostra = S.MostraOriginali, OpacitaPercento = S.OpacitaOriginaliPercento, Nascosti = S.OriginaliNascosti.ToList(),
+            Ritaglio = S.OriginaliRitaglio, CartaTrasparente = S.OriginaliCartaTrasparente, CartaBianca = S.OriginaliCartaBianca,
+            CatastoSoloLinee = S.CatastoSoloLineeSuOriginali, LineeRosse = S.CatastoLineeRosse, Campitura = S.CampituraFabbricatiAttuali,
+            Sviluppi = S.SviluppiApplicati.Where(sv => nomiOi.Contains(sv.NomeMappa)).ToList(),
+        };
+        d.Stampa = new StampaDati
+        {
+            Scala = int.TryParse(_scaleBox.Text, out var sc) ? sc : S.ScalaEsportazione, FormatoFisso = _pdfFormato, FormatoVoce = _pdfFormatoVoce,
+            SuMisuraW = _pdfSuMisura.W, SuMisuraH = _pdfSuMisura.H, TavolaOriginale = _pdfTavolaOi, TavolaConfronto = _pdfTavolaConfronto,
+            Committente = S.CartiglioCommittente, Pratica = S.CartiglioPratica, Note = S.CartiglioNote,
+        };
         if (_rilievo is { } r)
             d.Rilievo = new RilievoDati
             {
@@ -2473,6 +2584,32 @@ public sealed partial class MainWindow : Window
         _map.Frazionamento = d.Frazionamento.Where(f => f.Length >= 4).Select(f => ((f[0], f[1]), (f[2], f[3]))).ToList();
         _map.FrazionamentoEtichette = d.FrazionamentoTesti.Select(t => (t.Testo, t.Lat, t.Lon)).ToList();
         if (d.FrazParti.Count > 0) _ultimoFraz = (d.FrazParticella, d.FrazParti.Select(p => ((int)p[0], p[1])).ToList());
+        if (d.Stampa is { } st)
+        {
+            if (st.Scala > 0) _scaleBox.Text = st.Scala.ToString(CultureInfo.InvariantCulture);
+            (_pdfFormato, _pdfFormatoVoce, _pdfTavolaOi, _pdfTavolaConfronto) = (st.FormatoFisso, st.FormatoVoce, st.TavolaOriginale, st.TavolaConfronto);
+            if (st.SuMisuraW > 0 && st.SuMisuraH > 0) _pdfSuMisura = (st.SuMisuraW, st.SuMisuraH);
+            (S.CartiglioCommittente, S.CartiglioPratica, S.CartiglioNote) = (st.Committente, st.Pratica, st.Note);
+        }
+        if (d.Originali is { } od)
+        {
+            (S.OriginaliRitaglio, S.OriginaliCartaTrasparente, S.OriginaliCartaBianca) = (od.Ritaglio, od.CartaTrasparente, od.CartaBianca);
+            (S.CatastoSoloLineeSuOriginali, S.CatastoLineeRosse, S.CampituraFabbricatiAttuali) = (od.CatastoSoloLinee, od.LineeRosse, od.Campitura);
+            S.OpacitaOriginaliPercento = od.OpacitaPercento;
+            S.OriginaliNascosti = od.Nascosti.ToList();
+            foreach (var sv in od.Sviluppi)
+            {
+                S.SviluppiApplicati.RemoveAll(x => x.NomeMappa == sv.NomeMappa && x.X0 == sv.X0 && x.Y0 == sv.Y0);
+                S.SviluppiApplicati.Add(sv);
+            }
+            S.MostraOriginali = od.Mostra;
+            S.Save();
+            _opOi.Value = od.OpacitaPercento;
+            _chkOi.IsChecked = od.Mostra;
+            AggiornaOriginali();
+            _stratiWin?.Ricarica();
+        }
+        else S.Save();
         if (d.Rilievo is { } rd)
         {
             if (!File.Exists(rd.Percorso)) avvisi.Add($"Rilievo non trovato: {rd.Percorso}");
@@ -2845,6 +2982,8 @@ public sealed partial class MainWindow : Window
         else if (scelta != "Inizia") return;
         _appoggio = new StatoAppoggio();
         await CaricaVerticiMappa();
+        _map.AgganciaMappa = true; // durante gli appoggi l'osnap è sempre attivo (mappa dell'Agenzia e CXF)
+        _ = AggiornaVerticiAggancio(true);
         AggiornaRilievoSullaMappa();
         TestoAppoggio();
     }
@@ -2926,6 +3065,11 @@ public sealed partial class MainWindow : Window
         }
         PointD mappa; bool triplice; string nota;
         if (vb != null) { mappa = vb.P; triplice = vb.Triplice; nota = (vb.Triplice ? "punto triplice" : "vertice") + " tra " + string.Join(", ", vb.Etichette.Select(x => x.Split('.').Last())); }
+        else if (_map.Osnap(clic) is { } os && os.Fonte != FonteOsnap.Rilievo)
+        {
+            var (la, lo) = Crs.FromUtm(_map.View.Zone, os.E, os.N);
+            mappa = r.DaGradi(la, lo); triplice = false; nota = Osnap.Descrivi(os).ToLowerInvariant();
+        }
         else
         {
             var (lat, lon) = Crs.FromUtm(_map.View.Zone, e, n);
@@ -3017,6 +3161,7 @@ public sealed partial class MainWindow : Window
         if (_appoggio == null) return;
         _appoggio = null;
         _map.VerticiMappa = new();
+        _map.AgganciaMappa = _map.MisuraAttiva && S.AgganciaMappa;
         if (annulla) _searchStatus.Text = "Punti di appoggio interrotti.";
         AggiornaRilievoSullaMappa();
     }
@@ -3444,11 +3589,47 @@ public sealed partial class MainWindow : Window
         var it = CultureInfo.GetCultureInfo("it-IT");
         var (lung, _, area, perim) = MapControl.CalcolaMisura(m);
         bool comeArea = _map.ModoMisura == MapControl.TipoMisura.Area && area != null;
-        string testo = comeArea ? $"{area!.Value.ToString("N2", it)} m² (perim. {perim!.Value.ToString("N2", it)} m)" : $"{lung.ToString("N2", it)} m";
+        string testo = comeArea ? $"{Math.Round(area!.Value).ToString("N0", it)} m² (perim. {perim!.Value.ToString("N2", it)} m)" : $"{lung.ToString("N2", it)} m";
         int z = _map.View.Zone;
-        _map.MisureSalvate.Add((m.Select(q => Crs.FromUtm(z, q.E, q.N)).ToList(), comeArea, testo));
+        var punti = m.Select(q => Crs.FromUtm(z, q.E, q.N)).ToList();
+        // facoltativo: quote dal DEM e dislivello tra primo e ultimo punto
+        if (S.MisureConQuote && !comeArea && _map.Dem is { } dm && dm.Quota(punti[0].Item1, punti[0].Item2) is double q1 && dm.Quota(punti[^1].Item1, punti[^1].Item2) is double q2)
+            testo += $" – quote {q1.ToString("0.0", it)} → {q2.ToString("0.0", it)} m, dislivello {(q2 - q1).ToString("+0.0;-0.0;0.0", it)} m";
+        _map.MisureSalvate.Add((punti, comeArea, testo));
         _map.Misura.Clear();
         _map.InvalidateVisual();
+        if (S.MisureConNome) _ = NominaUltimaMisura();
+    }
+
+    /// <summary>Nome facoltativo della misura appena salvata, messo davanti al suo valore.</summary>
+    private async Task NominaUltimaMisura()
+    {
+        if (_map.MisureSalvate.Count == 0) return;
+        var nome = await Dialogs.Input(this, "Nome della misura", "Nome della misura (per esempio \"distacco dal confine\"), vuoto per lasciarla senza nome:", "");
+        if (string.IsNullOrWhiteSpace(nome)) return;
+        var u = _map.MisureSalvate[^1];
+        _map.MisureSalvate[^1] = (u.Punti, u.Area, nome.Trim() + ": " + u.Testo);
+        _map.InvalidateVisual();
+    }
+
+    /// <summary>Elenco delle misure salvate con lunghezze, superfici e totali (esportabile in CSV).</summary>
+    private void ElencoMisure()
+    {
+        int z = _map.View.Zone;
+        var it = CultureInfo.GetCultureInfo("it-IT");
+        double totL = 0, totA = 0;
+        var righe = new List<string[]>();
+        int k = 0;
+        foreach (var (punti, area, testo) in _map.MisureSalvate)
+        {
+            var utm = punti.Select(p => Crs.ToUtm(z, p.Lat, p.Lon)).Select(p => (E: p.Item1, N: p.Item2)).ToList();
+            var (lung, _, a, per) = MapControl.CalcolaMisura(utm);
+            if (area && a != null) totA += a.Value; else totL += lung;
+            righe.Add(new[] { (++k).ToString(it), testo, area ? "superficie" : "lunghezza", area ? (per ?? 0).ToString("N2", it) : lung.ToString("N2", it), area && a != null ? Math.Round(a.Value).ToString("N0", it) : "" });
+        }
+        righe.Add(new[] { "", "Totale", "", totL.ToString("N2", it), totA > 0 ? Math.Round(totA).ToString("N0", it) : "" });
+        new TabellaWindow("Misure salvate", "Lunghezze in metri (per le superfici il perimetro) e superfici in m². Il totale delle lunghezze somma solo le misure lineari.",
+            new[] { "N.", "Misura", "Tipo", "Lunghezza / perimetro (m)", "Superficie (m²)" }, righe).Show(this);
     }
 
     /// <summary>Esporta le misure in DXF: in coordinate catastali se il comune ha l'aggancio, altrimenti in UTM.</summary>
@@ -3499,17 +3680,26 @@ public sealed partial class MainWindow : Window
         mLinea.Click += (_, _) => AvviaMisura(MapControl.TipoMisura.Linea);
         var mArea = new MenuItem { Header = "Misura area" };
         mArea.Click += (_, _) => AvviaMisura(MapControl.TipoMisura.Area);
-        var mSnap = new MenuItem { Header = "Aggancia ai vertici della mappa catastale", ToggleType = MenuItemToggleType.CheckBox, IsChecked = S.AgganciaMappa };
-        mSnap.Click += (_, _) => { S.AgganciaMappa = !S.AgganciaMappa; S.Save(); };
+        var mSnap = MenuOsnap();
         var mCoord = new MenuItem { Header = "Copia le coordinate di questo punto" };
         mCoord.Click += (_, _) => _ = CopyCoords(e, n);
         var mInfo = new MenuItem { Header = "Coordinate di questo punto (gradi, UTM, MGRS, geoide)…" };
         mInfo.Click += (_, _) => _ = InfoPunto(e, n);
         var mDxf = new MenuItem { Header = $"Esporta le misure in DXF… ({_map.MisureSalvate.Count})", IsEnabled = _map.MisureSalvate.Count > 0 };
         mDxf.Click += (_, _) => _ = EsportaMisure();
+        var mElenco = new MenuItem { Header = $"Elenco delle misure con i totali… ({_map.MisureSalvate.Count})", IsEnabled = _map.MisureSalvate.Count > 0 };
+        mElenco.Click += (_, _) => ElencoMisure();
+        var mNome = new MenuItem { Header = "Chiedi un nome a ogni misura", ToggleType = MenuItemToggleType.CheckBox, IsChecked = S.MisureConNome };
+        mNome.Click += (_, _) => { S.MisureConNome = !S.MisureConNome; S.Save(); };
+        var mQuote = new MenuItem { Header = "Quote e dislivello nelle misure (con il DEM)", ToggleType = MenuItemToggleType.CheckBox, IsChecked = S.MisureConQuote, IsEnabled = _map.Dem != null };
+        mQuote.Click += (_, _) => { S.MisureConQuote = !S.MisureConQuote; S.Save(); };
         var mTogli = new MenuItem { Header = "Togli le misure dalla mappa", IsEnabled = _map.MisureSalvate.Count > 0 };
         mTogli.Click += (_, _) => { _map.MisureSalvate = new(); _map.InvalidateVisual(); };
-        var menu = new ContextMenu { ItemsSource = new Control[] { mLinea, mArea, new Separator(), mSnap, new Separator(), mDxf, mTogli, new Separator(), mInfo, mCoord } };
+        var mDati = new MenuItem { Header = "Dati della particella in questo punto" };
+        mDati.Click += (_, _) => _ = DatiParticellaQui(e, n);
+        var mPf = new MenuItem { Header = "Fiduciali vicini a questo punto", IsEnabled = _pfVisibili.Count > 0 };
+        mPf.Click += (_, _) => FiducialiVicini(e, n);
+        var menu = new ContextMenu { ItemsSource = new Control[] { mDati, mPf, new Separator(), mLinea, mArea, new Separator(), mSnap, new Separator(), mElenco, mNome, mQuote, mDxf, mTogli, new Separator(), mInfo, mCoord } };
         menu.Open(_map);
     }
 
@@ -3533,21 +3723,42 @@ public sealed partial class MainWindow : Window
         }
         double mx = vb.Width * 0.3, my = vb.Height * 0.3;
         var area = new BBox(vb.MinX - mx, vb.MinY - my, vb.MaxX + mx, vb.MaxY + my);
+        var segmenti = new List<SegmentoOsnap>();
+        void Linea(IReadOnlyList<PointD> pts, bool chiusa, FonteOsnap fonte)
+        {
+            int n = pts.Count;
+            for (int i = 0; i + 1 < n || (chiusa && i < n && n > 2); i++)
+            {
+                var a = pts[i]; var b = pts[(i + 1) % n];
+                if (Math.Max(a.X, b.X) < area.MinX || Math.Min(a.X, b.X) > area.MaxX || Math.Max(a.Y, b.Y) < area.MinY || Math.Min(a.Y, b.Y) > area.MaxY) continue;
+                var (e1, n1) = Crs.ToUtm(zona, a.Y, a.X); var (e2, n2) = Crs.ToUtm(zona, b.Y, b.X);
+                if (Math.Abs(e1 - e2) + Math.Abs(n1 - n2) > 1e-4) segmenti.Add(new SegmentoOsnap(e1, n1, e2, n2, fonte));
+                if (i + 1 >= n) break;
+            }
+        }
         foreach (var g in _map.Cxf)
             if (g.Ingombro.Intersects(area))
-                foreach (var r in g.Bordi) foreach (var q in r) if (q.X >= area.MinX && q.X <= area.MaxX && q.Y >= area.MinY && q.Y <= area.MaxY) Add(q.Y, q.X);
-        if (_map.RilievoDxf is { } rd) foreach (var v in rd.Vertici()) Add(v.Y, v.X);
+            {
+                foreach (var r in g.Bordi) { Linea(r, true, FonteOsnap.Cxf); foreach (var q in r) if (q.X >= area.MinX && q.X <= area.MaxX && q.Y >= area.MinY && q.Y <= area.MaxY) Add(q.Y, q.X); }
+                foreach (var l in g.Linee) Linea(l, false, FonteOsnap.Cxf);
+            }
+        if (_map.RilievoDxf is { } rd)
+        {
+            foreach (var v in rd.Vertici()) Add(v.Y, v.X);
+            foreach (var l in rd.Linee) Linea(l.Punti, l.Chiusa, FonteOsnap.Rilievo);
+        }
         if (_map.ScalaVideo <= 5000)
         {
             try
             {
                 var feats = await AppServices.Ade.GetFeaturesAsync("CP:CadastralParcel", area, CancellationToken.None);
-                foreach (var f in feats) foreach (var poly in f.Polygons) foreach (var r in poly.Rings) foreach (var q in r) Add(q.Y, q.X);
+                foreach (var f in feats) foreach (var poly in f.Polygons) foreach (var r in poly.Rings) { Linea(r, true, FonteOsnap.Mappa); foreach (var q in r) Add(q.Y, q.X); }
             }
             catch (Exception ex) when (ex is IOException or System.Net.Http.HttpRequestException or TaskCanceledException or GmlParser.WfsException) { CrashLog.Write(ex); }
         }
         _bboxAggancio = area;
         _map.VerticiAggancio = lista;
+        _map.SegmentiOsnap = segmenti;
     }
 
     private void FineMisura(bool cancella = false)
@@ -3716,6 +3927,9 @@ public sealed partial class MainWindow : Window
         _pfVisibili.Clear();
         _pfVisibili.AddRange(voci.Where(v => v.Cxf != null || (S.MostraTaf && v.Taf?.Lat != null)));
         _map.PixelSchermoMm = Math.Clamp(S.PixelSchermoMm, 0.1, 0.6);
+        _map.InPresa ??= () => _presa != null || _appoggio != null || _cattura != null;
+        _map.ModiOsnap = (ModoOsnap)S.OsnapModi;
+        _map.FontiOsnap = (FonteOsnap)S.OsnapFonti;
         _map.SimboloFiduciale = S.SimboloFiduciale;
         _map.DimensioneFiduciale = S.DimensioneFiduciale;
         _map.Fiduciali = _pfVisibili.Select(v => v.Cxf != null ? (v.Nome, v.Cxf.Lat, v.Cxf.Lon, false) : (v.Nome, v.Taf!.Lat!.Value, v.Taf.Lon!.Value, true)).ToList();

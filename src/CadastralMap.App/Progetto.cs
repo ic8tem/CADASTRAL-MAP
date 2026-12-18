@@ -22,6 +22,38 @@ public sealed class ProgettoDati
     public string FrazParticella { get; set; } = "";
     public List<double[]> FrazParti { get; set; } = new();
     public RilievoDati? Rilievo { get; set; }
+    /// <summary>Originali d'impianto e sviluppi (dalla versione 1.10).</summary>
+    public OriginaliDati? Originali { get; set; }
+    /// <summary>Impostazioni di stampa (dalla versione 1.10).</summary>
+    public StampaDati? Stampa { get; set; }
+}
+
+public sealed class OriginaliDati
+{
+    public bool Mostra { get; set; }
+    public int OpacitaPercento { get; set; } = 80;
+    public List<string> Nascosti { get; set; } = new();
+    public bool Ritaglio { get; set; }
+    public bool CartaTrasparente { get; set; }
+    public bool CartaBianca { get; set; }
+    public bool CatastoSoloLinee { get; set; }
+    public bool LineeRosse { get; set; }
+    public string Campitura { get; set; } = "azzurro";
+    public List<CadastralMap.Core.Config.SviluppoApplicato> Sviluppi { get; set; } = new();
+}
+
+public sealed class StampaDati
+{
+    public int Scala { get; set; }
+    public bool FormatoFisso { get; set; }
+    public int FormatoVoce { get; set; }
+    public double SuMisuraW { get; set; }
+    public double SuMisuraH { get; set; }
+    public bool TavolaOriginale { get; set; }
+    public bool TavolaConfronto { get; set; }
+    public string Committente { get; set; } = "";
+    public string Pratica { get; set; } = "";
+    public string Note { get; set; } = "";
 }
 
 public sealed class MisuraDati

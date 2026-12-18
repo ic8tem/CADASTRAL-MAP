@@ -145,6 +145,18 @@ public sealed class AppSettings
     public string? GrigliatoRoma40 { get; set; }
     /// <summary>L'avviso sul grigliato Roma40 per i fogli in Gauss-Boaga è già stato mostrato.</summary>
     public bool AvvisoGrigliatoMostrato { get; set; }
+    /// <summary>Scala dell'interfaccia (1 = 100%); 0 = quella di Windows. Vale dal riavvio.</summary>
+    public double ScalaInterfaccia { get; set; }
+    /// <summary>Riscarica da sola ogni mese le TAF scaricate dal sito dell'Agenzia.</summary>
+    public bool TafAutomatica { get; set; } = true;
+    /// <summary>Alla fine di ogni misura chiede un nome (per esempio "distacco dal confine").</summary>
+    public bool MisureConNome { get; set; }
+    /// <summary>Con un DEM caricato: quote degli estremi e dislivello nel testo della misura.</summary>
+    public bool MisureConQuote { get; set; }
+    /// <summary>Originali d'impianto con la carta sbiancata: via il giallo del foglio antico, il rosso dei fabbricati resta.</summary>
+    public bool OriginaliCartaBianca { get; set; }
+    /// <summary>Con il catasto a sole linee sopra gli originali: colore delle campiture dei fabbricati attuali (azzurro, verde, viola, grigio, nessuna, arancio).</summary>
+    public string CampituraFabbricatiAttuali { get; set; } = "azzurro";
     /// <summary>Sviluppi degli originali d'impianto rimessi al loro posto.</summary>
     public List<SviluppoApplicato> SviluppiApplicati { get; set; } = new();
     /// <summary>La banda del confronto con l'impianto è stata chiusa con "Va bene, chiudi": resta nascosta finché non la si richiama da Impianto.</summary>
@@ -189,6 +201,10 @@ public sealed class AppSettings
     public List<Preferito> Preferiti { get; set; } = new();
     /// <summary>Misura: aggancio ai vertici della mappa catastale (facoltativo).</summary>
     public bool AgganciaMappa { get; set; }
+    /// <summary>Modi dell'osnap (vertici, punti medi, intersezioni, linea, fiduciali, perpendicolare).</summary>
+    public int OsnapModi { get; set; } = 63;
+    /// <summary>Fonti dell'osnap: 1 mappa dell'Agenzia, 2 CXF, 4 rilievo.</summary>
+    public int OsnapFonti { get; set; } = 7;
     public bool DxfUsaCxf { get; set; } = true;
     /// <summary>Cartella con i PDF delle monografie dei punti fiduciali (es. B696-0040-12.pdf).</summary>
     public string? CartellaMonografie { get; set; }
@@ -233,23 +249,53 @@ public sealed class AppSettings
     public static string CacheFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CADASTRAL-MAP", "cache");
     private static string FilePath => Path.Combine(Folder, "impostazioni.json");
 
+    private static string FileCopia => Path.Combine(Folder, "impostazioni.copia.json");
+
+    /// <summary>
+    /// Se all'avvio il file delle impostazioni era rovinato: dove è stato messo da parte e se le impostazioni vengono dalla
+    /// copia di sicurezza (null se tutto bene). La finestra principale lo segnala.
+    /// </summary>
+    [JsonIgnore] public static (string FileRovinato, bool DaCopia, DateTime? DataCopia)? Ripristino { get; private set; }
+
+    private static AppSettings? Leggi(string percorso)
+    {
+        string testo = File.ReadAllText(percorso);
+        if (string.IsNullOrWhiteSpace(testo)) throw new JsonException("file vuoto");
+        var s = JsonSerializer.Deserialize<AppSettings>(testo, JsonOptions) ?? throw new JsonException("contenuto non valido");
+        try { s._letto = JsonNode.Parse(testo) as JsonObject; } catch { }
+        if (s.Stili.Count == 0) s.Stili.Add(StyleSet.Predefinito());
+        return s;
+    }
+
+    /// <summary>
+    /// Legge le impostazioni. Copia di sicurezza: a ogni lettura riuscita il file viene copiato in impostazioni.copia.json;
+    /// se il file principale non si legge (vuoto, troncato, rovinato) lo si mette da parte con data e ora e si riparte dalla copia.
+    /// </summary>
     public static AppSettings Load()
     {
         AppSettings? s = null;
-        try
+        if (File.Exists(FilePath))
         {
-            if (File.Exists(FilePath))
+            try
             {
-                string testo = File.ReadAllText(FilePath);
-                s = JsonSerializer.Deserialize<AppSettings>(testo, JsonOptions);
-                if (s != null)
+                s = Leggi(FilePath);
+                try { File.Copy(FilePath, FileCopia, true); } catch { }
+            }
+            catch (Exception ex) when (ex is JsonException or IOException or NotSupportedException or InvalidOperationException or UnauthorizedAccessException)
+            {
+                string rovinato = Path.Combine(Folder, $"impostazioni.rovinato-{DateTime.Now:yyyyMMdd-HHmmss}.json");
+                try { File.Move(FilePath, rovinato); } catch { rovinato = FilePath; }
+                AppSettings? c = null;
+                if (File.Exists(FileCopia)) { try { c = Leggi(FileCopia); } catch { } }
+                if (c != null)
                 {
-                    try { s._letto = JsonNode.Parse(testo) as JsonObject; } catch { }
-                    if (s.Stili.Count == 0) s.Stili.Add(StyleSet.Predefinito());
+                    c._letto = null; // il file principale non c'è più: al primo salvataggio si riscrive tutto
+                    s = c;
+                    try { File.Copy(FileCopia, FilePath, true); } catch { }
                 }
+                Ripristino = (rovinato, c != null, c != null ? File.GetLastWriteTime(FileCopia) : null);
             }
         }
-        catch { }
         bool nuovo = s == null;
         s ??= new AppSettings();
         s.AggiungiVociDiSerie(nuovo);

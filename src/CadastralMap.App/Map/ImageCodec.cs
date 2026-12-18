@@ -71,7 +71,12 @@ public static class ImageCodec
     /// (particelle, fabbricati, strade, acque), così sotto si vede l'originale d'impianto. Con <paramref name="rosso"/>
     /// i tratti diventano rossi, per distinguerli dall'inchiostro dell'originale.
     /// </summary>
-    public static byte[] SoloLinee(byte[] data, bool rosso, int sogliaBassa = 90, int sogliaAlta = 150)
+    /// <summary>
+    /// Vero per i pixel della campitura arancio dei fabbricati della mappa dell'Agenzia (né linee scure né carta bianca).
+    /// </summary>
+    public static bool Arancio(byte r, byte g, byte b) => r >= 190 && r - b >= 70 && g >= 95 && g <= r - 25 && g >= b;
+
+    public static byte[] SoloLinee(byte[] data, bool rosso, int sogliaBassa = 90, int sogliaAlta = 150, (byte R, byte G, byte B, byte A)? campitura = null)
     {
         try
         {
@@ -83,6 +88,12 @@ public static class ImageCodec
             for (int i = 0; i < px.Length; i += 4)
             {
                 if (px[i + 3] == 0) continue;
+                // campitura dei fabbricati attuali in un colore che non si confonde con il rosso dell'impianto
+                if (campitura is { } cf && Arancio(px[i], px[i + 1], px[i + 2]))
+                {
+                    px[i] = cf.R; px[i + 1] = cf.G; px[i + 2] = cf.B; px[i + 3] = (byte)(cf.A * px[i + 3] / 255);
+                    continue;
+                }
                 int l = (px[i] * 299 + px[i + 1] * 587 + px[i + 2] * 114) / 1000;
                 int a = l <= sogliaBassa ? 255 : l >= sogliaAlta ? 0 : (sogliaAlta - l) * 255 / (sogliaAlta - sogliaBassa);
                 px[i + 3] = (byte)(a * px[i + 3] / 255);

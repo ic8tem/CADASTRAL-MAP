@@ -67,6 +67,10 @@ Ogni originale usa l'aggancio del suo foglio, se c'è; altrimenti quello calcola
 ## Sulla mappa
 Gli originali si posizionano con l'aggancio Cassini-Soldner del comune. La trasparenza si regola nel pannello o nel pannello **Strati**.
 
+**Carta bianca** (pannello "Contenuto ed esportazione"): il colore della carta viene stimato zona per zona e tolto, così il giallo e le macchie del foglio antico diventano bianco mentre l'inchiostro e le campiture rosse dei fabbricati restano. Con la **carta trasparente** si parte dalla carta sbiancata e diventano trasparenti solo i pixel quasi bianchi: il rosso dei fabbricati resta pieno.
+
+Con il catasto attuale a sole linee sopra gli originali, le **campiture dei fabbricati attuali** si colorano di azzurro (o verde, viola, grigio, nessuna, arancio a scelta), per non confonderle con il rosso dei fabbricati dell'impianto.
+
 Quando ci sono originali nella parte di mappa visibile compare la banda del confronto. **Va bene, chiudi** tiene l'originale sotto e il catasto di oggi sopra e nasconde la banda; si richiama da **Altri comandi…** → **Mostra la banda del confronto**. **Esci dal confronto** invece spegne gli originali.
 
 Da **Originali d'impianto…** → **Altri comandi…**:

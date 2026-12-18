@@ -1238,5 +1238,73 @@ Console.WriteLine("== Corpi di fabbrica di una particella");
           best == null ? "nessuna" : $"E {best.E:0.0} N {best.N:0.0} rapporto {best.Rapporto:0.000} coincidenza {best.Coincidenza:P0}");
 }
 
+// ---------------------------------------------------------------- osnap
+{
+    var segs = new List<SegmentoOsnap>
+    {
+        new(0, 0, 10, 0, FonteOsnap.Mappa), new(5, -5, 5, 5, FonteOsnap.Cxf), new(20, 0, 20, 10, FonteOsnap.Rilievo),
+    };
+    var fids = new List<(double, double)> { (30, 30) };
+    var v = Osnap.Cerca(segs, fids, 9.7, 0.2, 1, ModoOsnap.Tutti, FonteOsnap.Tutte);
+    var mi = Osnap.Cerca(segs, fids, 2.6, 0.3, 1, ModoOsnap.Tutti, FonteOsnap.Mappa);
+    var ix = Osnap.Cerca(segs, fids, 5.3, 0.4, 1, ModoOsnap.Tutti, FonteOsnap.Tutte);
+    var vi = Osnap.Cerca(segs, fids, 7.5, 0.4, 1, ModoOsnap.Tutti, FonteOsnap.Mappa);
+    var fi = Osnap.Cerca(segs, fids, 30.4, 29.8, 1, ModoOsnap.Tutti, FonteOsnap.Tutte);
+    var pe = Osnap.Cerca(segs, fids, 20.3, 4.2, 1, ModoOsnap.Perpendicolare, FonteOsnap.Tutte, (15, 4));
+    var no = Osnap.Cerca(segs, fids, 20.3, 4.2, 1, ModoOsnap.Tutti, FonteOsnap.Mappa);
+    Check("Osnap: vertice, intersezione, sulla linea, fiduciale, perpendicolare, fonti",
+        v is { Modo: ModoOsnap.Vertice, E: 10, N: 0 } && ix is { Modo: ModoOsnap.Intersezione, E: 5, N: 0 } && vi is { Modo: ModoOsnap.Vicino } && Math.Abs(vi.E - 7.5) < 1e-9 && vi.N == 0
+        && fi is { Modo: ModoOsnap.Fiduciale } && pe is { Modo: ModoOsnap.Perpendicolare, E: 20, N: 4 } && no == null && mi is { Modo: ModoOsnap.Vicino },
+        $"{v?.Modo} {ix?.Modo} {vi?.Modo} {fi?.Modo} {pe?.Modo} {no?.Modo} {mi?.Modo}");
+    var md = Osnap.Cerca(segs, fids, 2.6, 0.3, 3, ModoOsnap.Tutti, FonteOsnap.Mappa);
+    Check("Osnap: punto medio preferito alla linea", md is { Modo: ModoOsnap.PuntoMedio, E: 5, N: 0 } || md is { Modo: ModoOsnap.Intersezione }, md?.Modo.ToString() ?? "");
+}
+
+// ---------------------------------------------------------------- carta bianca degli originali
+{
+    // 200 x 100: carta beige che ingiallisce verso destra, una campitura rossa e una linea nera
+    int W = 200, H = 100; var px = new byte[W * H * 4];
+    for (int y = 0; y < H; y++) for (int x = 0; x < W; x++)
+    {
+        int i = (y * W + x) * 4; double k = 1 - 0.15 * x / W;
+        byte r = (byte)(232 * k + 10), g = (byte)(214 * k), b = (byte)(178 * k);
+        if (x >= 60 && x < 90 && y >= 30 && y < 60) { r = (byte)(215 * k); g = (byte)(120 * k); b = (byte)(105 * k); } // rosso del fabbricato
+        if (y == 80) { r = 35; g = 30; b = 28; } // linea d'inchiostro
+        px[i] = r; px[i + 1] = g; px[i + 2] = b; px[i + 3] = 255;
+    }
+    ElaborazioneOi.SbiancaCarta(px, W, H, 24);
+    byte[] P(int x, int y) { int i = (y * W + x) * 4; return new[] { px[i], px[i + 1], px[i + 2] }; }
+    var cs = P(10, 10); var cd = P(190, 10); var ro = P(75, 45); var ne = P(100, 80);
+    Check("Carta bianca: la carta diventa bianca anche dove è più gialla", cs.All(v => v >= 250) && cd.All(v => v >= 250), $"{string.Join(",", cs)} / {string.Join(",", cd)}");
+    Check("Carta bianca: il rosso resta rosso, il nero resta nero", ro[0] >= 220 && ro[1] < 170 && ro[2] < 170 && ro[0] - ro[1] > 60 && ne.All(v => v < 60), $"{string.Join(",", ro)} / {string.Join(",", ne)}");
+    ElaborazioneOi.AlfaDaBianco(px, null, true);
+    Check("Carta trasparente dopo lo sbiancamento: carta trasparente, rosso e nero opachi", px[(10 * W + 10) * 4 + 3] == 0 && px[(45 * W + 75) * 4 + 3] == 255 && px[(80 * W + 100) * 4 + 3] == 255);
+}
+
+// ---------------------------------------------------------------- superficie dal PDF della visura
+{
+    static byte[] Pdf(string contenuto, bool comprimi)
+    {
+        var dati = System.Text.Encoding.Latin1.GetBytes(contenuto);
+        string filtro = "";
+        if (comprimi)
+        {
+            using var o = new MemoryStream();
+            using (var z = new System.IO.Compression.ZLibStream(o, System.IO.Compression.CompressionLevel.Optimal, true)) z.Write(dati);
+            dati = o.ToArray(); filtro = " /Filter /FlateDecode";
+        }
+        var ms = new MemoryStream();
+        var a = System.Text.Encoding.Latin1.GetBytes($"%PDF-1.4\n1 0 obj\n<< /Length {dati.Length}{filtro} >>\nstream\n");
+        ms.Write(a); ms.Write(dati); ms.Write(System.Text.Encoding.Latin1.GetBytes("\nendstream\nendobj\n%%EOF"));
+        return ms.ToArray();
+    }
+    var ter = VisuraPdf.Superficie(VisuraPdf.EstraiTesto(Pdf("BT /F1 9 Tf 50 700 Td (Foglio) Tj ( Particella) Tj ET BT 50 690 Td [(ha) -200 (are) -200 (ca)] TJ ET BT 50 680 Td (12 345) Tj 80 0 Td (SEMINATIVO 2) Tj 80 0 Td (10 25) Tj 80 0 Td (Euro 3,18) Tj ET", true)));
+    var ter2 = VisuraPdf.Superficie("Foglio Particella ha are ca 7 210 ENTE URBANO 1 02 50");
+    Check("Visura PDF: ettari, are e centiare senza classe", ter2 is { M2: 10250 }, ter2?.M2.ToString() ?? "null");
+    var fab = VisuraPdf.Superficie(VisuraPdf.EstraiTesto(Pdf("BT (Superficie catastale) Tj T* (Totale: 85 m\\262) Tj ET BT (Totale: 85 m2) Tj ET", false)));
+    Check("Visura PDF: superficie dei terreni (ha are ca, flusso compresso)", ter is { M2: 1025 }, ter?.M2.ToString() ?? "null");
+    Check("Visura PDF: superficie catastale del fabbricato", fab is { M2: 85 }, fab?.M2.ToString() ?? "null");
+}
+
 Console.WriteLine($"\nEsito: {ok} OK, {fail} FALLITI");
 return fail == 0 ? 0 : 1;

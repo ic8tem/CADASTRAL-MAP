@@ -34,9 +34,14 @@ public sealed class AboutWindow : Window
         };
         foreach (var c in crediti) p.Children.Add(new TextBlock { Text = "• " + c, TextWrapping = TextWrapping.Wrap, FontSize = 12 });
         p.Children.Add(new TextBlock { Text = "I dati mostrati non hanno valore legale: per usi ufficiali richiedere visura ed estratto di mappa all'Agenzia delle Entrate.", TextWrapping = TextWrapping.Wrap, FontSize = 12, FontStyle = FontStyle.Italic, Margin = new Thickness(0, 8, 0, 0) });
-        var ok = new Button { Content = "Chiudi", HorizontalAlignment = HorizontalAlignment.Right, MinWidth = 90 };
+        var ok = new Button { Content = "Chiudi", MinWidth = 90 };
         ok.Click += (_, _) => Close();
-        p.Children.Add(ok);
+        var segnala = new Button { Content = "Segnala un problema…" };
+        ToolTip.SetTip(segnala, "Prepara uno zip con i registri degli errori e della rete e le impostazioni (senza i dati del cartiglio) da allegare a una segnalazione");
+        segnala.Click += async (_, _) => await SegnalaProblema.Prepara(this);
+        var riga = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
+        riga.Children.Add(segnala); riga.Children.Add(ok);
+        p.Children.Add(riga);
         Content = new ScrollViewer { Content = p, MaxHeight = 680 };
     }
 }
