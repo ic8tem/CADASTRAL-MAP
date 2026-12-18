@@ -512,6 +512,10 @@ public sealed partial class MainWindow : Window
         expPanel.Children.Add(rigaOi);
         expPanel.Children.Add(chkOiRitaglio);
         expPanel.Children.Add(chkOiCarta);
+        var chkOiBianca = new CheckBox { Content = "Carta degli originali bianca (via il giallo, il rosso dei fabbricati resta)", IsChecked = S.OriginaliCartaBianca, FontSize = 12 };
+        ToolTip.SetTip(chkOiBianca, "Il giallo e le macchie del foglio antico diventano bianco, zona per zona; l'inchiostro e le campiture rosse dei fabbricati restano come sono. Con la carta trasparente il rosso resta pieno. Vale anche per PDF, DXF e Google Earth.");
+        chkOiBianca.IsCheckedChanged += (_, _) => { S.OriginaliCartaBianca = chkOiBianca.IsChecked == true; S.Save(); _ = ElaboraOriginali(); };
+        expPanel.Children.Add(chkOiBianca);
         var chkLinee = new CheckBox { Content = "Sopra gli originali, catasto attuale a sole linee", IsChecked = S.CatastoSoloLineeSuOriginali, FontSize = 12 };
         ToolTip.SetTip(chkLinee, "Con gli originali d'impianto sulla mappa, il catasto attuale perde i riempimenti (particelle, fabbricati, strade): restano confini, numeri e simboli sopra l'originale, per vedere cosa è cambiato e se gli allineamenti coincidono.");
         var chkRosse = new CheckBox { Content = "Linee del catasto attuale in rosso", IsChecked = S.CatastoLineeRosse, FontSize = 12, Margin = new Thickness(20, 0, 0, 0) };
@@ -520,6 +524,14 @@ public sealed partial class MainWindow : Window
         chkRosse.IsEnabled = S.CatastoSoloLineeSuOriginali;
         expPanel.Children.Add(chkLinee);
         expPanel.Children.Add(chkRosse);
+        var voCamp = new[] { "azzurro", "verde", "viola", "grigio", "nessuna", "arancio" };
+        var cbCamp = new ComboBox { ItemsSource = new[] { "azzurre", "verdi", "viola", "grigie", "nessuna campitura", "arancio (come la mappa)" }, SelectedIndex = Math.Max(0, Array.IndexOf(voCamp, S.CampituraFabbricatiAttuali)), FontSize = 12, MinWidth = 170 };
+        cbCamp.SelectionChanged += (_, _) => { if (cbCamp.SelectedIndex >= 0) { S.CampituraFabbricatiAttuali = voCamp[cbCamp.SelectedIndex]; S.Save(); AggiornaModoCatasto(); } };
+        var rigaCamp = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(20, 0, 0, 0) };
+        rigaCamp.Children.Add(new TextBlock { Text = "Campiture dei fabbricati attuali:", FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
+        rigaCamp.Children.Add(cbCamp);
+        ToolTip.SetTip(rigaCamp, "Sopra gli originali, i fabbricati di oggi in un colore diverso dal rosso dei fabbricati dell'impianto");
+        expPanel.Children.Add(rigaCamp);
         var chkOiDxf = new CheckBox { Content = "Nel DXF gli originali d'impianto (layer ORIGINALE_IMPIANTO)", IsChecked = S.OriginaliNelDxf, FontSize = 12 };
         chkOiDxf.IsCheckedChanged += (_, _) => { S.OriginaliNelDxf = chkOiDxf.IsChecked == true; S.Save(); };
         expPanel.Children.Add(chkOiDxf);

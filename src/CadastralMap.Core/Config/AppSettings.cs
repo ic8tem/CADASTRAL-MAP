@@ -145,6 +145,10 @@ public sealed class AppSettings
     public string? GrigliatoRoma40 { get; set; }
     /// <summary>L'avviso sul grigliato Roma40 per i fogli in Gauss-Boaga è già stato mostrato.</summary>
     public bool AvvisoGrigliatoMostrato { get; set; }
+    /// <summary>Originali d'impianto con la carta sbiancata: via il giallo del foglio antico, il rosso dei fabbricati resta.</summary>
+    public bool OriginaliCartaBianca { get; set; }
+    /// <summary>Con il catasto a sole linee sopra gli originali: colore delle campiture dei fabbricati attuali (azzurro, verde, viola, grigio, nessuna, arancio).</summary>
+    public string CampituraFabbricatiAttuali { get; set; } = "azzurro";
     /// <summary>Sviluppi degli originali d'impianto rimessi al loro posto.</summary>
     public List<SviluppoApplicato> SviluppiApplicati { get; set; } = new();
     /// <summary>La banda del confronto con l'impianto è stata chiusa con "Va bene, chiudi": resta nascosta finché non la si richiama da Impianto.</summary>

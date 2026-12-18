@@ -1260,5 +1260,26 @@ Console.WriteLine("== Corpi di fabbrica di una particella");
     Check("Osnap: punto medio preferito alla linea", md is { Modo: ModoOsnap.PuntoMedio, E: 5, N: 0 } || md is { Modo: ModoOsnap.Intersezione }, md?.Modo.ToString() ?? "");
 }
 
+// ---------------------------------------------------------------- carta bianca degli originali
+{
+    // 200 x 100: carta beige che ingiallisce verso destra, una campitura rossa e una linea nera
+    int W = 200, H = 100; var px = new byte[W * H * 4];
+    for (int y = 0; y < H; y++) for (int x = 0; x < W; x++)
+    {
+        int i = (y * W + x) * 4; double k = 1 - 0.15 * x / W;
+        byte r = (byte)(232 * k + 10), g = (byte)(214 * k), b = (byte)(178 * k);
+        if (x >= 60 && x < 90 && y >= 30 && y < 60) { r = (byte)(215 * k); g = (byte)(120 * k); b = (byte)(105 * k); } // rosso del fabbricato
+        if (y == 80) { r = 35; g = 30; b = 28; } // linea d'inchiostro
+        px[i] = r; px[i + 1] = g; px[i + 2] = b; px[i + 3] = 255;
+    }
+    ElaborazioneOi.SbiancaCarta(px, W, H, 24);
+    byte[] P(int x, int y) { int i = (y * W + x) * 4; return new[] { px[i], px[i + 1], px[i + 2] }; }
+    var cs = P(10, 10); var cd = P(190, 10); var ro = P(75, 45); var ne = P(100, 80);
+    Check("Carta bianca: la carta diventa bianca anche dove è più gialla", cs.All(v => v >= 250) && cd.All(v => v >= 250), $"{string.Join(",", cs)} / {string.Join(",", cd)}");
+    Check("Carta bianca: il rosso resta rosso, il nero resta nero", ro[0] >= 220 && ro[1] < 170 && ro[2] < 170 && ro[0] - ro[1] > 60 && ne.All(v => v < 60), $"{string.Join(",", ro)} / {string.Join(",", ne)}");
+    ElaborazioneOi.AlfaDaBianco(px, null, true);
+    Check("Carta trasparente dopo lo sbiancamento: carta trasparente, rosso e nero opachi", px[(10 * W + 10) * 4 + 3] == 0 && px[(45 * W + 75) * 4 + 3] == 255 && px[(80 * W + 100) * 4 + 3] == 255);
+}
+
 Console.WriteLine($"\nEsito: {ok} OK, {fail} FALLITI");
 return fail == 0 ? 0 : 1;

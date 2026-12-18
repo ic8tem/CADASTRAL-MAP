@@ -28,7 +28,7 @@ public sealed partial class MainWindow
     private async Task ElaboraOriginali()
     {
         int giro = ++_oiElaborazione;
-        if (!S.OriginaliRitaglio && !S.OriginaliCartaTrasparente) { _oiElaborati.Clear(); MettiElaboratiSullaMappa(); return; }
+        if (!S.OriginaliRitaglio && !S.OriginaliCartaTrasparente && !S.OriginaliCartaBianca) { _oiElaborati.Clear(); MettiElaboratiSullaMappa(); return; }
         var lista = _oiPosizionati.ToList();
         int zona = _map.View.Zone;
         var fogliPerComune = new Dictionary<string, IReadOnlyList<CadFeature>?>(StringComparer.OrdinalIgnoreCase);
@@ -41,17 +41,17 @@ public sealed partial class MainWindow
             if (S.OriginaliRitaglio)
             {
                 (confine, fonteConfine) = await ConfineFoglio(o, zona, fogliPerComune);
-                if (confine == null && !S.OriginaliCartaTrasparente) { _oiElaborati.Remove(o.NomeMappa); continue; }
+                if (confine == null && !S.OriginaliCartaTrasparente && !S.OriginaliCartaBianca) { _oiElaborati.Remove(o.NomeMappa); continue; }
             }
             var tl = U(zona, m.TL); var tr = U(zona, m.TR); var bl = U(zona, m.BL);
-            string chiave = Chiave(o, tl, tr, bl, confine, S.OriginaliCartaTrasparente, S.OriginaliMargineRitaglio);
+            string chiave = Chiave(o, tl, tr, bl, confine, S.OriginaliCartaTrasparente, S.OriginaliMargineRitaglio, S.OriginaliCartaBianca);
             if (_oiElaborati.TryGetValue(o.NomeMappa, out var gia) && gia.Chiave == chiave && File.Exists(gia.Png)) continue;
             string png = Path.Combine(CartellaElaborati, $"{o.NomeMappa}_{chiave[..16]}.png");
             try
             {
                 _searchStatus.Text = $"Preparo l'originale {o.NomeMappa}{(confine != null ? " ritagliato sul bordo del foglio (" + fonteConfine + ")" : "")}…";
-                bool carta = S.OriginaliCartaTrasparente; double margine = S.OriginaliMargineRitaglio;
-                var (w, h) = File.Exists(png) ? DimensioniPng(png) : await Task.Run(() => Elabora(o, tl, tr, bl, confine, margine, carta, png));
+                bool carta = S.OriginaliCartaTrasparente, bianca = S.OriginaliCartaBianca; double margine = S.OriginaliMargineRitaglio;
+                var (w, h) = File.Exists(png) ? DimensioniPng(png) : await Task.Run(() => Elabora(o, tl, tr, bl, confine, margine, carta, png, bianca));
                 _oiElaborati[o.NomeMappa] = (chiave, png, w, h);
                 _oiZoneFuori[o.NomeMappa] = (LeggiZone(png), w, h);
                 fatti++;
@@ -108,11 +108,11 @@ public sealed partial class MainWindow
         return (fg.Polygons.SelectMany(p => p.Rings).Select(r => r.Select(q => { var (e, n) = Crs.ToUtm(zona, q.Y, q.X); return new PointD(e, n); }).ToArray()).ToList(), "mappa attuale");
     }
 
-    private static string Chiave(OriginaleImpianto o, PointD tl, PointD tr, PointD bl, List<PointD[]>? confine, bool carta, double margine)
+    private static string Chiave(OriginaleImpianto o, PointD tl, PointD tr, PointD bl, List<PointD[]>? confine, bool carta, double margine, bool bianca)
     {
         var sb = new StringBuilder();
         var ci = CultureInfo.InvariantCulture;
-        sb.Append(o.FileImmagine).Append('|').Append(File.GetLastWriteTimeUtc(o.FileImmagine).Ticks).Append('|').Append(carta).Append('|').Append(margine.ToString(ci));
+        sb.Append("v2|").Append(bianca).Append('|').Append(o.FileImmagine).Append('|').Append(File.GetLastWriteTimeUtc(o.FileImmagine).Ticks).Append('|').Append(carta).Append('|').Append(margine.ToString(ci));
         foreach (var p in new[] { tl, tr, bl }) sb.Append('|').Append(p.X.ToString("0.00", ci)).Append(',').Append(p.Y.ToString("0.00", ci));
         if (confine != null)
             foreach (var r in confine) { sb.Append('#').Append(r.Length); foreach (var p in r) sb.Append(';').Append(p.X.ToString("0.0", ci)).Append(',').Append(p.Y.ToString("0.0", ci)); }
@@ -126,7 +126,7 @@ public sealed partial class MainWindow
     }
 
     /// <summary>Ritaglia (maschera sul bordo del foglio allargato del margine) e/o rende trasparente la carta; salva in PNG.</summary>
-    private static (int W, int H) Elabora(OriginaleImpianto o, PointD tl, PointD tr, PointD bl, List<PointD[]>? confine, double margine, bool carta, string png)
+    private static (int W, int H) Elabora(OriginaleImpianto o, PointD tl, PointD tr, PointD bl, List<PointD[]>? confine, double margine, bool carta, string png, bool bianca)
     {
         using var codec = SkiaSharp.SKCodec.Create(o.FileImmagine) ?? throw new InvalidDataException("Immagine non leggibile: " + Path.GetFileName(o.FileImmagine));
         float fattore = (float)Math.Min(1.0, (double)LarghezzaElaborati / Math.Max(1, o.Larghezza));
@@ -167,14 +167,22 @@ public sealed partial class MainWindow
         }
         // zone disegnate fuori dal bordo del foglio (sviluppi, tabelle): salvate accanto all'immagine
         var zone = maschera != null ? ElaborazioneOi.ZoneFuoriFoglio(rgba, maschera, dim.Width, dim.Height) : new List<(int X0, int Y0, int X1, int Y1)>();
-        ElaborazioneOi.ApplicaAlfa(rgba, maschera, carta);
+        // carta bianca (e carta trasparente): prima via il giallo del foglio, poi trasparenti solo i pixel quasi bianchi,
+        // così le campiture rosse dei fabbricati restano piene
+        if (bianca || carta) { ElaborazioneOi.SbiancaCarta(rgba, dim.Width, dim.Height); ElaborazioneOi.AlfaDaBianco(rgba, maschera, carta); }
+        else ElaborazioneOi.ApplicaAlfa(rgba, maschera, false);
         Directory.CreateDirectory(Path.GetDirectoryName(png)!);
         File.WriteAllLines(png + ".zone", zone.Select(z => $"{z.X0};{z.Y0};{z.X1};{z.Y1}"));
         using var img = SkiaSharp.SKImage.FromPixelCopy(info, rgba, info.RowBytes);
         using var data = img.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
-        string tmp = png + ".part";
-        using (var fs = File.Create(tmp)) data.SaveTo(fs);
-        File.Move(tmp, png, overwrite: true);
+        // nome temporaneo unico: due elaborazioni dello stesso foglio possono sovrapporsi
+        string tmp = png + "." + Guid.NewGuid().ToString("N")[..8] + ".part";
+        try
+        {
+            using (var fs = File.Create(tmp)) data.SaveTo(fs);
+            File.Move(tmp, png, overwrite: true);
+        }
+        finally { try { if (File.Exists(tmp)) File.Delete(tmp); } catch (IOException) { } }
         return (dim.Width, dim.Height);
     }
 
@@ -283,12 +291,25 @@ public sealed partial class MainWindow
     {
         bool linee = S.CatastoSoloLineeSuOriginali && S.MostraOriginali && OriginaliInVista();
         bool rosse = linee && S.CatastoLineeRosse;
+        var camp = CampituraScelta();
         AggiornaBandaImpianto();
-        if (_map.CatastoSoloLinee == linee && _map.LineeCatastoRosse == rosse) return;
+        if (_map.CatastoSoloLinee == linee && _map.LineeCatastoRosse == rosse && _map.CampituraFabbricati == camp) return;
         _map.CatastoSoloLinee = linee;
         _map.LineeCatastoRosse = rosse;
+        _map.CampituraFabbricati = camp;
         _map.Refresh();
     }
+
+    /// <summary>Colore delle campiture dei fabbricati attuali sopra gli originali (null = arancio della mappa).</summary>
+    private (byte R, byte G, byte B, byte A)? CampituraScelta() => S.CampituraFabbricatiAttuali switch
+    {
+        "verde" => (0x10, 0xA0, 0x40, 110),
+        "viola" => (0x8E, 0x3C, 0xC8, 110),
+        "grigio" => (0x50, 0x50, 0x50, 90),
+        "nessuna" => (0, 0, 0, 0),
+        "arancio" => null,
+        _ => (0x1E, 0x7C, 0xE0, 110),
+    };
 
     // ================================================================== mappa d'impianto come fondo
 
