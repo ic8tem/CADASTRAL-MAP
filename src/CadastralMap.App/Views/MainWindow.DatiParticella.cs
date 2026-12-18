@@ -16,15 +16,49 @@ public sealed partial class MainWindow
     private Border? _infoParticella;
     private readonly TextBlock _infoTesto = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, MaxWidth = 420 };
     private int _infoGiro;
+    private double _areaGrafica;
+
+    /// <summary>Superficie di visura (dal PDF o scritta a mano) a confronto con la superficie grafica della particella.</summary>
+    private async Task ConfrontaVisura()
+    {
+        if (_areaGrafica <= 0) return;
+        var it = System.Globalization.CultureInfo.GetCultureInfo("it-IT");
+        double? sv = null; string come = "scritta a mano";
+        var f = await StorageProvider.OpenFilePickerAsync(new Avalonia.Platform.Storage.FilePickerOpenOptions
+        {
+            Title = "PDF della visura (Annulla per scrivere la superficie a mano)",
+            FileTypeFilter = new[] { new Avalonia.Platform.Storage.FilePickerFileType("Visura PDF") { Patterns = new[] { "*.pdf", "*.PDF" } } },
+        });
+        if (f.Count > 0 && f[0].TryGetLocalPath() is { } path)
+        {
+            try
+            {
+                var r = CadastralMap.Core.Catasto.VisuraPdf.Superficie(CadastralMap.Core.Catasto.VisuraPdf.EstraiTesto(await File.ReadAllBytesAsync(path)));
+                if (r != null) { sv = r.Value.M2; come = r.Value.Come + " – " + Path.GetFileName(path); }
+            }
+            catch (Exception ex) { CrashLog.Write(ex); }
+        }
+        string iniz = sv?.ToString("0", it) ?? "";
+        var testo = await Dialogs.Input(this, "Superficie di visura",
+            sv != null ? $"Superficie letta dalla visura ({come}). Controllala e correggila se serve (m²):" : "Non ho trovato la superficie nel PDF (o non l'hai scelto). Scrivila in m² (per i terreni: 1025 per 10 are 25 ca):", iniz);
+        if (string.IsNullOrWhiteSpace(testo) || !double.TryParse(testo.Replace("m²", "").Replace("mq", "").Trim(), System.Globalization.NumberStyles.Number, it, out var v) || v <= 0) return;
+        if (sv == null || Math.Abs(v - sv.Value) > 0.5) come = "scritta a mano";
+        double diff = _areaGrafica - v, perc = diff / v * 100;
+        _infoTesto.Text = (_infoTesto.Text ?? "").Split("\nVisura:")[0]
+            + $"\nVisura: {Math.Round(v).ToString("N0", it)} m² ({come})\nGrafica − visura: {Math.Round(diff).ToString("+#,##0;-#,##0;0", it)} m² ({perc.ToString("+0.0;-0.0;0.0", it)}%)";
+    }
 
     private Border CreaInfoParticella()
     {
         var copia = new Button { Content = "Copia", FontSize = 11, Padding = new Thickness(6, 1) };
         copia.Click += async (_, _) => { var cb = TopLevel.GetTopLevel(this)?.Clipboard; if (cb != null) await cb.SetTextAsync(_infoTesto.Text ?? ""); };
+        var visura = new Button { Content = "Confronta con la visura…", FontSize = 11, Padding = new Thickness(6, 1) };
+        ToolTip.SetTip(visura, "Legge la superficie dal PDF della visura (o la scrivi tu) e la confronta con quella grafica");
+        visura.Click += async (_, _) => await ConfrontaVisura();
         var chiudi = new Button { Content = "✕", FontSize = 11, Padding = new Thickness(6, 1) };
         chiudi.Click += (_, _) => { if (_infoParticella != null) _infoParticella.IsVisible = false; _map.Evidenze.Remove("corpi"); _map.InvalidateVisual(); };
         var pulsanti = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, HorizontalAlignment = HorizontalAlignment.Right };
-        pulsanti.Children.Add(copia); pulsanti.Children.Add(chiudi);
+        pulsanti.Children.Add(visura); pulsanti.Children.Add(copia); pulsanti.Children.Add(chiudi);
         var sp = new StackPanel { Spacing = 4 };
         sp.Children.Add(pulsanti);
         sp.Children.Add(_infoTesto);
@@ -57,6 +91,7 @@ public sealed partial class MainWindow
         double areaP = 0, perP = 0;
         foreach (var poly in poligoni) { var (a, pe) = CorpiFabbricati.Misura(poly.Rings); areaP += a; perP += pe; }
         areaP /= k * k; perP /= k;
+        _areaGrafica = areaP;
         string intest = $"Particella {p.Label} – foglio {p.Ref?.FoglioLabel}\nSuperficie {M2(areaP)} · perimetro {M(perP)}";
         _infoTesto.Text = intest + "\nCostruito: calcolo in corso…";
         _infoParticella.IsVisible = true;

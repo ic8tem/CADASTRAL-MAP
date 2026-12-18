@@ -1281,5 +1281,28 @@ Console.WriteLine("== Corpi di fabbrica di una particella");
     Check("Carta trasparente dopo lo sbiancamento: carta trasparente, rosso e nero opachi", px[(10 * W + 10) * 4 + 3] == 0 && px[(45 * W + 75) * 4 + 3] == 255 && px[(80 * W + 100) * 4 + 3] == 255);
 }
 
+// ---------------------------------------------------------------- superficie dal PDF della visura
+{
+    static byte[] Pdf(string contenuto, bool comprimi)
+    {
+        var dati = System.Text.Encoding.Latin1.GetBytes(contenuto);
+        string filtro = "";
+        if (comprimi)
+        {
+            using var o = new MemoryStream();
+            using (var z = new System.IO.Compression.ZLibStream(o, System.IO.Compression.CompressionLevel.Optimal, true)) z.Write(dati);
+            dati = o.ToArray(); filtro = " /Filter /FlateDecode";
+        }
+        var ms = new MemoryStream();
+        var a = System.Text.Encoding.Latin1.GetBytes($"%PDF-1.4\n1 0 obj\n<< /Length {dati.Length}{filtro} >>\nstream\n");
+        ms.Write(a); ms.Write(dati); ms.Write(System.Text.Encoding.Latin1.GetBytes("\nendstream\nendobj\n%%EOF"));
+        return ms.ToArray();
+    }
+    var ter = VisuraPdf.Superficie(VisuraPdf.EstraiTesto(Pdf("BT /F1 9 Tf 50 700 Td (Foglio) Tj ( Particella) Tj ET BT 50 690 Td [(ha) -200 (are) -200 (ca)] TJ ET BT 50 680 Td (12 345) Tj 80 0 Td (SEMINATIVO 2) Tj 80 0 Td (10 25) Tj ET", true)));
+    var fab = VisuraPdf.Superficie(VisuraPdf.EstraiTesto(Pdf("BT (Superficie catastale) Tj T* (Totale: 85 m\\262) Tj ET BT (Totale: 85 m2) Tj ET", false)));
+    Check("Visura PDF: superficie dei terreni (ha are ca, flusso compresso)", ter is { M2: 1025 }, ter?.M2.ToString() ?? "null");
+    Check("Visura PDF: superficie catastale del fabbricato", fab is { M2: 85 }, fab?.M2.ToString() ?? "null");
+}
+
 Console.WriteLine($"\nEsito: {ok} OK, {fail} FALLITI");
 return fail == 0 ? 0 : 1;
