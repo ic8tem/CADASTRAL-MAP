@@ -174,7 +174,12 @@ public sealed partial class MainWindow : Window
         _map.PointerLeft += () => { _utmText.Text = "UTM  —"; _gbText.Text = "Gauss-Boaga  —"; };
         _map.GroundClicked += (e, n, ctrl) => _ = OnMapClick(e, n, ctrl);
         AppServices.Ade.RiservaUsata += () => Dispatcher.UIThread.Post(() =>
-            _statoText.Text = "Catasto: non risponde – dati dalla copia sul computer");
+        {
+            // Agenzia ferma: avviso ben visibile, per un minuto
+            _statoText.Text = "⚠ L'Agenzia non risponde: dati dalla copia del comune sul computer (possono non essere aggiornati)";
+            _statoText.Background = new SolidColorBrush(Color.FromRgb(0xFF, 0xE0, 0x60));
+            DispatcherTimer.RunOnce(() => _statoText.Background = null, TimeSpan.FromSeconds(60));
+        });
         AppServices.Ade.PreferitaUsata += () => Dispatcher.UIThread.Post(() =>
             _statoText.Text = "Catasto: particelle dalla copia sul computer");
         _map.GroundRightClicked += (e, n) => { if (_map.MisuraAttiva) FineMisura(); else MenuMappa(e, n); };
@@ -223,6 +228,7 @@ public sealed partial class MainWindow : Window
             AggiornaCassini();
             AggiornaCxf();
             DispatcherTimer.RunOnce(() => _ = ControllaCxfAsync(), TimeSpan.FromSeconds(8));
+            DispatcherTimer.RunOnce(() => _ = AggiornaTafAutomatica(), TimeSpan.FromSeconds(90));
             if (AppSettings.Ripristino is { } rip)
                 DispatcherTimer.RunOnce(() => _ = Dialogs.Info(this, "Impostazioni ripristinate",
                     "Il file delle impostazioni era rovinato (forse per una chiusura improvvisa o un'interruzione di corrente). " +
@@ -3512,7 +3518,7 @@ public sealed partial class MainWindow : Window
         var it = CultureInfo.GetCultureInfo("it-IT");
         var (lung, _, area, perim) = MapControl.CalcolaMisura(m);
         bool comeArea = _map.ModoMisura == MapControl.TipoMisura.Area && area != null;
-        string testo = comeArea ? $"{area!.Value.ToString("N2", it)} m² (perim. {perim!.Value.ToString("N2", it)} m)" : $"{lung.ToString("N2", it)} m";
+        string testo = comeArea ? $"{Math.Round(area!.Value).ToString("N0", it)} m² (perim. {perim!.Value.ToString("N2", it)} m)" : $"{lung.ToString("N2", it)} m";
         int z = _map.View.Zone;
         _map.MisureSalvate.Add((m.Select(q => Crs.FromUtm(z, q.E, q.N)).ToList(), comeArea, testo));
         _map.Misura.Clear();
@@ -3576,7 +3582,11 @@ public sealed partial class MainWindow : Window
         mDxf.Click += (_, _) => _ = EsportaMisure();
         var mTogli = new MenuItem { Header = "Togli le misure dalla mappa", IsEnabled = _map.MisureSalvate.Count > 0 };
         mTogli.Click += (_, _) => { _map.MisureSalvate = new(); _map.InvalidateVisual(); };
-        var menu = new ContextMenu { ItemsSource = new Control[] { mLinea, mArea, new Separator(), mSnap, new Separator(), mDxf, mTogli, new Separator(), mInfo, mCoord } };
+        var mDati = new MenuItem { Header = "Dati della particella in questo punto" };
+        mDati.Click += (_, _) => _ = DatiParticellaQui(e, n);
+        var mPf = new MenuItem { Header = "Fiduciali vicini a questo punto", IsEnabled = _pfVisibili.Count > 0 };
+        mPf.Click += (_, _) => FiducialiVicini(e, n);
+        var menu = new ContextMenu { ItemsSource = new Control[] { mDati, mPf, new Separator(), mLinea, mArea, new Separator(), mSnap, new Separator(), mDxf, mTogli, new Separator(), mInfo, mCoord } };
         menu.Open(_map);
     }
 

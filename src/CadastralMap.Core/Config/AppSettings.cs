@@ -145,6 +145,10 @@ public sealed class AppSettings
     public string? GrigliatoRoma40 { get; set; }
     /// <summary>L'avviso sul grigliato Roma40 per i fogli in Gauss-Boaga è già stato mostrato.</summary>
     public bool AvvisoGrigliatoMostrato { get; set; }
+    /// <summary>Scala dell'interfaccia (1 = 100%); 0 = quella di Windows. Vale dal riavvio.</summary>
+    public double ScalaInterfaccia { get; set; }
+    /// <summary>Riscarica da sola ogni mese le TAF scaricate dal sito dell'Agenzia.</summary>
+    public bool TafAutomatica { get; set; } = true;
     /// <summary>Originali d'impianto con la carta sbiancata: via il giallo del foglio antico, il rosso dei fabbricati resta.</summary>
     public bool OriginaliCartaBianca { get; set; }
     /// <summary>Con il catasto a sole linee sopra gli originali: colore delle campiture dei fabbricati attuali (azzurro, verde, viola, grigio, nessuna, arancio).</summary>

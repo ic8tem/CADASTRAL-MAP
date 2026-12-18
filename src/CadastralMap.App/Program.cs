@@ -16,6 +16,13 @@ internal static class Program
             Console.WriteLine($"Manuale d'uso: {args[1]} ({n} pagine)");
             return;
         }
+        // scala dell'interfaccia scelta in Opzioni (sostituisce quella di Windows; 0 = quella di Windows)
+        try
+        {
+            double k = AppServices.Settings.ScalaInterfaccia;
+            if (k >= 0.75 && k <= 2.5) Environment.SetEnvironmentVariable("AVALONIA_GLOBAL_SCALE_FACTOR", k.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+        catch { }
         BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
 

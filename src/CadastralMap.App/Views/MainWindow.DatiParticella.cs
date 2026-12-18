@@ -138,6 +138,7 @@ public sealed partial class MainWindow
         _infoTesto.Text = sb.ToString();
     }
 
-    private static string M2(double v) => v.ToString("N2", It) + " m²";
+    /// <summary>Superfici come in visura: al metro quadro intero.</summary>
+    private static string M2(double v) => Math.Round(v).ToString("N0", It) + " m²";
     private static string M(double v) => v.ToString("N2", It) + " m";
 }

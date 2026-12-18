@@ -142,6 +142,17 @@ public sealed class OptionsWindow : Window
         fill.IsCheckedChanged += (_, _) => S.FotoSottoParticelle = fill.IsChecked == true;
         p.Children.Add(fill);
 
+        p.Children.Add(H("Dimensione dell'interfaccia"));
+        var scale = new[] { 0.0, 0.9, 1.0, 1.1, 1.25, 1.5 };
+        var cbScala = new ComboBox { Width = 220, ItemsSource = new[] { "Come Windows", "90%", "100%", "110%", "125%", "150%" },
+                                     SelectedIndex = Math.Max(0, Array.IndexOf(scale, S.ScalaInterfaccia)) };
+        cbScala.SelectionChanged += (_, _) => { if (cbScala.SelectedIndex >= 0) S.ScalaInterfaccia = scale[cbScala.SelectedIndex]; };
+        p.Children.Add(cbScala);
+        p.Children.Add(Note("Caratteri, pulsanti e pannelli più piccoli o più grandi. Vale dal prossimo avvio del programma e sostituisce la scala impostata in Windows."));
+        var taf = new CheckBox { Content = "Riscarica da sola ogni mese la TAF dei fiduciali delle province già scaricate", IsChecked = S.TafAutomatica };
+        taf.IsCheckedChanged += (_, _) => S.TafAutomatica = taf.IsChecked == true;
+        p.Children.Add(taf);
+
         p.Children.Add(H("Scala a video"));
         var pix = new NumericUpDown { Minimum = 0.10m, Maximum = 0.60m, Increment = 0.005m, Value = (decimal)S.PixelSchermoMm, FormatString = "0.000", Width = 120 };
         pix.ValueChanged += (_, _) => { if (pix.Value is decimal d) S.PixelSchermoMm = (double)d; };
