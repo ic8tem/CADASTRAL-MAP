@@ -223,6 +223,12 @@ public sealed partial class MainWindow : Window
             AggiornaCassini();
             AggiornaCxf();
             DispatcherTimer.RunOnce(() => _ = ControllaCxfAsync(), TimeSpan.FromSeconds(8));
+            if (AppSettings.Ripristino is { } rip)
+                DispatcherTimer.RunOnce(() => _ = Dialogs.Info(this, "Impostazioni ripristinate",
+                    "Il file delle impostazioni era rovinato (forse per una chiusura improvvisa o un'interruzione di corrente). " +
+                    (rip.DaCopia ? $"Il programma è ripartito dalla copia di sicurezza del {rip.DataCopia:dd/MM/yyyy HH:mm}: agganci, CXF, sviluppi e cartiglio sono quelli di quel momento."
+                                 : "Non c'era una copia di sicurezza: il programma riparte con le impostazioni di serie.") +
+                    $"\n\nIl file rovinato è stato messo da parte: {rip.FileRovinato}"), TimeSpan.FromSeconds(1.5));
             // fogli CXF rimasti senza aggancio perché l'Agenzia non rispondeva: si riprova dopo l'avvio e ogni 10 minuti
             DispatcherTimer.RunOnce(() => _ = RiprovaAgganciCxfAsync(), TimeSpan.FromSeconds(40));
             var tRiprova = new DispatcherTimer { Interval = TimeSpan.FromMinutes(10) };
@@ -2429,6 +2435,20 @@ public sealed partial class MainWindow : Window
             FrazParticella = _ultimoFraz?.Particella ?? "",
             FrazParti = _ultimoFraz?.Parti.Select(p => new[] { (double)p.Numero, p.Area }).ToList() ?? new(),
         };
+        var nomiOi = _oiPosizionati.Select(p => p.Oi.NomeMappa).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        d.Originali = new OriginaliDati
+        {
+            Mostra = S.MostraOriginali, OpacitaPercento = S.OpacitaOriginaliPercento, Nascosti = S.OriginaliNascosti.ToList(),
+            Ritaglio = S.OriginaliRitaglio, CartaTrasparente = S.OriginaliCartaTrasparente, CartaBianca = S.OriginaliCartaBianca,
+            CatastoSoloLinee = S.CatastoSoloLineeSuOriginali, LineeRosse = S.CatastoLineeRosse, Campitura = S.CampituraFabbricatiAttuali,
+            Sviluppi = S.SviluppiApplicati.Where(sv => nomiOi.Contains(sv.NomeMappa)).ToList(),
+        };
+        d.Stampa = new StampaDati
+        {
+            Scala = int.TryParse(_scaleBox.Text, out var sc) ? sc : S.ScalaEsportazione, FormatoFisso = _pdfFormato, FormatoVoce = _pdfFormatoVoce,
+            SuMisuraW = _pdfSuMisura.W, SuMisuraH = _pdfSuMisura.H, TavolaOriginale = _pdfTavolaOi, TavolaConfronto = _pdfTavolaConfronto,
+            Committente = S.CartiglioCommittente, Pratica = S.CartiglioPratica, Note = S.CartiglioNote,
+        };
         if (_rilievo is { } r)
             d.Rilievo = new RilievoDati
             {
@@ -2487,6 +2507,32 @@ public sealed partial class MainWindow : Window
         _map.Frazionamento = d.Frazionamento.Where(f => f.Length >= 4).Select(f => ((f[0], f[1]), (f[2], f[3]))).ToList();
         _map.FrazionamentoEtichette = d.FrazionamentoTesti.Select(t => (t.Testo, t.Lat, t.Lon)).ToList();
         if (d.FrazParti.Count > 0) _ultimoFraz = (d.FrazParticella, d.FrazParti.Select(p => ((int)p[0], p[1])).ToList());
+        if (d.Stampa is { } st)
+        {
+            if (st.Scala > 0) _scaleBox.Text = st.Scala.ToString(CultureInfo.InvariantCulture);
+            (_pdfFormato, _pdfFormatoVoce, _pdfTavolaOi, _pdfTavolaConfronto) = (st.FormatoFisso, st.FormatoVoce, st.TavolaOriginale, st.TavolaConfronto);
+            if (st.SuMisuraW > 0 && st.SuMisuraH > 0) _pdfSuMisura = (st.SuMisuraW, st.SuMisuraH);
+            (S.CartiglioCommittente, S.CartiglioPratica, S.CartiglioNote) = (st.Committente, st.Pratica, st.Note);
+        }
+        if (d.Originali is { } od)
+        {
+            (S.OriginaliRitaglio, S.OriginaliCartaTrasparente, S.OriginaliCartaBianca) = (od.Ritaglio, od.CartaTrasparente, od.CartaBianca);
+            (S.CatastoSoloLineeSuOriginali, S.CatastoLineeRosse, S.CampituraFabbricatiAttuali) = (od.CatastoSoloLinee, od.LineeRosse, od.Campitura);
+            S.OpacitaOriginaliPercento = od.OpacitaPercento;
+            S.OriginaliNascosti = od.Nascosti.ToList();
+            foreach (var sv in od.Sviluppi)
+            {
+                S.SviluppiApplicati.RemoveAll(x => x.NomeMappa == sv.NomeMappa && x.X0 == sv.X0 && x.Y0 == sv.Y0);
+                S.SviluppiApplicati.Add(sv);
+            }
+            S.MostraOriginali = od.Mostra;
+            S.Save();
+            _opOi.Value = od.OpacitaPercento;
+            _chkOi.IsChecked = od.Mostra;
+            AggiornaOriginali();
+            _stratiWin?.Ricarica();
+        }
+        else S.Save();
         if (d.Rilievo is { } rd)
         {
             if (!File.Exists(rd.Percorso)) avvisi.Add($"Rilievo non trovato: {rd.Percorso}");

@@ -241,23 +241,53 @@ public sealed class AppSettings
     public static string CacheFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CADASTRAL-MAP", "cache");
     private static string FilePath => Path.Combine(Folder, "impostazioni.json");
 
+    private static string FileCopia => Path.Combine(Folder, "impostazioni.copia.json");
+
+    /// <summary>
+    /// Se all'avvio il file delle impostazioni era rovinato: dove è stato messo da parte e se le impostazioni vengono dalla
+    /// copia di sicurezza (null se tutto bene). La finestra principale lo segnala.
+    /// </summary>
+    [JsonIgnore] public static (string FileRovinato, bool DaCopia, DateTime? DataCopia)? Ripristino { get; private set; }
+
+    private static AppSettings? Leggi(string percorso)
+    {
+        string testo = File.ReadAllText(percorso);
+        if (string.IsNullOrWhiteSpace(testo)) throw new JsonException("file vuoto");
+        var s = JsonSerializer.Deserialize<AppSettings>(testo, JsonOptions) ?? throw new JsonException("contenuto non valido");
+        try { s._letto = JsonNode.Parse(testo) as JsonObject; } catch { }
+        if (s.Stili.Count == 0) s.Stili.Add(StyleSet.Predefinito());
+        return s;
+    }
+
+    /// <summary>
+    /// Legge le impostazioni. Copia di sicurezza: a ogni lettura riuscita il file viene copiato in impostazioni.copia.json;
+    /// se il file principale non si legge (vuoto, troncato, rovinato) lo si mette da parte con data e ora e si riparte dalla copia.
+    /// </summary>
     public static AppSettings Load()
     {
         AppSettings? s = null;
-        try
+        if (File.Exists(FilePath))
         {
-            if (File.Exists(FilePath))
+            try
             {
-                string testo = File.ReadAllText(FilePath);
-                s = JsonSerializer.Deserialize<AppSettings>(testo, JsonOptions);
-                if (s != null)
+                s = Leggi(FilePath);
+                try { File.Copy(FilePath, FileCopia, true); } catch { }
+            }
+            catch (Exception ex) when (ex is JsonException or IOException or NotSupportedException or InvalidOperationException or UnauthorizedAccessException)
+            {
+                string rovinato = Path.Combine(Folder, $"impostazioni.rovinato-{DateTime.Now:yyyyMMdd-HHmmss}.json");
+                try { File.Move(FilePath, rovinato); } catch { rovinato = FilePath; }
+                AppSettings? c = null;
+                if (File.Exists(FileCopia)) { try { c = Leggi(FileCopia); } catch { } }
+                if (c != null)
                 {
-                    try { s._letto = JsonNode.Parse(testo) as JsonObject; } catch { }
-                    if (s.Stili.Count == 0) s.Stili.Add(StyleSet.Predefinito());
+                    c._letto = null; // il file principale non c'è più: al primo salvataggio si riscrive tutto
+                    s = c;
+                    try { File.Copy(FileCopia, FilePath, true); } catch { }
                 }
+                Ripristino = (rovinato, c != null, c != null ? File.GetLastWriteTime(FileCopia) : null);
             }
         }
-        catch { }
         bool nuovo = s == null;
         s ??= new AppSettings();
         s.AggiungiVociDiSerie(nuovo);
