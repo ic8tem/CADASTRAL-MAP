@@ -127,7 +127,9 @@ public static class VisuraPdf
             {
                 var v = n.Groups[2].Value.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(x => double.Parse(x, CultureInfo.InvariantCulture)).ToList();
                 // dopo la qualità il primo numero è la classe (3 numeri: classe are ca; 4: classe ha are ca)
-                if (n.Groups[1].Success && v.Count >= 3) v.RemoveAt(0);
+                // (l'ente urbano e i fabbricati da accertare non hanno classe)
+                bool senzaClasse = n.Groups[1].Value.ToUpperInvariant() is "URBANO" or "ACCERT" or "ACCERT.";
+                if (n.Groups[1].Success && !senzaClasse && v.Count >= 3) v.RemoveAt(0);
                 double ca = v[^1], are = v[^2], ha = v.Count >= 3 ? v[^3] : 0;
                 return (ha * 10000 + are * 100 + ca, "superficie della particella (ha are ca)");
             }
