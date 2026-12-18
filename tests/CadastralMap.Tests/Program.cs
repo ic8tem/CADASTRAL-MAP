@@ -1298,7 +1298,9 @@ Console.WriteLine("== Corpi di fabbrica di una particella");
         ms.Write(a); ms.Write(dati); ms.Write(System.Text.Encoding.Latin1.GetBytes("\nendstream\nendobj\n%%EOF"));
         return ms.ToArray();
     }
-    var ter = VisuraPdf.Superficie(VisuraPdf.EstraiTesto(Pdf("BT /F1 9 Tf 50 700 Td (Foglio) Tj ( Particella) Tj ET BT 50 690 Td [(ha) -200 (are) -200 (ca)] TJ ET BT 50 680 Td (12 345) Tj 80 0 Td (SEMINATIVO 2) Tj 80 0 Td (10 25) Tj ET", true)));
+    var ter = VisuraPdf.Superficie(VisuraPdf.EstraiTesto(Pdf("BT /F1 9 Tf 50 700 Td (Foglio) Tj ( Particella) Tj ET BT 50 690 Td [(ha) -200 (are) -200 (ca)] TJ ET BT 50 680 Td (12 345) Tj 80 0 Td (SEMINATIVO 2) Tj 80 0 Td (10 25) Tj 80 0 Td (Euro 3,18) Tj ET", true)));
+    var ter2 = VisuraPdf.Superficie("Foglio Particella ha are ca 7 210 ENTE URBANO 1 02 50");
+    Check("Visura PDF: ettari, are e centiare senza classe", ter2 is { M2: 10250 }, ter2?.M2.ToString() ?? "null");
     var fab = VisuraPdf.Superficie(VisuraPdf.EstraiTesto(Pdf("BT (Superficie catastale) Tj T* (Totale: 85 m\\262) Tj ET BT (Totale: 85 m2) Tj ET", false)));
     Check("Visura PDF: superficie dei terreni (ha are ca, flusso compresso)", ter is { M2: 1025 }, ter?.M2.ToString() ?? "null");
     Check("Visura PDF: superficie catastale del fabbricato", fab is { M2: 85 }, fab?.M2.ToString() ?? "null");

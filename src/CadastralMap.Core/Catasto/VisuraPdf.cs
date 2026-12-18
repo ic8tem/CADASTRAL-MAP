@@ -120,12 +120,15 @@ public static class VisuraPdf
         m = Regex.Match(t, @"ha\s*are\s*ca\b(.{0,200})", RegexOptions.IgnoreCase | RegexOptions.Singleline);
         if (m.Success)
         {
-            var n = Regex.Match(m.Groups[1].Value, @"(?<!\d)(?:(\d{1,4})\s+)?(\d{1,2})\s+(\d{2})(?!\d|,)");
+            // la superficie sta subito prima del reddito ("Euro"); prima ci possono essere qualità e classe
+            var n = Regex.Match(m.Groups[1].Value, @"(?:([A-Za-zÀ-ú\.]{3,})\s+)?((?:\d{1,4}\s+){1,3}\d{2})(?=\s*(?:Euro|€|L\.))");
+            if (!n.Success) n = Regex.Match(m.Groups[1].Value, @"(?:([A-Za-zÀ-ú\.]{3,})\s+)?((?:\d{1,4}\s+){1,3}\d{2})(?![\d,\.])");
             if (n.Success)
             {
-                double ha = n.Groups[1].Success ? double.Parse(n.Groups[1].Value, CultureInfo.InvariantCulture) : 0;
-                double are = double.Parse(n.Groups[2].Value, CultureInfo.InvariantCulture);
-                double ca = double.Parse(n.Groups[3].Value, CultureInfo.InvariantCulture);
+                var v = n.Groups[2].Value.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(x => double.Parse(x, CultureInfo.InvariantCulture)).ToList();
+                // dopo la qualità il primo numero è la classe (3 numeri: classe are ca; 4: classe ha are ca)
+                if (n.Groups[1].Success && v.Count >= 3) v.RemoveAt(0);
+                double ca = v[^1], are = v[^2], ha = v.Count >= 3 ? v[^3] : 0;
                 return (ha * 10000 + are * 100 + ca, "superficie della particella (ha are ca)");
             }
         }
