@@ -25,3 +25,8 @@ In **Opzioni → Cartiglio** si scrivono l'**intestazione** (studio, tecnico, al
 
 ## Google Earth
 **Esporta per Google Earth (KMZ)…** salva la zona inquadrata in un file KMZ: particelle con numero (cliccabili), particelle selezionate, fogli, punti fiduciali, la mappa catastale come immagine e gli originali d'impianto al loro posto. Scegliendo il formato KML si ottengono solo le geometrie, senza immagini.
+
+## Che cosa esportare e in quali coordinate
+Prima di ogni PDF o DXF una finestra chiede **quali strati mettere** (fondo, vestizioni, numeri, crocette, cartiglio, CXF, originali, misure, frazionamento): la scelta precedente è già proposta. Per il DXF il programma chiede ogni volta anche le **coordinate**: UTM, Gauss-Boaga, Cassini-Soldner del comune o locali con origine nel baricentro. Il PDF ha sempre la **scala grafica** e la **freccia del Nord**.
+
+Il pannello **Contenuto, originali ed esportazione** è diviso in tre schede: **Mappa** (cosa si vede), **Originali** (ritaglio, carta trasparente o bianca, catasto a linee, colore delle campiture) ed **Esportazione** (versione e origine del DXF, GEODATA).
