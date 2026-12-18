@@ -149,6 +149,10 @@ public sealed class AppSettings
     public double ScalaInterfaccia { get; set; }
     /// <summary>Riscarica da sola ogni mese le TAF scaricate dal sito dell'Agenzia.</summary>
     public bool TafAutomatica { get; set; } = true;
+    /// <summary>Alla fine di ogni misura chiede un nome (per esempio "distacco dal confine").</summary>
+    public bool MisureConNome { get; set; }
+    /// <summary>Con un DEM caricato: quote degli estremi e dislivello nel testo della misura.</summary>
+    public bool MisureConQuote { get; set; }
     /// <summary>Originali d'impianto con la carta sbiancata: via il giallo del foglio antico, il rosso dei fabbricati resta.</summary>
     public bool OriginaliCartaBianca { get; set; }
     /// <summary>Con il catasto a sole linee sopra gli originali: colore delle campiture dei fabbricati attuali (azzurro, verde, viola, grigio, nessuna, arancio).</summary>

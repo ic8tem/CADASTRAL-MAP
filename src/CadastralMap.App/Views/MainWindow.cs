@@ -3591,9 +3591,45 @@ public sealed partial class MainWindow : Window
         bool comeArea = _map.ModoMisura == MapControl.TipoMisura.Area && area != null;
         string testo = comeArea ? $"{Math.Round(area!.Value).ToString("N0", it)} m² (perim. {perim!.Value.ToString("N2", it)} m)" : $"{lung.ToString("N2", it)} m";
         int z = _map.View.Zone;
-        _map.MisureSalvate.Add((m.Select(q => Crs.FromUtm(z, q.E, q.N)).ToList(), comeArea, testo));
+        var punti = m.Select(q => Crs.FromUtm(z, q.E, q.N)).ToList();
+        // facoltativo: quote dal DEM e dislivello tra primo e ultimo punto
+        if (S.MisureConQuote && !comeArea && _map.Dem is { } dm && dm.Quota(punti[0].Item1, punti[0].Item2) is double q1 && dm.Quota(punti[^1].Item1, punti[^1].Item2) is double q2)
+            testo += $" – quote {q1.ToString("0.0", it)} → {q2.ToString("0.0", it)} m, dislivello {(q2 - q1).ToString("+0.0;-0.0;0.0", it)} m";
+        _map.MisureSalvate.Add((punti, comeArea, testo));
         _map.Misura.Clear();
         _map.InvalidateVisual();
+        if (S.MisureConNome) _ = NominaUltimaMisura();
+    }
+
+    /// <summary>Nome facoltativo della misura appena salvata, messo davanti al suo valore.</summary>
+    private async Task NominaUltimaMisura()
+    {
+        if (_map.MisureSalvate.Count == 0) return;
+        var nome = await Dialogs.Input(this, "Nome della misura", "Nome della misura (per esempio \"distacco dal confine\"), vuoto per lasciarla senza nome:", "");
+        if (string.IsNullOrWhiteSpace(nome)) return;
+        var u = _map.MisureSalvate[^1];
+        _map.MisureSalvate[^1] = (u.Punti, u.Area, nome.Trim() + ": " + u.Testo);
+        _map.InvalidateVisual();
+    }
+
+    /// <summary>Elenco delle misure salvate con lunghezze, superfici e totali (esportabile in CSV).</summary>
+    private void ElencoMisure()
+    {
+        int z = _map.View.Zone;
+        var it = CultureInfo.GetCultureInfo("it-IT");
+        double totL = 0, totA = 0;
+        var righe = new List<string[]>();
+        int k = 0;
+        foreach (var (punti, area, testo) in _map.MisureSalvate)
+        {
+            var utm = punti.Select(p => Crs.ToUtm(z, p.Lat, p.Lon)).Select(p => (E: p.Item1, N: p.Item2)).ToList();
+            var (lung, _, a, per) = MapControl.CalcolaMisura(utm);
+            if (area && a != null) totA += a.Value; else totL += lung;
+            righe.Add(new[] { (++k).ToString(it), testo, area ? "superficie" : "lunghezza", area ? (per ?? 0).ToString("N2", it) : lung.ToString("N2", it), area && a != null ? Math.Round(a.Value).ToString("N0", it) : "" });
+        }
+        righe.Add(new[] { "", "Totale", "", totL.ToString("N2", it), totA > 0 ? Math.Round(totA).ToString("N0", it) : "" });
+        new TabellaWindow("Misure salvate", "Lunghezze in metri (per le superfici il perimetro) e superfici in m². Il totale delle lunghezze somma solo le misure lineari.",
+            new[] { "N.", "Misura", "Tipo", "Lunghezza / perimetro (m)", "Superficie (m²)" }, righe).Show(this);
     }
 
     /// <summary>Esporta le misure in DXF: in coordinate catastali se il comune ha l'aggancio, altrimenti in UTM.</summary>
@@ -3651,13 +3687,19 @@ public sealed partial class MainWindow : Window
         mInfo.Click += (_, _) => _ = InfoPunto(e, n);
         var mDxf = new MenuItem { Header = $"Esporta le misure in DXF… ({_map.MisureSalvate.Count})", IsEnabled = _map.MisureSalvate.Count > 0 };
         mDxf.Click += (_, _) => _ = EsportaMisure();
+        var mElenco = new MenuItem { Header = $"Elenco delle misure con i totali… ({_map.MisureSalvate.Count})", IsEnabled = _map.MisureSalvate.Count > 0 };
+        mElenco.Click += (_, _) => ElencoMisure();
+        var mNome = new MenuItem { Header = "Chiedi un nome a ogni misura", ToggleType = MenuItemToggleType.CheckBox, IsChecked = S.MisureConNome };
+        mNome.Click += (_, _) => { S.MisureConNome = !S.MisureConNome; S.Save(); };
+        var mQuote = new MenuItem { Header = "Quote e dislivello nelle misure (con il DEM)", ToggleType = MenuItemToggleType.CheckBox, IsChecked = S.MisureConQuote, IsEnabled = _map.Dem != null };
+        mQuote.Click += (_, _) => { S.MisureConQuote = !S.MisureConQuote; S.Save(); };
         var mTogli = new MenuItem { Header = "Togli le misure dalla mappa", IsEnabled = _map.MisureSalvate.Count > 0 };
         mTogli.Click += (_, _) => { _map.MisureSalvate = new(); _map.InvalidateVisual(); };
         var mDati = new MenuItem { Header = "Dati della particella in questo punto" };
         mDati.Click += (_, _) => _ = DatiParticellaQui(e, n);
         var mPf = new MenuItem { Header = "Fiduciali vicini a questo punto", IsEnabled = _pfVisibili.Count > 0 };
         mPf.Click += (_, _) => FiducialiVicini(e, n);
-        var menu = new ContextMenu { ItemsSource = new Control[] { mDati, mPf, new Separator(), mLinea, mArea, new Separator(), mSnap, new Separator(), mDxf, mTogli, new Separator(), mInfo, mCoord } };
+        var menu = new ContextMenu { ItemsSource = new Control[] { mDati, mPf, new Separator(), mLinea, mArea, new Separator(), mSnap, new Separator(), mElenco, mNome, mQuote, mDxf, mTogli, new Separator(), mInfo, mCoord } };
         menu.Open(_map);
     }
 
