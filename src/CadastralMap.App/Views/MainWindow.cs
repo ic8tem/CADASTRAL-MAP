@@ -1370,6 +1370,7 @@ public sealed partial class MainWindow : Window
     {
         var scala = CurrentScale();
         if (scala == null) { await Dialogs.Info(this, "Scala", "Inserisci una scala valida (da 1 a 5.000)."); return; }
+        if (!await SceltaStrati("PDF")) return;
         // estratto di mappa: elementi da aggiungere a richiesta e formato fisso del foglio
         bool oiInVista = S.MostraOriginali && OriginaliInVista();
         var opz = await Dialogs.Scelte(this, "Estratto di mappa in PDF", "Cosa aggiungere alla tavola:", new[]
@@ -1466,6 +1467,39 @@ public sealed partial class MainWindow : Window
     private static readonly (double W, double H)[] MisureFormati = { (210, 297), (297, 210), (297, 420), (420, 297), (420, 594), (594, 420), (594, 841), (841, 594), (841, 1189), (1189, 841) };
     private (double W, double H) _pdfSuMisura = (500, 700);
     private bool _pdfRilievo = true, _pdfTabella, _pdfFormato, _pdfTavolaOi, _pdfTavolaConfronto;
+    private bool _espMisure = true, _espFrazionamento = true, _espOriginali = true;
+
+    /// <summary>
+    /// Prima di ogni esportazione: elenco degli strati da mettere, con la spunta dell'ultima volta. Le scelte aggiornano le caselle
+    /// del pannello (fondo, vestizioni, numeri, crocette, cartiglio, CXF) e quelle dell'esportazione (originali, misure, frazionamento).
+    /// </summary>
+    private async Task<bool> SceltaStrati(string formato)
+    {
+        bool pdf = formato == "PDF";
+        bool oi = S.MostraOriginali && _oiPosizionati.Count > 0;
+        var voci = new (string, bool, bool)[]
+        {
+            ("Fondo (foto o mappa)", _chkFondo.IsChecked == true, _chkFondo.IsEnabled),
+            ("Vestizioni catastali (fabbricati, strade, acque)", _chkVest.IsChecked == true, true),
+            ("Numeri di particella", _chkNum.IsChecked == true, true),
+            ("Crocette con le coordinate", _chkCroc.IsChecked == true, true),
+            ("Cartiglio", _chkCart.IsChecked == true, true),
+            ("Geometria dei CXF caricati", S.MostraCxf, S.FogliCxf.Count > 0),
+            ("Originali d'impianto e sviluppi", pdf ? _espOriginali : S.OriginaliNelDxf, oi),
+            ("Misure salvate", _espMisure, _map.MisureSalvate.Count > 0 && pdf),
+            ("Frazionamento", _espFrazionamento, _map.Frazionamento.Count > 0),
+        };
+        var r = await Dialogs.Scelte(this, $"Esporta {formato}: cosa mettere", "Strati da esportare (la spunta è quella dell'ultima volta):", voci);
+        if (r is not { } s) return false;
+        var c = s.Scelte;
+        _chkFondo.IsChecked = c[0]; _chkVest.IsChecked = c[1]; _chkNum.IsChecked = c[2]; _chkCroc.IsChecked = c[3]; _chkCart.IsChecked = c[4];
+        if (S.FogliCxf.Count > 0 && S.MostraCxf != c[5]) _chkCxfMappa.IsChecked = c[5];
+        if (oi) { if (pdf) _espOriginali = c[6]; else S.OriginaliNelDxf = c[6]; }
+        if (pdf && _map.MisureSalvate.Count > 0) _espMisure = c[7];
+        if (_map.Frazionamento.Count > 0) _espFrazionamento = c[8];
+        S.Save();
+        return true;
+    }
     private int _pdfFormatoVoce;
 
     /// <summary>Estratto di mappa: originali d'impianto visibili sotto la mappa e linee di frazionamento sopra, rilievo e tabella a richiesta.</summary>
@@ -1496,7 +1530,7 @@ public sealed partial class MainWindow : Window
                 foreach (var (n, a) in fz.Parti) model.TabellaSuperfici.Add(new[] { $"Part. {fz.Particella} – parte {n}", a.ToString("N2", it) });
         }
         }
-        if (S.MostraOriginali)
+        if (S.MostraOriginali && _espOriginali)
         {
             model.OpacitaOriginali = S.OpacitaOriginaliPercento / 100.0;
             foreach (var (o, m) in _oiPosizionati)
@@ -1526,8 +1560,13 @@ public sealed partial class MainWindow : Window
             }
         }
         if (soloOriginali) return;
-        foreach (var (a, b) in _map.Frazionamento) model.Frazionamento.Add((U(a), U(b)));
-        foreach (var (t, lat, lon) in _map.FrazionamentoEtichette) model.FrazionamentoTesti.Add((U((lat, lon)), t));
+        if (_espFrazionamento)
+        {
+            foreach (var (a, b) in _map.Frazionamento) model.Frazionamento.Add((U(a), U(b)));
+            foreach (var (t, lat, lon) in _map.FrazionamentoEtichette) model.FrazionamentoTesti.Add((U((lat, lon)), t));
+        }
+        if (_espMisure)
+            foreach (var (punti, area, testo) in _map.MisureSalvate) model.Misure.Add((punti.Select(q => U(q)).ToList(), area, testo));
     }
 
     /// <summary>Legenda degli elementi davvero presenti nella tavola, in fondo al cartiglio (se richiesta).</summary>
@@ -1551,8 +1590,16 @@ public sealed partial class MainWindow : Window
     {
         var scala = CurrentScale();
         if (scala == null) { await Dialogs.Info(this, "Scala", "Inserisci una scala valida (da 1 a 5.000)."); return; }
+        if (!await SceltaStrati("DXF")) return;
         if (!await PreChecks(scala.Value, pdf: false)) return;
         var req = BuildRequest(scala.Value)!;
+        // coordinate del DXF: chieste a ogni esportazione, proposta l'ultima scelta
+        var nomiOrig = new List<string> { "UTM ETRF2000 (coordinate reali)", "Gauss-Boaga (coordinate reali)", "Catastali Cassini-Soldner" + (S.Aggancio != null ? $" (aggancio «{S.Aggancio.Nome}»)" : " (serve un aggancio)"), "0,0 nel baricentro della selezione" };
+        var valori = new[] { OrigineDxf.Utm, OrigineDxf.GaussBoaga, OrigineDxf.CassiniSoldner, OrigineDxf.BaricentroSelezione };
+        var sco = await Dialogs.Scelte(this, "Coordinate del DXF", "In che coordinate scrivere il disegno?", Array.Empty<(string, bool, bool)>(), "Coordinate:", nomiOrig, Math.Max(0, Array.IndexOf(valori, S.DxfOrigine)));
+        if (sco is not { Voce: >= 0 } so) return;
+        S.DxfOrigine = valori[so.Voce]; S.Save();
+        _dxfOrigin.SelectedIndex = (int)S.DxfOrigine;
         var origine = S.DxfOrigine;
         if (origine == OrigineDxf.BaricentroSelezione && req.Selezione.Count == 0 &&
             !await Dialogs.Confirm(this, "Nessuna particella selezionata", "Senza particelle selezionate l'origine 0,0 sarà al centro della vista. Continuare?"))

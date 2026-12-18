@@ -61,6 +61,8 @@ public sealed class ExportModel
     /// <summary>Linee di frazionamento (UTM) e superfici delle parti.</summary>
     public List<(PointD A, PointD B)> Frazionamento { get; } = new();
     public List<(PointD Pos, string Testo)> FrazionamentoTesti { get; } = new();
+    /// <summary>Misure salvate da stampare: punti (UTM), area chiusa o linea, testo con il valore.</summary>
+    public List<(List<PointD> Punti, bool Area, string Testo)> Misure { get; } = new();
     /// <summary>Barra di scala grafica e freccia del Nord (reticolo UTM) sulla tavola.</summary>
     public bool BarraScala { get; set; } = true;
     public bool FrecciaNord { get; set; } = true;
