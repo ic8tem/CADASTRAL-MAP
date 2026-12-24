@@ -1,4 +1,4 @@
-# CADASTRAL-MAP 1.10.0
+# CADASTRAL-MAP 1.10.1
 
 Mappa catastale per Windows 10/11, macOS e Linux con ricerca per comune, foglio e particella ed esportazione in scala
 (PDF vettoriale e DXF da AutoCAD 2000 a 2018) per l'inserimento nei disegni.
@@ -9,13 +9,13 @@ Requisiti sul PC:
 - .NET 10 SDK (https://dotnet.microsoft.com/download)
 - Inno Setup 6 (https://jrsoftware.org/isdl.php), solo per creare l'installatore
 
-Doppio clic su **`build.bat`** (oppure, da PowerShell: `.\build.ps1 -Version 1.10.0`).
+Doppio clic su **`build.bat`** (oppure, da PowerShell: `.\build.ps1 -Version 1.10.1`).
 
 Lo script:
 1. collauda il nucleo di calcolo (proiezioni, lettura WFS, PDF e DXF): deve finire con `0 FALLITI`;
 2. compila il programma per win-x64 con .NET incluso (cartella `publish`);
 3. scarica il programma d'installazione ufficiale di Microsoft WebView2 (`installer\redist`);
-4. crea `installer\Output\CADASTRAL-MAP-Setup-1.10.0.exe`.
+4. crea `installer\Output\CADASTRAL-MAP-Setup-1.10.1.exe`.
 
 Per provare senza installatore: `dotnet run --project src\CadastralMap.App`.
 
@@ -49,6 +49,7 @@ errori in `%APPDATA%\CADASTRAL-MAP\errori.log`.
 
 ## Versioni
 
+- **1.10.1** – Pulsanti **GitHub** (la pagina del programma) e **Ko-fi** nella finestra principale.
 - **1.10.0** – Osnap sulla mappa online, sui CXF e sul rilievo DXF (vertici, punti medi, intersezioni, perpendicolare, vicino, fiduciali; F3 e menu del clic destro). Originali d'impianto: carta bianca (il beige del foglio antico diventa bianco, il rosso delle campiture resta) e colore a scelta per le campiture dei fabbricati attuali. Sicurezza dei dati: copia di sicurezza delle impostazioni con ripristino automatico; il progetto salva anche originali e sviluppi e impostazioni di stampa. Esportazioni: scelta degli strati prima di ogni PDF o DXF, coordinate del DXF chieste ogni volta, misure nel PDF. Misure con nome, elenco con totali in CSV e quote e dislivello dal DEM. Superficie di visura letta dal PDF e confrontata con quella grafica; superfici arrotondate al m². Clic destro: dati della particella e fiduciali vicini. TAF aggiornati da soli ogni mese, dimensione dell'interfaccia regolabile, barra gialla quando si usa la copia offline, pulsante "Segnala un problema". Pannello di contenuto ed esportazione diviso in schede. Guida aggiornata.
 - **1.9.1** – Sviluppi degli originali d'impianto: procedura guidata in 4 passi in una finestra accanto alla mappa. Il programma cerca da solo dove va lo sviluppo confrontando i suoi tratti con le particelle di oggi (scale tipiche, piccole rotazioni, tutte le posizioni del foglio), porta la mappa sul punto proposto e indica quanta parte coincide; si può passare alla proposta successiva o correggere con punti presi sull'immagine dello sviluppo e sulla mappa, poi confermare e salvare.
 - **1.9.0** – Esportazione per Google Earth (KMZ/KML) della zona inquadrata: particelle, fogli, fiduciali, mappa catastale e originali d'impianto. Stampe: formati da A4 ad A0 o su misura, più tavole nello stesso PDF (originale d'impianto e confronto con il catasto attuale in rosso), cartiglio con intestazione, committente, pratica e note, legenda degli elementi presenti. Sviluppi degli originali rimessi al loro posto con punti di appoggio (anche in PDF e DXF). Attese dell'Agenzia: pulsante Interrompi, avviso a fine attesa, copia del comune sul computer usata per prima. Fiduciali: confronto TAF / CXF in tabella, proposta dei fiduciali per il rilievo, scheda con i fiduciali vicini e salvataggio in PDF. Guida aggiornata.
