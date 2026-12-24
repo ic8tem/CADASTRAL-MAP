@@ -293,6 +293,13 @@ public sealed partial class MainWindow : Window
         var row1 = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         row1.Children.Add(new TextBlock { Text = "Fondo:", VerticalAlignment = VerticalAlignment.Center, FontSize = 12 });
         row1.Children.Add(_fondoBox);
+        foreach (var (testo, url) in new[] { ("GitHub", "https://github.com/ic8tem/CADASTRAL-MAP"), ("♥ Ko-fi", "https://ko-fi.com/ic8tem") })
+        {
+            var bLink = new Button { Content = testo };
+            ToolTip.SetTip(bLink, url);
+            bLink.Click += (_, _) => Piattaforma.ApriUrl(url);
+            row1.Children.Add(bLink);
+        }
         var row2 = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         row2.Children.Add(new TextBlock { Text = "Catasto:", VerticalAlignment = VerticalAlignment.Center, FontSize = 12 });
         row2.Children.Add(_opacity);
