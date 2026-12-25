@@ -17,6 +17,9 @@ W="$(mktemp -d)"; T="$W/albero"
 mkdir -p "$T" "$W/SPECS"
 dpkg-deb -x "$DEB" "$T"
 dpkg-deb -e "$DEB" "$W/DEBIAN"
+# librerie richieste dal .rpm: con il nome della libreria, uguale in Fedora e openSUSE (i nomi dei pacchetti sono diversi)
+REQ="$RICHIEDE"
+for L in ${LIBRERIE:-}; do if [ "$DA" = armhf ]; then REQ="$REQ, $L"; else REQ="$REQ, $L()(64bit)"; fi; done
 POST="$(sed -e '1{/^#!/d}' -e '/^exit 0$/d' -e '/^set -e$/d' "$W/DEBIAN/postinst" 2>/dev/null || true)"
 
 # ---- .rpm
@@ -30,7 +33,7 @@ License:        $LICENZA
 URL:            $URL
 Packager:       IC8TEM
 AutoReqProv:    no
-Requires:       $RICHIEDE
+Requires:       $REQ
 %global debug_package %{nil}
 %global __strip /bin/true
 %global __os_install_post %{nil}
