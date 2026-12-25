@@ -1,0 +1,48 @@
+# Altri pacchetti per Linux x64 (25/12/2026, chiesti dall'autore): .rpm (Fedora, openSUSE), Arch, Slackware e AppImage.
+# Si ricavano dal .deb gia' pubblicato (stesso programma) e si aggiungono alla release; gli altri file non si toccano.
+# Parte dopo un rilascio riuscito e dal ramo altri-pacchetti; dal ramo prova-pacchetti prova senza pubblicare.
+name: altri-pacchetti
+on:
+  workflow_run:
+    workflows: [ Rilascio ]
+    types: [ completed ]
+  push:
+    branches: [ altri-pacchetti, prova-pacchetti ]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  linux:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Il .deb dell'ultima release
+        run: |
+          T=$(gh release view --json tagName -q .tagName); echo "TAG=$T" >> $GITHUB_ENV; echo "VER=${T#v}" >> $GITHUB_ENV
+          if gh release view "$T" --json assets -q '.assets[].name' | grep -q '\.rpm$'; then echo "GIA=si" >> $GITHUB_ENV; echo "pacchetti gia' presenti"; fi
+          gh release download "$T" -p '*_amd64.deb' -D deb
+      - name: Pacchetti
+        run: |
+          sudo apt-get update -qq; sudo apt-get install -y -qq rpm xvfb > /dev/null
+          # programma in /usr/lib/cadastral-map: cosi' l'avviso di aggiornamento propone l'archivio e non il .deb
+          dpkg-deb -R deb/*.deb albero
+          mkdir -p albero/usr/lib; mv albero/opt/cadastral-map albero/usr/lib/; rmdir albero/opt
+          ln -sfn /usr/lib/cadastral-map/CADASTRAL-MAP albero/usr/bin/cadastral-map
+          sed -i 's#/opt/cadastral-map#/usr/lib/cadastral-map#' albero/usr/share/applications/cadastral-map.desktop
+          dpkg-deb --root-owner-group -Zgzip -b albero base.deb > /dev/null
+          bash packaging/altri-pacchetti.sh amd64 "$VER" "$PWD/base.deb" "$PWD/dist"
+      - name: Prova dell'AppImage e del .rpm
+        run: |
+          chmod +x dist/*.AppImage; export APPIMAGE_EXTRACT_AND_RUN=1
+          xvfb-run -a dist/*.AppImage > avvio.log 2>&1 & sleep 20
+          pgrep -x CADASTRAL-MAP || { cat avvio.log; exit 1; }; pkill -x CADASTRAL-MAP
+          docker run --rm -v $PWD/dist:/d fedora:latest bash -c '
+            dnf install -y -q /d/*.rpm xorg-x11-server-Xvfb procps-ng dejavu-sans-fonts libicu > /dev/null
+            Xvfb :9 -screen 0 1280x800x24 > /dev/null 2>&1 & sleep 3
+            DISPLAY=:9 cadastral-map > /tmp/l 2>&1 & sleep 20; pgrep -x CADASTRAL-MAP || { cat /tmp/l; exit 1; }'
+      - name: Pacchetti nella release
+        if: github.ref != 'refs/heads/prova-pacchetti' && env.GIA != 'si'
+        run: gh release upload "$TAG" dist/*
