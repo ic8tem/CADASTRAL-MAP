@@ -42,7 +42,7 @@ jobs:
           docker run --rm -v $PWD/dist:/d fedora:latest bash -c '
             dnf install -y -q /d/*.rpm xorg-x11-server-Xvfb procps-ng dejavu-sans-fonts libicu > /dev/null
             Xvfb :9 -screen 0 1280x800x24 > /dev/null 2>&1 & sleep 3
-            DISPLAY=:9 cadastral-map > /tmp/l 2>&1 & sleep 20; pgrep -x CADASTRAL-MAP || { cat /tmp/l; exit 1; }'
+            DISPLAY=:9 cadastral-map > /tmp/l 2>&1 & sleep 20; pgrep -x "CADASTRAL-MAP|cadastral-map" || { cat /tmp/l; exit 1; }'
       - name: Pacchetti nella release
         if: github.ref != 'refs/heads/prova-pacchetti' && env.GIA != 'si'
         run: gh release upload "$TAG" dist/*
